@@ -24,12 +24,20 @@ repos:
     hooks:
       - id: uv-lock
 
-  # Runs in the project environment so mypy sees the real dependencies.
+  # Type checkers run in the project environment so they see the real
+  # dependencies. ty is pinned in uv.lock: it is pre-1.0 and its rules change
+  # between releases, so upgrade it deliberately.
   - repo: local
     hooks:
       - id: mypy
         name: mypy
         entry: uv run --frozen mypy src tests
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: ty
+        name: ty
+        entry: uv run --frozen ty check --error-on-warning src tests
         language: system
         types: [python]
         pass_filenames: false

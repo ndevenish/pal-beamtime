@@ -34,6 +34,8 @@ dev = [
     "mypy>=1.11",
     "types-PyYAML",
     "types-python-dateutil",
+    "ty==0.0.105",
+    "aio-pika>=9.4",
 ]
 
 [build-system]
@@ -48,9 +50,6 @@ testpaths = ["tests"]
 markers = ["dials: needs a DIALS installation (set PAL_TEST_DIALS_BIN)"]
 filterwarnings = [
     "ignore::DeprecationWarning:pal.rayonix2nxs",
-    "ignore:.*class-based `config`.*",
-    "ignore:.*model_fields.*",
-    "ignore:.*utcnow.*",
     "ignore:.*httpx2.*",
 ]
 
@@ -63,4 +62,7 @@ ignore = ["E501", "UP046"]
 
 [tool.mypy]
 ignore_missing_imports = true
-no_strict_optional = true
+
+[tool.ty.analysis]
+# Only available inside the DIALS environment that jobs run in.
+allowed-unresolved-imports = ["dials.**", "dxtbx.**"]

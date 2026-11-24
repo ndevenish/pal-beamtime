@@ -29,6 +29,8 @@ _env = Environment(undefined=StrictUndefined, keep_trailing_newline=True)
 
 
 def render_script(config: Config, plan: Plan) -> str:
+    if plan.approach.script is None:
+        raise ValueError(f"approach for {plan.target} has no script")
     body = _env.from_string(plan.approach.script).render(
         **plan.context, params=plan.approach.params
     )

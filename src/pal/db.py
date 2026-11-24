@@ -6,10 +6,10 @@ import json
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, overload
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -114,6 +114,12 @@ FINAL_STATES = ("done", "failed", "cancelled")
 ANNOTATION_FIELDS = ("sample", "chip", "condition", "tags", "notes")
 
 
+@overload
+def _decode(row: sqlite3.Row, json_fields: tuple[str, ...] = ()) -> dict: ...
+@overload
+def _decode(
+    row: sqlite3.Row | None, json_fields: tuple[str, ...] = ()
+) -> dict | None: ...
 def _decode(row: sqlite3.Row | None, json_fields: tuple[str, ...] = ()) -> dict | None:
     if row is None:
         return None
@@ -136,7 +142,7 @@ class Database:
             conn.executescript(SCHEMA)
 
     @contextmanager
-    def connect(self) -> Iterator[sqlite3.Connection]:
+    def connect(self) -> Generator[sqlite3.Connection]:
         with self._lock:
             conn = sqlite3.connect(self.path, timeout=30)
             conn.row_factory = sqlite3.Row
@@ -244,7 +250,7 @@ class Database:
                 "SELECT r.*, a.sample, a.chip, a.condition, a.tags, a.notes "
                 "FROM runs r LEFT JOIN annotations a ON a.run = r.run ORDER BY r.run"
             ).fetchall()
-            return [_decode(r, ("tags",)) for r in rows]  # type: ignore[misc]
+            return [_decode(r, ("tags",)) for r in rows]
 
     def run(self, run: int) -> dict | None:
         with self.connect() as conn:
@@ -303,7 +309,7 @@ class Database:
     def annotations(self) -> dict[int, dict[str, Any]]:
         with self.connect() as conn:
             rows = conn.execute("SELECT * FROM annotations").fetchall()
-            return {r["run"]: _decode(r, ("tags",)) for r in rows}  # type: ignore[misc]
+            return {r["run"]: _decode(r, ("tags",)) for r in rows}
 
     def annotate(
         self, runs: list[int], changes: dict[str, Any], who: str | None = None
@@ -390,7 +396,8 @@ class Database:
                 ),
             )
             self.bump(conn)
-            return int(cur.lastrowid)  # type: ignore[arg-type]
+            assert cur.lastrowid is not None
+            return cur.lastrowid
 
     def update_job(self, job_id: int, **fields: Any) -> None:
         if not fields:
@@ -437,7 +444,7 @@ class Database:
             sql += f" LIMIT {int(limit)}"
         with self.connect() as conn:
             rows = conn.execute(sql, args).fetchall()
-            return [_decode(r, ("inputs", "stats")) for r in rows]  # type: ignore[misc]
+            return [_decode(r, ("inputs", "stats")) for r in rows]
 
     def latest_jobs(self, stage: str) -> dict[str, dict]:
         """The most recent job for every target of a stage."""
@@ -447,7 +454,7 @@ class Database:
                 "(SELECT MAX(id) FROM jobs WHERE stage=? GROUP BY target)",
                 (stage,),
             ).fetchall()
-            return {r["target"]: _decode(r, ("inputs", "stats")) for r in rows}  # type: ignore[misc]
+            return {r["target"]: _decode(r, ("inputs", "stats")) for r in rows}
 
     def job_for_hash(self, stage: str, target: str, input_hash: str) -> dict | None:
         """The newest job for this exact input, excluding cancelled ones."""
@@ -495,7 +502,7 @@ class Database:
                 rows = conn.execute(
                     "SELECT * FROM products WHERE job_id=? ORDER BY id", (job_id,)
                 ).fetchall()
-            return [_decode(r, ("stats",)) for r in rows]  # type: ignore[misc]
+            return [_decode(r, ("stats",)) for r in rows]
 
     # Message publishing bookkeeping
 

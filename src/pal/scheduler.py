@@ -138,10 +138,11 @@ class Scheduler:
             job["target"],
             "done" if ok else f"failed: {message}",
         )
-        if ok:
+        finished = self.db.job(job["id"]) if ok else None
+        if finished is not None:
             for listener in self.listeners:
                 try:
-                    listener.job_finished(self.db.job(job["id"]))
+                    listener.job_finished(finished)
                 except Exception:  # noqa: BLE001
                     logger.exception("listener failed")
 

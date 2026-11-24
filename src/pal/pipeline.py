@@ -150,6 +150,7 @@ def plan_integrate(config: Config, db: Database, run: int) -> Plan:
         problems.append("no data files for a processing detector")
     if problems:
         raise Unresolvable(problems)
+    assert sample_key  # no problems means a known sample
 
     images: list[str] = []
     make_nxs = False
@@ -263,7 +264,7 @@ def plan_reduce(config: Config, db: Database, name: str) -> Plan:
             [f"{len(status.missing)} of {len(status.members)} runs not complete"]
         )
     rule = status.rule
-    samples = {db.run(r)["sample"] for r in status.members}
+    samples = {(db.run(r) or {}).get("sample") for r in status.members}
     sample_key = rule.sample or (samples.pop() if len(samples) == 1 else None)
     if sample_key is None:
         raise Unresolvable(

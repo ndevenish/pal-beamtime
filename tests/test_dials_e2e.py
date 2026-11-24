@@ -20,8 +20,8 @@ from pal.pipeline import target_state
 from pal.scheduler import Scheduler
 from pal.watcher import Watcher
 
-DIALS_BIN = os.environ.get("PAL_TEST_DIALS_BIN")
-CUNIR = os.environ.get("PAL_TEST_CUNIR")
+DIALS_BIN = os.environ.get("PAL_TEST_DIALS_BIN", "")
+CUNIR = os.environ.get("PAL_TEST_CUNIR", "")
 
 pytestmark = [
     pytest.mark.dials,
@@ -77,7 +77,7 @@ def test_integrate_reduce_downstream(tmp_path):
     config = load_config(tmp_path / "pal.yaml")
     db = Database(config.db_path())
     Watcher(config, db).scan()
-    assert db.run(1)["ready_at"] and db.run(2)["ready_at"]
+    assert all((db.run(r) or {}).get("ready_at") for r in (1, 2))
     db.annotate([1, 2], {"sample": "cunir"})
     db.confirm([1, 2], "test")
 

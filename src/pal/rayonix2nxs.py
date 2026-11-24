@@ -10,13 +10,13 @@ import datetime
 import sys
 from argparse import ArgumentParser
 from pathlib import Path
-from typing import Any, Generic, Literal, TypeVar
+from typing import Any, ClassVar, Generic, Literal, TypeVar
 
 import dateutil.tz
 import h5py
 import numpy as np
 import pint
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 T = TypeVar("T")
 
@@ -27,12 +27,11 @@ NC = "\033[0m"
 class AttrValue(BaseModel, Generic[T]):
     value: T
 
-    class Config:
-        arbitrary_types_allowed = True
+    model_config = ConfigDict(arbitrary_types_allowed=True)
 
 
 class AttrStringShortName(AttrValue[str]):
-    short_name: str = None
+    short_name: str | None = None
 
 
 class AttrTransformation(AttrValue[pint.Quantity]):
@@ -46,13 +45,12 @@ def _handle_grouped_default(
     group: str,
     kwargs: dict[str, Any],
     *,
-    solo_name: str = None,
+    solo_name: str,
     rename: str | None = None,
 ) -> None:
     """For a class that has groups, allow a singular init property"""
     if (item := kwargs.pop(solo_name, None)) is not None:
         rename = rename or solo_name
-        solo_name = solo_name or group
         if group in kwargs:
             raise ValueError(
                 f"Cannot specify singular {solo_name} and {group} dictionary"
@@ -68,23 +66,23 @@ def _read_all_nexus_attrs(
 
     attrs = None
 
+    # Each class declares its own as a ClassVar; gather them up the hierarchy.
     for parent in target.__mro__:
-        if not hasattr(parent, "model_config"):
-            continue
-        if name not in parent.model_config:
+        value = vars(parent).get(name)
+        if value is None:
             continue
         if attrs is None:
-            copied_attrs = copy.copy(parent.model_config[name])
+            copied_attrs = copy.copy(value)
             if not isinstance(copied_attrs, (set, dict)):
                 copied_attrs = set(copied_attrs)
             attrs = copied_attrs
         else:
-            attrs.update(parent.model_config[name])
+            attrs.update(value)
     return attrs or None
 
 
 def _external_link_via_vds(
-    target_obj: h5py.Dataset, target_file_path: Path = None
+    target_obj: h5py.Dataset, target_file_path: Path | None = None
 ) -> h5py.VirtualLayout:
     """
     Create an ExternalLink equivalent (1:1) but as a VDS layout.
@@ -178,7 +176,7 @@ class NXobject(BaseModel):
         path = path or target.name.split("/")[1:]
         target.attrs["NX_class"] = type(self).__name__
         attrs = _read_all_nexus_attrs("nexus_attrs", self) or set()
-        base_fields = set(self.model_fields.keys())
+        base_fields = set(type(self).model_fields.keys())
         # Grouped attrs can have any name but are are dicts for typing
         grouped_attrs = _read_all_nexus_attrs("nexus_groups", self) or set()
         assert isinstance(grouped_attrs, set)
@@ -199,10 +197,9 @@ class NXobject(BaseModel):
 
     extra_fields: dict[str, Any] = {}
 
-    class Config:
-        arbitrary_types_allowed = True
+    model_config = ConfigDict(arbitrary_types_allowed=True)
 
-        nexus_groups = ["extra_fields"]
+    nexus_groups: ClassVar[list[str]] = ["extra_fields"]
 
 
 class NXsource(NXobject):
@@ -224,12 +221,12 @@ class NXdetector_module(NXobject):
 
 
 class NXdetector(NXobject):
-    description: str = None
-    local_name: str = None
-    depends_on: str = None
-    sensor_material: str = None
+    description: str | None = None
+    local_name: str | None = None
+    depends_on: str | None = None
+    sensor_material: str | None = None
     sensor_thickness: pint.Quantity | None = None
-    bit_depth_readout: int = None
+    bit_depth_readout: int | None = None
     beam_center_x: pint.Quantity | None = None
     beam_center_y: pint.Quantity | None = None
     x_pixel_size: pint.Quantity | None = None
@@ -244,8 +241,7 @@ class NXdetector(NXobject):
         _handle_grouped_default("detector_module", solo_name="module", kwargs=kwargs)
         super().__init__(**kwargs)
 
-    class Config:
-        nexus_groups = ["detector_module"]
+    nexus_groups: ClassVar[list[str]] = ["detector_module"]
 
 
 class NXinstrument(NXobject):
@@ -258,8 +254,7 @@ class NXinstrument(NXobject):
 
     detectors: dict[str, NXdetector] = {}
 
-    class Config:
-        nexus_groups = ["detectors"]
+    nexus_groups: ClassVar[list[str]] = ["detectors"]
 
 
 class NXdata(NXobject):
@@ -271,15 +266,13 @@ class NXdata(NXobject):
 
     datas: dict[str, h5py.Dataset | h5py.ExternalLink] = {}
 
-    class Config:
-        nexus_groups = ["datas"]
+    nexus_groups: ClassVar[list[str]] = ["datas"]
 
 
 class NXtransformations(NXobject):
     axes: dict[str, AttrTransformation] = {}
 
-    class Config:
-        nexus_groups = ["axes"]
+    nexus_groups: ClassVar[list[str]] = ["axes"]
 
 
 class NXsample(NXobject):
@@ -287,8 +280,7 @@ class NXsample(NXobject):
     depends_on: str | None = "."
     transformations: dict[str, NXtransformations] = {}
 
-    class Config:
-        nexus_groups = ["transformations"]
+    nexus_groups: ClassVar[list[str]] = ["transformations"]
 
 
 class NXentry(NXobject):
@@ -305,7 +297,8 @@ class NXentry(NXobject):
 class NXroot(NXobject):
     file_name: str | None
     file_time: datetime.datetime | None = Field(
-        default_factory=datetime.datetime.utcnow
+        # Naive UTC, as the 2024 tool wrote it
+        default_factory=lambda: datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
     )
     HDF5_Version: str = h5py.version.hdf5_version
     entry: NXentry | None = None
@@ -313,12 +306,11 @@ class NXroot(NXobject):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
-    class Config:
-        nexus_attrs = [
-            "file_name",
-            "file_time",
-            "HDF5_Version",
-        ]
+    nexus_attrs: ClassVar[list[str]] = [
+        "file_name",
+        "file_time",
+        "HDF5_Version",
+    ]
 
 
 class PALH5:
@@ -426,7 +418,10 @@ def main(argv: list[str] | None = None) -> None:
 
     # Generate the tz_offset NXmx wants. The spec asks for: "ISO 8601
     # time_zone offset from UTC". Interpreting as e.g. +08:00.
-    tz_offset = source.run.time.tzinfo.utcoffset(source.run.time).total_seconds()
+    utc_offset = source.run.time.utcoffset()
+    if utc_offset is None:
+        raise ValueError("Run start time has no time zone")
+    tz_offset = utc_offset.total_seconds()
     tz_offset_str = f"{tz_offset // 3600:+03.0f}:{tz_offset % 3600:02.0f}"
 
     # Work out the dimension values
@@ -532,6 +527,7 @@ def main(argv: list[str] | None = None) -> None:
         ),
     )
 
+    assert root.entry is not None and root.entry.instrument is not None
     root.entry.instrument.beam = NXbeam(
         incident_wavelength=pint.Quantity(
             np.array(source.run.wavelength),

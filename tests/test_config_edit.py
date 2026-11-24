@@ -277,15 +277,14 @@ def _commit_from_preview(client, html: str, who="alice"):
     import re
     from html import unescape
 
-    new_text = unescape(
-        re.search(
-            r'<textarea name="new_text" hidden>(.*?)</textarea>', html, re.S
-        ).group(1)
-    )
-    base = re.search(r'name="base_hash" value="([0-9a-f]+)"', html).group(1)
-    message = unescape(
-        re.search(r'name="message" size="50" value="([^"]*)"', html).group(1)
-    )
+    def find(pattern: str) -> str:
+        match = re.search(pattern, html, re.S)
+        assert match, pattern
+        return match.group(1)
+
+    new_text = unescape(find(r'<textarea name="new_text" hidden>(.*?)</textarea>'))
+    base = find(r'name="base_hash" value="([0-9a-f]+)"')
+    message = unescape(find(r'name="message" size="50" value="([^"]*)"'))
     return client.post(
         "/config/commit",
         data={
