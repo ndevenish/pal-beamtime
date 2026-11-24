@@ -190,6 +190,9 @@ def create_app(
         app.include_router(
             dcserver.build_router(lambda: engine.config, engine.db), prefix="/dcserver"
         )
+        app.include_router(
+            dcserver.build_expeye_router(lambda: engine.config), prefix="/expeye"
+        )
 
     def render(request: Request, name: str, **context: Any) -> HTMLResponse:
         cfg = engine.config

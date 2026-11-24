@@ -179,3 +179,28 @@ def test_recipe_wrapper_shape():
     w = recipe_wrapper({"a": 1}, {"b": 2})
     assert w["recipe"]["start"] == [[1, {}]]
     assert w["recipe"]["1"]["queue"]
+
+
+def test_ssx_live_sample_picker_flow(app_client):
+    """ssx-live: create a sample for a crystal (Expeye), then link it (DCServer)."""
+    client, engine = app_client
+    proteins = client.get("/dcserver/visit/ue_test_SFX/proteins").json()
+    crystal = next(p for p in proteins if p["acronym"] == "cld")["crystals"][0]
+    sample = client.post(
+        "/expeye/samples", json={"name": "x", "crystalId": crystal["crystalId"]}
+    ).json()
+    assert (
+        client.patch(
+            "/dcserver/dcg/3", json={"blSampleId": sample["blSampleId"]}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.patch(
+            "/dcserver/dc/3", json={"blSampleId": sample["blSampleId"]}
+        ).status_code
+        == 200
+    )
+    assert engine.db.run(3)["sample"] == "cld"
+    assert client.post("/expeye/samples", json={"crystalId": 999}).status_code == 400
+    assert client.post("/expeye/proposals/x/proteins", json={}).status_code == 501

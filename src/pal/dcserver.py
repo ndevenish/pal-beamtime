@@ -204,3 +204,35 @@ def build_router(get_config: Callable[[], Config], db: Database) -> APIRouter:
         return _set_sample(dcgid, body)
 
     return router
+
+
+def build_expeye_router(get_config: Callable[[], Config]) -> APIRouter:
+    """The one Expeye call ssx-live's sample picker needs.
+
+    ssx-live assigns a sample by creating a BLSample for the chosen crystal,
+    then linking it through the DCServer. Here every crystal already has a
+    sample with the same id, so creating one just returns it. New proteins
+    and crystals belong in pal's config, so those calls are refused."""
+    router = APIRouter()
+
+    @router.post("/samples")
+    def create_sample(body: dict = Body(...)) -> dict:  # noqa: B008
+        config = get_config()
+        by_id = {v: k for k, v in sample_ids(config).items()}
+        key = by_id.get(int(body.get("crystalId", -1)))
+        if key is None:
+            raise HTTPException(400, "Unknown crystalId")
+        return {
+            "blSampleId": sample_ids(config)[key],
+            "name": body.get("name") or config.samples[key].name,
+            "crystalId": sample_ids(config)[key],
+        }
+
+    @router.post("/{rest:path}")
+    def refuse(rest: str) -> dict:
+        raise HTTPException(
+            501,
+            "Proteins and crystals are defined in pal's config file, not via ssx-live",
+        )
+
+    return router
