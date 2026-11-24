@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Jobs</h1>
+<p>
+  <a href="/jobs?state=queued,submitted,running,held">active</a> ·
+  <a href="/jobs?state=failed">failed</a> ·
+  <a href="/jobs?state=done">done</a> ·
+  <a href="/jobs">all</a>
+  {% for stage in ["integrate", "reduce", "downstream"] %} · <a href="/jobs?stage={{ stage }}{% if filter_state %}&state={{ filter_state }}{% endif %}">{{ stage }}</a>{% endfor %}
+</p>
+<div class="wrap">
+<table>
+<thead><tr><th>Job</th><th>Stage</th><th>Target</th><th>State</th><th>Approach</th><th>By</th><th>Created</th><th>Finished</th><th>Backend id</th><th>Message</th><th></th></tr></thead>
+<tbody>
+{% for j in jobs %}
+<tr>
+  <td>{{ j.id }}</td><td>{{ j.stage }}</td>
+  <td>{% if j.target.startswith("run:") %}<a href="/runs/{{ j.target[4:] }}">{{ j.target }}</a>{% else %}{{ j.target }}{% endif %}</td>
+  <td><span class="badge s-{{ j.state }}">{{ j.state }}</span></td>
+  <td>{{ j.approach }}</td><td class="muted">{{ j.requested_by or "" }}</td>
+  <td>{{ j.created_at | t }}</td><td>{{ j.finished_at | t }}</td>
+  <td class="muted">{{ j.backend_id or "" }}</td><td class="muted">{{ j.message or "" }}</td>
+  <td><a href="/jobs/{{ j.id }}/log" target="_blank">log</a>
+    {% if j.state in active %}<form class="inline" method="post" action="/jobs/{{ j.id }}/cancel"><button>Cancel</button></form>{% endif %}
+    {% if j.state == "failed" %}<form class="inline" method="post" action="/resubmit"><input type="hidden" name="stage" value="{{ j.stage }}"><input type="hidden" name="target" value="{{ j.target }}"><button>Retry</button></form>{% endif %}
+  </td>
+</tr>
+{% else %}<tr><td colspan="11" class="muted">No jobs.</td></tr>{% endfor %}
+</tbody>
+</table>
+</div>
+{% endblock %}

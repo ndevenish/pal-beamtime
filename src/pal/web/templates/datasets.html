@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Datasets</h1>
+<p class="muted">A dataset is reduced automatically once every confirmed run it contains has a current integrate result. Datasets are defined in the config file.</p>
+{% for d in datasets %}
+{% set s = d.status %}
+<div class="card">
+  <h2 style="margin-top:0">{{ d.name }}
+    {% if s.complete %}<span class="badge s-current">complete</span>{% elif s.members %}<span class="badge s-arriving">incomplete</span>{% else %}<span class="badge">no runs</span>{% endif %}
+    <span class="badge s-{{ d.reduce.status }}">reduce: {{ d.reduce.status }}</span>
+  </h2>
+  <p class="muted">Rule: {{ s.rule.model_dump(exclude_none=True) | tojson }} · {{ s.members | length }} runs{% if s.missing %} · {{ s.missing | length }} not complete{% endif %}</p>
+  {% if s.missing %}
+  <details><summary>Incomplete runs</summary>
+    <ul>{% for run, why in s.missing.items() %}<li><a href="/runs/{{ run }}">{{ run }}</a>: {{ why }}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+  {% if s.complete %}
+  <form method="post" action="/datasets/{{ d.name }}/reduce" class="inline"><button>Reduce now</button></form>
+  {% endif %}
+  {% if d.products %}
+  <h2>Products of job {{ d.latest_done.id }} <span class="muted">({{ d.latest_done.approach }}, {{ d.latest_done.finished_at | t }})</span></h2>
+  <table>
+  <thead><tr><th>Product</th><th class="num">d_min</th><th class="num">Completeness</th><th class="num">Multiplicity</th><th class="num">CC½</th><th>MTZ</th><th>Downstream</th><th class="num">R-work</th><th class="num">R-free</th></tr></thead>
+  <tbody>
+  {% for p in d.products %}{% set st = p.product.stats or {} %}{% set ds = p.downstream %}
+  <tr>
+    <td>{{ p.product.label }}</td>
+    <td class="num">{{ st.d_min or "" }}</td>
+    <td class="num">{{ "%.1f" % st.completeness if st.completeness is not none else "" }}</td>
+    <td class="num">{{ "%.1f" % st.multiplicity if st.multiplicity is not none else "" }}</td>
+    <td class="num">{{ "%.3f" % st.cc_one_half if st.cc_one_half is not none else "" }}</td>
+    <td class="muted">{{ p.product.path }}</td>
+    <td><span class="badge s-{{ ds.status }}">{{ ds.status }}</span> <span class="muted">{{ ds.detail }}</span></td>
+    {% set dstats = ds.latest_job.stats if ds.latest_job and ds.latest_job.stats else {} %}
+    <td class="num">{{ dstats.r_work or "" }}</td>
+    <td class="num">{{ dstats.r_free or "" }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+  </table>
+  {% endif %}
+  {% if d.reduce_jobs %}
+  <details><summary>Recent reduce jobs</summary>
+  <table>{% for j in d.reduce_jobs %}<tr><td>{{ j.id }}</td><td><span class="badge s-{{ j.state }}">{{ j.state }}</span></td><td>{{ j.approach }}</td><td>{{ j.inputs.integrate_jobs | length if j.inputs.integrate_jobs else "" }} runs</td><td>{{ j.created_at | t }}</td><td class="muted">{{ j.message or "" }}</td><td><a href="/jobs/{{ j.id }}/log" target="_blank">log</a></td></tr>{% endfor %}</table>
+  </details>
+  {% endif %}
+</div>
+{% else %}
+<p class="muted">No datasets defined. Add a <code>datasets:</code> section to the config.</p>
+{% endfor %}
+{% endblock %}

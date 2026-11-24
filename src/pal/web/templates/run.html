@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Run {{ row.run }}</h1>
+<div class="card">
+  <p>
+    {% if row.ready_at %}<span class="badge s-ready">ready {{ row.ready_at | t }}</span>{% else %}<span class="badge s-arriving">arriving</span>{% endif %}
+    {% if row.confirmed_at %}<span class="badge s-current">confirmed {{ row.confirmed_at | t }} by {{ row.confirmed_by }}</span>{% endif %}
+    {% if row.bad %}<span class="badge s-bad">marked bad</span>{% endif %}
+    <span class="badge s-{{ state.status }}">integrate: {{ state.status }}</span> <span class="muted">{{ state.detail }}</span>
+  </p>
+  <p>Sample <b>{{ row.sample or "—" }}</b> · chip <b>{{ row.chip or "—" }}</b> · condition <b>{{ row.condition or "—" }}</b> · tags {{ (row.tags or []) | join(", ") or "—" }}{% if row.notes %} · {{ row.notes }}{% endif %}</p>
+  {% if problems %}<p><span class="badge s-failed">cannot process</span> {{ problems | join("; ") }}</p>{% endif %}
+  {% if plan %}
+  <form method="post" action="/resubmit" class="inline">
+    <input type="hidden" name="stage" value="integrate"><input type="hidden" name="target" value="run:{{ row.run }}">
+    <button>Queue integrate with current inputs</button>
+  </form>
+  {% endif %}
+</div>
+<h2>Files</h2>
+<table>
+<thead><tr><th>Path</th><th>Detector</th><th class="num">Size</th><th>Last change</th><th>Ready</th><th class="num">Frames</th><th>Check</th></tr></thead>
+<tbody>
+{% for f in files %}
+<tr><td>{{ f.path }}</td><td>{{ f.detector }}</td><td class="num">{{ "{:,}".format(f.size) }}</td><td>{{ f.last_change | t }}</td><td>{{ f.ready_at | t }}</td><td class="num">{{ f.n_frames or "" }}{% if f.expected_frames %} / {{ f.expected_frames }}{% endif %}</td><td class="muted">{{ f.check_error or "" }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% if plan %}
+<h2>Resolved parameters</h2>
+<pre>{{ plan.context | tojson(indent=2) }}</pre>
+{% endif %}
+<h2>Integrate jobs</h2>
+<table>
+<thead><tr><th>Job</th><th>State</th><th>Approach</th><th>Created</th><th>Finished</th><th>Stats</th><th>Message</th><th></th></tr></thead>
+<tbody>
+{% for j in jobs %}
+<tr><td>{{ j.id }}</td><td><span class="badge s-{{ j.state }}">{{ j.state }}</span></td><td>{{ j.approach }}</td><td>{{ j.created_at | t }}</td><td>{{ j.finished_at | t }}</td><td class="muted">{{ j.stats | tojson if j.stats else "" }}</td><td class="muted">{{ j.message or "" }}</td><td><a href="/jobs/{{ j.id }}/log" target="_blank">log</a></td></tr>
+{% else %}<tr><td colspan="8" class="muted">None</td></tr>{% endfor %}
+</tbody>
+</table>
+<h2>Annotation history</h2>
+<table>
+<thead><tr><th>When</th><th>Who</th><th>Field</th><th>Old</th><th>New</th></tr></thead>
+<tbody>
+{% for l in log %}<tr><td>{{ l.at | t }}</td><td>{{ l.who or "" }}</td><td>{{ l.field }}</td><td class="muted">{{ l.old or "" }}</td><td>{{ l.new or "" }}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">None</td></tr>{% endfor %}
+</tbody>
+</table>
+{% endblock %}

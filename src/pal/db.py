@@ -1,0 +1,474 @@
+"""SQLite state: everything pal discovers or decides. Humans never edit this."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS runs (
+    run INTEGER PRIMARY KEY,
+    first_seen REAL NOT NULL,
+    ready_at REAL,
+    n_frames INTEGER,
+    confirmed_at REAL,
+    confirmed_by TEXT,
+    bad INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS files (
+    path TEXT PRIMARY KEY,
+    run INTEGER NOT NULL,
+    detector TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    mtime REAL NOT NULL,
+    first_seen REAL NOT NULL,
+    last_change REAL NOT NULL,
+    ready_at REAL,
+    n_frames INTEGER,
+    expected_frames INTEGER,
+    check_error TEXT
+);
+CREATE INDEX IF NOT EXISTS files_run ON files(run);
+CREATE TABLE IF NOT EXISTS size_history (
+    path TEXT NOT NULL,
+    at REAL NOT NULL,
+    size INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS annotations (
+    run INTEGER PRIMARY KEY,
+    sample TEXT,
+    chip TEXT,
+    condition TEXT,
+    tags TEXT NOT NULL DEFAULT '[]',
+    notes TEXT,
+    updated_at REAL
+);
+CREATE TABLE IF NOT EXISTS annotation_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run INTEGER NOT NULL,
+    field TEXT NOT NULL,
+    old TEXT,
+    new TEXT,
+    at REAL NOT NULL,
+    who TEXT
+);
+CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    stage TEXT NOT NULL,
+    target TEXT NOT NULL,
+    approach TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    input_hash TEXT NOT NULL,
+    inputs TEXT NOT NULL DEFAULT '{}',
+    workdir TEXT NOT NULL,
+    state TEXT NOT NULL,
+    backend TEXT,
+    backend_id TEXT,
+    created_at REAL NOT NULL,
+    submitted_at REAL,
+    finished_at REAL,
+    exit_code INTEGER,
+    message TEXT,
+    stats TEXT,
+    requested_by TEXT
+);
+CREATE INDEX IF NOT EXISTS jobs_target ON jobs(stage, target);
+CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state);
+CREATE TABLE IF NOT EXISTS products (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL,
+    dataset TEXT NOT NULL,
+    label TEXT NOT NULL,
+    path TEXT NOT NULL,
+    stats TEXT
+);
+CREATE TABLE IF NOT EXISTS published (
+    key TEXT PRIMARY KEY,
+    at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+"""
+
+# Job states. `queued` = created, waiting for a free backend slot.
+ACTIVE_STATES = ("queued", "submitted", "running", "held")
+FINAL_STATES = ("done", "failed", "cancelled")
+
+ANNOTATION_FIELDS = ("sample", "chip", "condition", "tags", "notes")
+
+
+def _decode(row: sqlite3.Row | None, json_fields: tuple[str, ...] = ()) -> dict | None:
+    if row is None:
+        return None
+    out = dict(row)
+    for field in json_fields:
+        if field in out and isinstance(out[field], str):
+            try:
+                out[field] = json.loads(out[field])
+            except json.JSONDecodeError:
+                pass
+    return out
+
+
+class Database:
+    def __init__(self, path: Path | str):
+        self.path = str(path)
+        self._lock = threading.RLock()
+        with self.connect() as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.executescript(SCHEMA)
+
+    @contextmanager
+    def connect(self) -> Iterator[sqlite3.Connection]:
+        with self._lock:
+            conn = sqlite3.connect(self.path, timeout=30)
+            conn.row_factory = sqlite3.Row
+            try:
+                with conn:
+                    yield conn
+            finally:
+                conn.close()
+
+    # Change counter, so the UI can tell when to refresh
+
+    def bump(self, conn: sqlite3.Connection) -> None:
+        conn.execute(
+            "INSERT INTO meta(key, value) VALUES ('version', '1') "
+            "ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1"
+        )
+
+    def version(self) -> int:
+        with self.connect() as conn:
+            row = conn.execute("SELECT value FROM meta WHERE key='version'").fetchone()
+            return int(row[0]) if row else 0
+
+    # Runs and files
+
+    def upsert_file(
+        self, path: str, run: int, detector: str, size: int, mtime: float, now: float
+    ) -> dict:
+        """Record a stat of a file. Returns the stored row after the update."""
+        with self.connect() as conn:
+            existing = conn.execute("SELECT * FROM files WHERE path=?", (path,)).fetchone()
+            if existing is None:
+                conn.execute(
+                    "INSERT INTO files(path, run, detector, size, mtime, first_seen, last_change) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (path, run, detector, size, mtime, now, now),
+                )
+                conn.execute(
+                    "INSERT INTO size_history(path, at, size) VALUES (?, ?, ?)",
+                    (path, now, size),
+                )
+                conn.execute(
+                    "INSERT OR IGNORE INTO runs(run, first_seen) VALUES (?, ?)", (run, now)
+                )
+                self.bump(conn)
+            elif existing["size"] != size or existing["mtime"] != mtime:
+                # Changed: no longer ready
+                conn.execute(
+                    "UPDATE files SET size=?, mtime=?, last_change=?, ready_at=NULL, "
+                    "check_error=NULL WHERE path=?",
+                    (size, mtime, now, path),
+                )
+                conn.execute(
+                    "INSERT INTO size_history(path, at, size) VALUES (?, ?, ?)",
+                    (path, now, size),
+                )
+                if existing["ready_at"] is not None:
+                    conn.execute("UPDATE runs SET ready_at=NULL WHERE run=?", (run,))
+                self.bump(conn)
+            row = conn.execute("SELECT * FROM files WHERE path=?", (path,)).fetchone()
+            return dict(row)
+
+    def mark_file(
+        self,
+        path: str,
+        *,
+        ready_at: float | None,
+        n_frames: int | None = None,
+        expected_frames: int | None = None,
+        check_error: str | None = None,
+    ) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE files SET ready_at=?, n_frames=?, expected_frames=?, check_error=? "
+                "WHERE path=?",
+                (ready_at, n_frames, expected_frames, check_error, path),
+            )
+            self.bump(conn)
+
+    def files(self, run: int | None = None) -> list[dict]:
+        with self.connect() as conn:
+            if run is None:
+                rows = conn.execute("SELECT * FROM files ORDER BY run, path").fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM files WHERE run=? ORDER BY path", (run,)
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    def set_run_ready(self, run: int, ready_at: float | None, n_frames: int | None) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE runs SET ready_at=?, n_frames=? WHERE run=?", (ready_at, n_frames, run)
+            )
+            self.bump(conn)
+
+    def runs(self) -> list[dict]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT r.*, a.sample, a.chip, a.condition, a.tags, a.notes "
+                "FROM runs r LEFT JOIN annotations a ON a.run = r.run ORDER BY r.run"
+            ).fetchall()
+            return [_decode(r, ("tags",)) for r in rows]  # type: ignore[misc]
+
+    def run(self, run: int) -> dict | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT r.*, a.sample, a.chip, a.condition, a.tags, a.notes "
+                "FROM runs r LEFT JOIN annotations a ON a.run = r.run WHERE r.run=?",
+                (run,),
+            ).fetchone()
+            return _decode(row, ("tags",))
+
+    def max_run(self) -> int | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT MAX(run) FROM runs").fetchone()
+            return row[0]
+
+    def confirm(self, runs: list[int], who: str | None, now: float | None = None) -> int:
+        now = now or time.time()
+        with self.connect() as conn:
+            count = 0
+            for run in runs:
+                cur = conn.execute(
+                    "UPDATE runs SET confirmed_at=?, confirmed_by=? "
+                    "WHERE run=? AND confirmed_at IS NULL",
+                    (now, who, run),
+                )
+                count += cur.rowcount
+            self.bump(conn)
+            return count
+
+    def unconfirm(self, runs: list[int]) -> None:
+        with self.connect() as conn:
+            for run in runs:
+                conn.execute(
+                    "UPDATE runs SET confirmed_at=NULL, confirmed_by=NULL WHERE run=?", (run,)
+                )
+            self.bump(conn)
+
+    def set_bad(self, runs: list[int], bad: bool) -> None:
+        with self.connect() as conn:
+            for run in runs:
+                conn.execute("UPDATE runs SET bad=? WHERE run=?", (int(bad), run))
+            self.bump(conn)
+
+    # Annotations
+
+    def annotation(self, run: int) -> dict[str, Any]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM annotations WHERE run=?", (run,)).fetchone()
+            return _decode(row, ("tags",)) or {"run": run, "tags": []}
+
+    def annotations(self) -> dict[int, dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM annotations").fetchall()
+            return {r["run"]: _decode(r, ("tags",)) for r in rows}  # type: ignore[misc]
+
+    def annotate(
+        self, runs: list[int], changes: dict[str, Any], who: str | None = None
+    ) -> None:
+        """Set annotation fields for each run. A value of None clears the field."""
+        bad = set(changes) - set(ANNOTATION_FIELDS)
+        if bad:
+            raise ValueError(f"Unknown annotation fields: {', '.join(sorted(bad))}")
+        now = time.time()
+        with self.connect() as conn:
+            for run in runs:
+                conn.execute("INSERT OR IGNORE INTO annotations(run) VALUES (?)", (run,))
+                current = _decode(
+                    conn.execute("SELECT * FROM annotations WHERE run=?", (run,)).fetchone(),
+                    ("tags",),
+                )
+                for field, value in changes.items():
+                    old = current.get(field) if current else None
+                    stored = json.dumps(sorted(set(value or []))) if field == "tags" else value
+                    old_stored = json.dumps(old) if field == "tags" else old
+                    if old_stored == stored:
+                        continue
+                    conn.execute(
+                        f"UPDATE annotations SET {field}=?, updated_at=? WHERE run=?",
+                        (stored, now, run),
+                    )
+                    conn.execute(
+                        "INSERT INTO annotation_log(run, field, old, new, at, who) "
+                        "VALUES (?, ?, ?, ?, ?, ?)",
+                        (run, field, old_stored, stored, now, who),
+                    )
+            self.bump(conn)
+
+    def annotation_log(self, run: int | None = None, limit: int = 200) -> list[dict]:
+        with self.connect() as conn:
+            if run is None:
+                rows = conn.execute(
+                    "SELECT * FROM annotation_log ORDER BY id DESC LIMIT ?", (limit,)
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM annotation_log WHERE run=? ORDER BY id DESC LIMIT ?",
+                    (run, limit),
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    # Jobs
+
+    def create_job(
+        self,
+        *,
+        stage: str,
+        target: str,
+        approach: str,
+        fingerprint: str,
+        input_hash: str,
+        inputs: dict,
+        workdir: str,
+        requested_by: str | None = None,
+    ) -> int:
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO jobs(stage, target, approach, fingerprint, input_hash, inputs, "
+                "workdir, state, created_at, requested_by) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)",
+                (
+                    stage,
+                    target,
+                    approach,
+                    fingerprint,
+                    input_hash,
+                    json.dumps(inputs),
+                    workdir,
+                    time.time(),
+                    requested_by,
+                ),
+            )
+            self.bump(conn)
+            return int(cur.lastrowid)  # type: ignore[arg-type]
+
+    def update_job(self, job_id: int, **fields: Any) -> None:
+        if not fields:
+            return
+        if "stats" in fields and fields["stats"] is not None and not isinstance(
+            fields["stats"], str
+        ):
+            fields["stats"] = json.dumps(fields["stats"])
+        sets = ", ".join(f"{k}=?" for k in fields)
+        with self.connect() as conn:
+            conn.execute(f"UPDATE jobs SET {sets} WHERE id=?", (*fields.values(), job_id))
+            self.bump(conn)
+
+    def job(self, job_id: int) -> dict | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+            return _decode(row, ("inputs", "stats"))
+
+    def jobs(
+        self,
+        *,
+        stage: str | None = None,
+        target: str | None = None,
+        states: tuple[str, ...] | None = None,
+        limit: int | None = None,
+    ) -> list[dict]:
+        clauses, args = [], []
+        if stage:
+            clauses.append("stage=?")
+            args.append(stage)
+        if target:
+            clauses.append("target=?")
+            args.append(target)
+        if states:
+            clauses.append(f"state IN ({','.join('?' * len(states))})")
+            args.extend(states)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        sql = f"SELECT * FROM jobs {where} ORDER BY id DESC"
+        if limit:
+            sql += f" LIMIT {int(limit)}"
+        with self.connect() as conn:
+            rows = conn.execute(sql, args).fetchall()
+            return [_decode(r, ("inputs", "stats")) for r in rows]  # type: ignore[misc]
+
+    def latest_jobs(self, stage: str) -> dict[str, dict]:
+        """The most recent job for every target of a stage."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM jobs WHERE id IN "
+                "(SELECT MAX(id) FROM jobs WHERE stage=? GROUP BY target)",
+                (stage,),
+            ).fetchall()
+            return {r["target"]: _decode(r, ("inputs", "stats")) for r in rows}  # type: ignore[misc]
+
+    def job_for_hash(self, stage: str, target: str, input_hash: str) -> dict | None:
+        """The newest job for this exact input, excluding cancelled ones."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM jobs WHERE stage=? AND target=? AND input_hash=? "
+                "AND state != 'cancelled' ORDER BY id DESC LIMIT 1",
+                (stage, target, input_hash),
+            ).fetchone()
+            return _decode(row, ("inputs", "stats"))
+
+    def count_active(self) -> int:
+        with self.connect() as conn:
+            row = conn.execute(
+                f"SELECT COUNT(*) FROM jobs WHERE state IN "
+                f"({','.join('?' * (len(ACTIVE_STATES) - 1))})",
+                [s for s in ACTIVE_STATES if s != "queued"],
+            ).fetchone()
+            return int(row[0])
+
+    # Products
+
+    def replace_products(self, job_id: int, dataset: str, products: list[dict]) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM products WHERE job_id=?", (job_id,))
+            for p in products:
+                conn.execute(
+                    "INSERT INTO products(job_id, dataset, label, path, stats) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (job_id, dataset, p["label"], p["path"], json.dumps(p.get("stats"))),
+                )
+            self.bump(conn)
+
+    def products(self, job_id: int | None = None) -> list[dict]:
+        with self.connect() as conn:
+            if job_id is None:
+                rows = conn.execute("SELECT * FROM products ORDER BY id").fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM products WHERE job_id=? ORDER BY id", (job_id,)
+                ).fetchall()
+            return [_decode(r, ("stats",)) for r in rows]  # type: ignore[misc]
+
+    # Message publishing bookkeeping
+
+    def mark_published(self, key: str) -> bool:
+        """Record that a message was sent. Returns False if already sent."""
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO published(key, at) VALUES (?, ?)", (key, time.time())
+            )
+            return cur.rowcount == 1
+
+    def unmark_published(self, key: str) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM published WHERE key=?", (key,))

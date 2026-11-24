@@ -1,0 +1,166 @@
+"""Find data files and decide when each run is completely transferred.
+
+Only `stat` is used until a file has stopped changing; HDF5 files are opened
+only after that, and never with file locking.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from .config import Config, DetectorConfig
+from .db import Database
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class ContentCheck:
+    n_frames: int | None
+    expected_frames: int | None
+    error: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        if self.error:
+            return False
+        if self.expected_frames is not None and self.n_frames != self.expected_frames:
+            return False
+        return True
+
+
+def check_rayonix_h5(path: Path, run: int, expected_frames_path: str | None) -> ContentCheck:
+    """Open a PAL Rayonix h5 and check its image stack is readable."""
+    import h5py  # imported late so HDF5_USE_FILE_LOCKING is already set
+
+    try:
+        with h5py.File(path, "r") as handle:
+            groups = [k for k in handle.keys() if k.startswith("R") and k[1:].isdigit()]
+            if len(groups) != 1:
+                return ContentCheck(None, None, f"expected one R#### group, found {groups}")
+            data = handle[groups[0]]["scan_dat/raymx_data"]
+            n_frames = int(data.shape[0])
+            if n_frames == 0:
+                return ContentCheck(0, None, "no frames")
+            # Read the final frame: fails if the end of the file is missing
+            data[n_frames - 1]
+            expected = None
+            if expected_frames_path:
+                key = expected_frames_path.format(run=run)
+                if key in handle:
+                    expected = int(handle[key][()])
+                else:
+                    return ContentCheck(n_frames, None, f"missing {key}")
+            return ContentCheck(n_frames, expected)
+    except Exception as e:  # noqa: BLE001 - any read failure means not ready yet
+        return ContentCheck(None, None, f"{type(e).__name__}: {e}")
+
+
+class Watcher:
+    def __init__(self, config: Config, db: Database, clock=time.time):
+        self.config = config
+        self.db = db
+        self.clock = clock
+        self._regexes = {
+            name: re.compile(det.run_regex) for name, det in config.detectors.items()
+        }
+
+    def discover(self) -> list[tuple[Path, int, str]]:
+        """All matching files as (path, run, detector)."""
+        root = self.config.visit.raw_path()
+        found: list[tuple[Path, int, str]] = []
+        if not root.is_dir():
+            return found
+        claimed: set[Path] = set()
+        for name, det in self.config.detectors.items():
+            for path in sorted(root.glob(det.glob)):
+                if path in claimed or not path.is_file():
+                    continue
+                rel = path.relative_to(root).as_posix()
+                match = self._regexes[name].search(rel)
+                if not match:
+                    continue
+                claimed.add(path)
+                found.append((path, int(match.group("run")), name))
+        return found
+
+    def scan(self) -> dict[str, int]:
+        """One pass: record stats, update file and run readiness."""
+        now = self.clock()
+        files = self.discover()
+        for path, run, detector in files:
+            try:
+                st = path.stat()
+            except FileNotFoundError:
+                continue
+            self.db.upsert_file(str(path), run, detector, st.st_size, st.st_mtime, now)
+        newly_ready = self._update_readiness(now)
+        return {"files": len(files), "newly_ready_runs": newly_ready}
+
+    def _update_readiness(self, now: float) -> int:
+        cfg = self.config.readiness
+        max_run = self.db.max_run() or 0
+        by_run: dict[int, list[dict]] = {}
+        for row in self.db.files():
+            by_run.setdefault(row["run"], []).append(row)
+
+        newly_ready = 0
+        runs = {r["run"]: r for r in self.db.runs()}
+        for run, rows in by_run.items():
+            later_run_exists = run < max_run
+            for row in rows:
+                if row["ready_at"] is not None:
+                    continue
+                quiet_for = now - row["last_change"]
+                if quiet_for < cfg.stable_seconds:
+                    continue
+                if not later_run_exists and quiet_for < cfg.lone_stable_seconds:
+                    continue
+                det: DetectorConfig = self.config.detectors[row["detector"]]
+                if det.kind == "rayonix" and cfg.content_check:
+                    check = check_rayonix_h5(Path(row["path"]), run, cfg.expected_frames_path)
+                    if not check.ok:
+                        error = check.error or (
+                            f"{check.n_frames} of {check.expected_frames} frames"
+                        )
+                        if error != row["check_error"]:
+                            logger.info("Not ready: %s: %s", row["path"], error)
+                            self.db.mark_file(
+                                row["path"],
+                                ready_at=None,
+                                n_frames=check.n_frames,
+                                expected_frames=check.expected_frames,
+                                check_error=error,
+                            )
+                        continue
+                    self.db.mark_file(
+                        row["path"],
+                        ready_at=now,
+                        n_frames=check.n_frames,
+                        expected_frames=check.expected_frames,
+                    )
+                    row["n_frames"] = check.n_frames
+                else:
+                    self.db.mark_file(row["path"], ready_at=now)
+                row["ready_at"] = now
+
+            process_rows = [
+                r for r in rows if self.config.detectors[r["detector"]].role == "process"
+            ]
+            all_ready = bool(process_rows) and all(r["ready_at"] for r in process_rows)
+            run_row = runs.get(run)
+            if all_ready and run_row and run_row["ready_at"] is None:
+                frames = [r.get("n_frames") for r in process_rows]
+                n_frames = (
+                    sum(f for f in frames if f)
+                    if any(frames)
+                    else len(process_rows)
+                )
+                self.db.set_run_ready(run, now, n_frames)
+                newly_ready += 1
+                logger.info("Run %d ready (%s frames)", run, n_frames)
+        return newly_ready

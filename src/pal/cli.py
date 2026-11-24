@@ -1,0 +1,314 @@
+"""Command line interface: `pal --help`."""
+
+from __future__ import annotations
+
+import json
+import logging
+import sys
+from pathlib import Path
+
+import click
+
+from .config import load_config
+from .db import Database
+
+DEFAULT_CONFIG = "pal.yaml"
+
+
+def _config_option(f):
+    return click.option(
+        "-c",
+        "--config",
+        "config_path",
+        envvar="PAL_CONFIG",
+        default=DEFAULT_CONFIG,
+        show_default=True,
+        type=click.Path(path_type=Path),
+        help="Config file (or set PAL_CONFIG).",
+    )(f)
+
+
+def _load(config_path: Path):
+    try:
+        config = load_config(config_path)
+    except FileNotFoundError:
+        raise click.ClickException(f"No config file at {config_path}") from None
+    except Exception as e:  # noqa: BLE001
+        raise click.ClickException(f"Invalid config {config_path}:\n{e}") from e
+    return config, Database(config.db_path())
+
+
+def _runs(text: str) -> list[int]:
+    from .ranges import expand_closed
+
+    try:
+        return expand_closed(text)
+    except ValueError as e:
+        raise click.BadParameter(str(e)) from e
+
+
+@click.group()
+@click.option("-v", "--verbose", is_flag=True)
+def main(verbose: bool) -> None:
+    """Track, process and reduce PAL-XFEL serial crystallography runs."""
+    logging.basicConfig(
+        level=logging.DEBUG if verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+
+
+@main.command()
+@_config_option
+def check(config_path: Path) -> None:
+    """Validate the config file and report missing files."""
+    config, _ = _load(config_path)
+    warnings = config.file_warnings()
+    for w in warnings:
+        click.secho(f"warning: {w}", fg="yellow")
+    click.secho(
+        f"{config_path}: valid ({len(config.samples)} samples, {len(config.datasets)} datasets, "
+        f"{len(warnings)} warnings)",
+        fg="green",
+    )
+
+
+@main.command()
+@_config_option
+@click.option("--host", default=None)
+@click.option("--port", type=int, default=None)
+@click.option("--backend", type=click.Choice(["condor", "local", "dry-run"]), default=None, help="Override the configured backend.")
+def serve(config_path: Path, host: str | None, port: int | None, backend: str | None) -> None:
+    """Run the web UI with the watcher and scheduler in the background."""
+    import uvicorn
+
+    from .jobs import make_backend
+    from .web.app import create_app
+
+    config, _ = _load(config_path)
+    be = None
+    if backend:
+        config.backend.kind = backend  # type: ignore[assignment]
+        be = make_backend(config)
+    app = create_app(config_path, backend=be)
+    uvicorn.run(app, host=host or config.server.host, port=port or config.server.port)
+
+
+@main.command()
+@_config_option
+def scan(config_path: Path) -> None:
+    """Run one watcher pass."""
+    from .watcher import Watcher
+
+    config, db = _load(config_path)
+    result = Watcher(config, db).scan()
+    click.echo(f"{result['files']} files, {result['newly_ready_runs']} runs newly ready")
+
+
+@main.command()
+@_config_option
+@click.option("--backend", type=click.Choice(["condor", "dry-run"]), default=None)
+def tick(config_path: Path, backend: str | None) -> None:
+    """Run one watcher pass and one scheduler pass (for cron, without `serve`).
+
+    The local backend is not available here: it needs a long-running process."""
+    from .publish import Publisher
+    from .scheduler import Scheduler
+    from .watcher import Watcher
+
+    config, db = _load(config_path)
+    if backend:
+        config.backend.kind = backend  # type: ignore[assignment]
+    if config.backend.kind == "local":
+        raise click.ClickException("tick cannot use the local backend; use `pal serve`")
+    before = {r["run"] for r in db.runs() if r["ready_at"]}
+    Watcher(config, db).scan()
+    publisher = Publisher(config, db)
+    for row in db.runs():
+        if row["ready_at"] and row["run"] not in before:
+            publisher.run_ready(row["run"])
+    click.echo(json.dumps(Scheduler(config, db, listeners=[publisher]).tick()))
+
+
+@main.command()
+@_config_option
+@click.option("--all", "show_all", is_flag=True, help="Show every run, not just the last 40.")
+def status(config_path: Path, show_all: bool) -> None:
+    """Summarise runs and their integrate state."""
+    config, db = _load(config_path)
+    latest = db.latest_jobs("integrate")
+    rows = db.runs()
+    if not show_all:
+        rows = rows[-40:]
+    click.echo(f"{'run':>7}  {'data':8} {'sample':10} {'chip':10} {'confirmed':9} integrate")
+    for r in rows:
+        job = latest.get(f"run:{r['run']}")
+        data = "bad" if r["bad"] else ("ready" if r["ready_at"] else "arriving")
+        click.echo(
+            f"{r['run']:>7}  {data:8} {(r['sample'] or ''):10} {(r['chip'] or ''):10} "
+            f"{'yes' if r['confirmed_at'] else '':9} {job['state'] + ' ' + job['approach'] if job else ''}"
+        )
+
+
+@main.command()
+@_config_option
+@click.argument("run", type=int)
+def resolve(config_path: Path, run: int) -> None:
+    """Show the resolved integrate parameters for RUN, or why it cannot run."""
+    from .pipeline import Unresolvable, plan_integrate
+
+    config, db = _load(config_path)
+    try:
+        plan = plan_integrate(config, db, run)
+    except Unresolvable as e:
+        for p in e.problems:
+            click.secho(f"missing: {p}", fg="red", err=True)
+        sys.exit(1)
+    click.echo(json.dumps({"input_hash": plan.input_hash, **plan.context}, indent=2, default=str))
+
+
+@main.command()
+@_config_option
+@click.argument("stage", type=click.Choice(["integrate", "reduce", "downstream"]))
+@click.argument("target")
+def render(config_path: Path, stage: str, target: str) -> None:
+    """Print the job script for a target, e.g. `render integrate run:2362`."""
+    from .jobs import render_script
+    from .pipeline import Unresolvable, plan_for_target
+
+    config, db = _load(config_path)
+    try:
+        plan = plan_for_target(config, db, stage, target)
+    except Unresolvable as e:
+        raise click.ClickException(str(e)) from e
+    click.echo(render_script(config, plan))
+
+
+@main.command()
+@_config_option
+@click.argument("runs")
+@click.option("--sample")
+@click.option("--chip")
+@click.option("--condition")
+@click.option("--tags", help="Comma-separated; replaces existing tags.")
+@click.option("--notes")
+@click.option("--clear", multiple=True, type=click.Choice(["sample", "chip", "condition", "tags", "notes"]))
+@click.option("--who", default=None)
+def annotate(config_path, runs, sample, chip, condition, tags, notes, clear, who) -> None:
+    """Set sample, chip, condition, tags or notes on RUNS (e.g. 2362-2387,2400)."""
+    config, db = _load(config_path)
+    changes: dict = {}
+    for field, value in (("sample", sample), ("chip", chip), ("condition", condition), ("notes", notes)):
+        if value is not None:
+            changes[field] = value
+    if tags is not None:
+        changes["tags"] = [t.strip() for t in tags.split(",") if t.strip()]
+    for field in clear:
+        changes[field] = [] if field == "tags" else None
+    if changes.get("sample") and changes["sample"] not in config.samples:
+        raise click.ClickException(f"Unknown sample {changes['sample']!r}")
+    run_list = _runs(runs)
+    db.annotate(run_list, changes, who=who or "cli")
+    click.echo(f"Annotated {len(run_list)} runs")
+
+
+@main.command()
+@_config_option
+@click.argument("runs")
+@click.option("--who", default="cli")
+def confirm(config_path: Path, runs: str, who: str) -> None:
+    """Confirm RUNS for processing. Runs with missing metadata are refused."""
+    from .pipeline import Unresolvable, plan_integrate
+
+    config, db = _load(config_path)
+    ok, refused = [], {}
+    for run in _runs(runs):
+        try:
+            plan_integrate(config, db, run)
+            ok.append(run)
+        except Unresolvable as e:
+            refused[run] = str(e)
+    db.confirm(ok, who)
+    click.echo(f"Confirmed {len(ok)} runs")
+    for run, why in refused.items():
+        click.secho(f"  refused {run}: {why}", fg="red")
+
+
+@main.command()
+@_config_option
+@click.argument("stage", type=click.Choice(["integrate", "reduce", "downstream"]))
+@click.option("--yes", is_flag=True, help="Queue the jobs. Without this, only report the cost.")
+@click.option("--who", default="cli")
+def reprocess(config_path: Path, stage: str, yes: bool, who: str) -> None:
+    """Show, then optionally queue, every stale target of STAGE."""
+    from .pipeline import all_targets, target_state
+    from .scheduler import Scheduler
+
+    config, db = _load(config_path)
+    stale = [
+        s
+        for s in (target_state(config, db, stage, t) for t in all_targets(config, db)[stage])
+        if s.status == "stale"
+    ]
+    for s in stale:
+        click.echo(f"  {s.target}: {s.detail}")
+    click.echo(f"{len(stale)} stale {stage} targets")
+    if yes and stale:
+        outcome = Scheduler(config, db).request(stage, [s.target for s in stale], who)
+        for target, result in outcome.items():
+            click.echo(f"  {target}: {result}")
+
+
+@main.command()
+@click.argument("directory", type=click.Path(path_type=Path))
+@click.option("--runs", default="1-6", show_default=True)
+def demo(directory: Path, runs: str) -> None:
+    """Create a synthetic visit and config in DIRECTORY to try pal out.
+
+    The data is noise, so processing fails: use `--backend dry-run` to explore,
+    or point the config at real data."""
+    from .synthetic import make_demo_visit
+
+    run_list = _runs(runs)
+    visit = directory / "visit"
+    make_demo_visit(visit, run_list)
+    config_text = (Path(__file__).parent / "example_config.yaml").read_text()
+    config_text = config_text.replace("/pal/data/orville/ue_EXAMPLE_SFX/00:00:00", str(visit.resolve()))
+    (directory / "pal.yaml").write_text(config_text)
+    click.echo(f"Wrote {len(run_list)} synthetic runs to {visit}")
+    click.echo(f"Try: pal -v serve -c {directory / 'pal.yaml'} --backend dry-run")
+
+
+@main.command("example-config")
+def example_config() -> None:
+    """Print a commented example config."""
+    click.echo((Path(__file__).parent / "example_config.yaml").read_text())
+
+
+@main.command()
+@_config_option
+@click.argument("out", type=click.Path(path_type=Path))
+def fixtures(config_path: Path, out: Path) -> None:
+    """Write DCServer-compatible JSON responses, for ssx-live's contract test."""
+    from . import dcserver
+
+    config, db = _load(config_path)
+    out.mkdir(parents=True, exist_ok=True)
+    rows = db.runs()
+    if not rows:
+        raise click.ClickException("No runs in the database to build fixtures from")
+    documents = {
+        "visit_current.json": [dcserver.session_json(config, db)],
+        "visit.json": dcserver.session_json(config, db),
+        "visit_dc.json": [dcserver.collection_json(config, db, r) for r in rows],
+        "visit_proteins.json": [
+            dcserver.protein_json(config, k, with_crystals=True) for k in sorted(config.samples)
+        ],
+        "dc.json": dcserver.collection_json(config, db, rows[-1]),
+    }
+    for name, doc in documents.items():
+        (out / name).write_text(json.dumps(doc, indent=2))
+    click.echo(f"Wrote {len(documents)} fixtures to {out}")
+
+
+if __name__ == "__main__":
+    main()

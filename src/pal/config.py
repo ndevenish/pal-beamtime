@@ -1,0 +1,325 @@
+"""Configuration: the human-edited, git-tracked description of the experiment."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from .approaches import BUILTIN_APPROACHES, BUILTIN_CURRENT
+from .ranges import RangeMap, RunRange, parse_run_list
+
+STAGES = ("integrate", "reduce", "downstream")
+Stage = Literal["integrate", "reduce", "downstream"]
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class VisitConfig(Strict):
+    name: str
+    root: Path
+    raw_data: Path = Path("raw_data")
+    proc: Path = Path("proc")
+    # Where per-image results are written for ssx-live. Relative to root.
+    hitfind_results: Path | None = Path("processed/hitfind_results")
+    start: str | None = None
+    end: str | None = None
+
+    def raw_path(self) -> Path:
+        return self.root / self.raw_data
+
+    def proc_path(self) -> Path:
+        return self.root / self.proc
+
+    def hitfind_path(self) -> Path | None:
+        return self.root / self.hitfind_results if self.hitfind_results else None
+
+
+class ServerConfig(Strict):
+    db: Path = Path("pal.sqlite")
+    host: str = "127.0.0.1"
+    port: int = 8000
+    scan_interval: float = 10.0
+    schedule_interval: float = 10.0
+
+
+class DetectorConfig(Strict):
+    # Glob relative to the raw data directory
+    glob: str
+    # Regex applied to the path relative to raw data; must have a `run` group
+    run_regex: str = r"^(?P<run>\d+)/"
+    # rayonix: h5 content check and NeXus generation; generic: stat only
+    kind: Literal["rayonix", "generic"] = "generic"
+    # process: this detector's files feed the integrate stage and must be ready
+    # for a run to be ready. track: only recorded.
+    role: Literal["process", "track"] = "track"
+
+    @field_validator("run_regex")
+    @classmethod
+    def _has_run_group(cls, value: str) -> str:
+        if "(?P<run>" not in value:
+            raise ValueError("run_regex must contain a (?P<run>...) group")
+        re.compile(value)
+        return value
+
+
+class ReadinessConfig(Strict):
+    # File size and mtime unchanged for this long...
+    stable_seconds: float = 60
+    # ...and either a later run exists, or it has been stable for this long
+    lone_stable_seconds: float = 600
+    # Open rayonix h5 files once stable and check the frames are readable
+    content_check: bool = True
+    # HDF5 path (formatted with run) holding the expected frame count, if known
+    expected_frames_path: str | None = None
+
+
+class NexusConfig(Strict):
+    enabled: bool = True
+    # beside_raw: write next to the h5 (relative link); proc: under proc/nexus
+    location: Literal["beside_raw", "proc"] = "beside_raw"
+
+
+class SoftwareConfig(Strict):
+    # Shell lines run at the top of every job (e.g. sourcing a DIALS setup)
+    setup: str = ""
+    dials_python: str = "dials.python"
+    pal_python: str = Field(default_factory=lambda: sys.executable)
+
+
+class CondorConfig(Strict):
+    request_cpus: dict[str, int] = {"integrate": 10, "reduce": 40, "downstream": 4}
+    request_memory: str = "20000M"
+    extra: dict[str, str] = {}
+
+
+class BackendConfig(Strict):
+    kind: Literal["condor", "local", "dry-run"] = "condor"
+    max_in_flight: int = 50
+    local_workers: int = 2
+    condor: CondorConfig = CondorConfig()
+
+
+class RabbitMQConfig(Strict):
+    enabled: bool = False
+    url: str | None = None
+    url_file: Path | None = None
+    exchange: str = "amq.topic"
+
+    def amqp_url(self) -> str | None:
+        if self.url:
+            return self.url
+        if self.url_file:
+            return self.url_file.expanduser().read_text().strip()
+        return None
+
+
+class FeaturesConfig(Strict):
+    beamline: str = "pal"
+    experiment_type: str = "Serial Fixed"
+    dcserver_api: bool = True
+    rabbitmq: RabbitMQConfig = RabbitMQConfig()
+    file_number_base: int = 0
+
+
+class Sample(Strict):
+    name: str
+    space_group: str
+    unit_cell: list[float]
+    pdb: Path | None = None
+    mtz: Path | None = None
+    pdb_code: str | None = None
+
+    @field_validator("unit_cell")
+    @classmethod
+    def _cell_length(cls, value: list[float]) -> list[float]:
+        if len(value) == 3:
+            # Shorthand for a, b, c with right angles
+            return [*value, 90.0, 90.0, 90.0]
+        if len(value) != 6:
+            raise ValueError("unit_cell needs 3 or 6 values")
+        return value
+
+
+class Approach(Strict):
+    script: str
+    series_repeat: int | None = None
+    group_labels: list[str] | None = None
+    requires_pdb: bool = False
+    params: dict[str, Any] = {}
+
+    def fingerprint(self) -> str:
+        blob = json.dumps(self.model_dump(mode="json"), sort_keys=True)
+        return hashlib.sha256(blob.encode()).hexdigest()[:16]
+
+    def groups(self) -> list[dict[str, Any]]:
+        if not self.series_repeat:
+            return []
+        labels = self.group_labels or []
+        out = []
+        for i in range(self.series_repeat):
+            label = labels[i] if i < len(labels) else f"group_{i}"
+            out.append({"index": i, "label": label, "dir": f"group_{i}"})
+        return out
+
+    def product_labels(self) -> list[str]:
+        return ["all", *(g["label"] for g in self.groups())]
+
+
+class StageApproaches(Strict):
+    current: str
+    available: dict[str, Approach] = {}
+
+
+class DatasetRule(Strict):
+    sample: str | None = None
+    condition: str | None = None
+    chips: list[str] | None = None
+    runs: str | None = None
+    tags: list[str] | None = None
+    # Override the current reduce approach for this dataset
+    approach: str | None = None
+
+    @field_validator("runs")
+    @classmethod
+    def _valid_runs(cls, value: str | None) -> str | None:
+        if value is not None:
+            parse_run_list(value)
+        return value
+
+    def matches(self, run: int, ann: dict[str, Any]) -> bool:
+        if self.sample is not None and ann.get("sample") != self.sample:
+            return False
+        if self.condition is not None and ann.get("condition") != self.condition:
+            return False
+        if self.chips is not None and ann.get("chip") not in self.chips:
+            return False
+        if self.runs is not None and not any(
+            run in r for r in parse_run_list(self.runs)
+        ):
+            return False
+        if self.tags is not None and not set(self.tags) <= set(ann.get("tags") or []):
+            return False
+        return True
+
+
+class Config(Strict):
+    visit: VisitConfig
+    server: ServerConfig = ServerConfig()
+    detectors: dict[str, DetectorConfig]
+    readiness: ReadinessConfig = ReadinessConfig()
+    nexus: NexusConfig = NexusConfig()
+    software: SoftwareConfig = SoftwareConfig()
+    backend: BackendConfig = BackendConfig()
+    features: FeaturesConfig = FeaturesConfig()
+    samples: dict[str, Sample] = {}
+    geometry: dict[str, Path] = {}
+    mask: dict[str, Path] = {}
+    approaches: dict[str, StageApproaches] = {}
+    datasets: dict[str, DatasetRule] = {}
+
+    # Not part of the file: where it was loaded from
+    source: Path | None = Field(default=None, exclude=True)
+
+    @field_validator("geometry", "mask")
+    @classmethod
+    def _no_overlaps(cls, value: dict[str, Path]) -> dict[str, Path]:
+        RangeMap(value)  # raises on bad keys or overlaps
+        return value
+
+    @model_validator(mode="after")
+    def _merge_and_check(self) -> Config:
+        # Merge built-in approaches under any configured ones
+        merged: dict[str, StageApproaches] = {}
+        for stage in STAGES:
+            builtin = {
+                name: Approach(**spec)
+                for name, spec in BUILTIN_APPROACHES.get(stage, {}).items()
+            }
+            configured = self.approaches.get(stage)
+            available = {**builtin, **(configured.available if configured else {})}
+            current = configured.current if configured else BUILTIN_CURRENT[stage]
+            if current not in available:
+                raise ValueError(
+                    f"Current {stage} approach {current!r} is not defined "
+                    f"(have: {', '.join(sorted(available))})"
+                )
+            merged[stage] = StageApproaches(current=current, available=available)
+        unknown = set(self.approaches) - set(STAGES)
+        if unknown:
+            raise ValueError(f"Unknown approach stages: {', '.join(sorted(unknown))}")
+        self.approaches = merged
+
+        for name, rule in self.datasets.items():
+            if rule.sample is not None and rule.sample not in self.samples:
+                raise ValueError(f"Dataset {name!r} names unknown sample {rule.sample!r}")
+            if rule.approach and rule.approach not in merged["reduce"].available:
+                raise ValueError(
+                    f"Dataset {name!r} names unknown reduce approach {rule.approach!r}"
+                )
+        if not any(d.role == "process" for d in self.detectors.values()):
+            raise ValueError("At least one detector must have role: process")
+        return self
+
+    # Convenience accessors
+
+    def approach(self, stage: str, name: str | None = None) -> tuple[str, Approach]:
+        stage_cfg = self.approaches[stage]
+        name = name or stage_cfg.current
+        return name, stage_cfg.available[name]
+
+    def geometry_for(self, run: int) -> Path | None:
+        return RangeMap(self.geometry).get(run)
+
+    def mask_for(self, run: int) -> Path | None:
+        return RangeMap(self.mask).get(run)
+
+    def db_path(self) -> Path:
+        base = self.source.parent if self.source else Path.cwd()
+        return self.server.db if self.server.db.is_absolute() else base / self.server.db
+
+    def config_dir(self) -> Path:
+        return self.source.parent if self.source else Path.cwd()
+
+    def file_warnings(self) -> list[str]:
+        """Problems that are not fatal to loading, but should be fixed."""
+        problems: list[str] = []
+        if not self.visit.raw_path().is_dir():
+            problems.append(f"Raw data directory does not exist: {self.visit.raw_path()}")
+        for kind, table in (("geometry", self.geometry), ("mask", self.mask)):
+            for key, path in table.items():
+                if not path.is_file():
+                    problems.append(f"{kind} {key}: file not found: {path}")
+        for key, sample in self.samples.items():
+            for attr in ("pdb", "mtz"):
+                path = getattr(sample, attr)
+                if path is not None and not path.is_file():
+                    problems.append(f"sample {key}: {attr} not found: {path}")
+        for name, (_, approach) in (
+            (f"{s}/{n}", (n, a))
+            for s in STAGES
+            for n, a in self.approaches[s].available.items()
+        ):
+            if approach.requires_pdb and not any(s.pdb for s in self.samples.values()):
+                problems.append(f"approach {name} needs a sample pdb, but no sample has one")
+        return problems
+
+
+def load_config(path: Path | str) -> Config:
+    path = Path(path)
+    data = yaml.safe_load(path.read_text()) or {}
+    config = Config(**data)
+    config.source = path.resolve()
+    return config
+
+
+def describe_range_keys(table: dict[str, Path]) -> list[str]:
+    return [str(RunRange.parse(k)) for k in table]

@@ -1,0 +1,105 @@
+# pal configuration: the human-edited description of the experiment.
+# Keep it in git. `pal check -c pal.yaml` validates it; a running server
+# reloads it on save and keeps the old version if the new one is invalid.
+
+visit:
+  name: ue_EXAMPLE_SFX                       # shown in ssx-live as the session
+  root: /pal/data/orville/ue_EXAMPLE_SFX/00:00:00
+  raw_data: raw_data                         # relative to root
+  proc: proc                                 # all job output goes under here
+  hitfind_results: processed/hitfind_results # per-image results for ssx-live; null to disable
+
+server:
+  db: pal.sqlite          # relative to this file; keep it on local disk
+  host: 127.0.0.1         # reach it with: ssh -L 8000:localhost:8000 <host>
+  port: 8000
+  scan_interval: 10       # seconds between watcher passes
+  schedule_interval: 10   # seconds between scheduler passes
+
+detectors:
+  rayonix:
+    glob: "*/*.h5"
+    run_regex: '^(?P<run>\d+)/(?P=run)\.h5$'
+    kind: rayonix         # h5 content check + NeXus generation
+    role: process         # must be ready for the run to be ready; feeds integrate
+  jungfrau:               # XES: format unknown, tracked only
+    glob: "*/*jungfrau*"
+    run_regex: '^(?P<run>\d+)/'
+    kind: generic
+    role: track
+
+readiness:
+  stable_seconds: 60          # size and mtime unchanged this long...
+  lone_stable_seconds: 600    # ...and a later run exists, or unchanged this long
+  content_check: true         # open stable Rayonix h5 files and read the last frame
+  expected_frames_path: null  # e.g. "R{run:04d}/header/num_images" once known
+
+nexus:
+  enabled: true
+  location: beside_raw        # or "proc" if raw_data is read-only
+
+software:
+  # Shell lines run at the start of every job, e.g. to put DIALS on PATH
+  setup: |
+    source /pal/data/orville/SOFTWARE/setup.sh
+  dials_python: dials.python
+  # pal_python: /path/to/pal/.venv/bin/python   # defaults to the server's python
+
+backend:
+  kind: condor                # condor | local | dry-run
+  max_in_flight: 50
+  local_workers: 2
+  condor:
+    request_cpus: {integrate: 10, reduce: 40, downstream: 4}
+    request_memory: 20000M
+
+features:
+  beamline: pal               # ssx-live subscribes to beamlines.<beamline>.#
+  experiment_type: Serial Fixed
+  dcserver_api: true          # serve /dcserver/ for ssx-live
+  file_number_base: 0         # first image number in pia.json/index.json
+  rabbitmq:
+    enabled: false
+    url_file: ~/.amqp         # file containing amqp://user:pass@host/
+    exchange: amq.topic
+
+samples:
+  cld:
+    name: Cld
+    space_group: P1
+    unit_cell: [52.643, 53.142, 55.169, 107.22, 98.39, 110.13]
+    # pdb: /path/to/reference.pdb   # needed for reduce reference and dimple
+
+# Run ranges: N, N-M (inclusive) or N- (open). Overlapping ranges are an error.
+# If either table is non-empty, every processed run must be covered by it.
+geometry: {}
+#  1-1999: /path/to/geom_a.expt
+#  2000-: /path/to/geom_b.expt
+mask: {}
+
+# Built-in approaches: integrate/default-v1, reduce/default-v1,
+# reduce/split-odd-even-v1 (series_repeat 2), downstream/dimple-v1.
+# Define your own under `available` and point `current` at it. Any change to an
+# approach makes the results it produced stale (reprocess from the Stale page).
+approaches:
+  integrate:
+    current: default-v1
+  reduce:
+    current: default-v1
+  downstream:
+    current: dimple-v1
+#  integrate:
+#    current: tuned-v2
+#    available:
+#      tuned-v2:
+#        script: |
+#          ... (copy the built-in from `pal render integrate run:N` and edit)
+#        params: {extra_args: ["min_spot_size=3"]}
+
+# A dataset is a rule over run annotations. It is reduced automatically once
+# every confirmed run it matches has a current integrate result.
+datasets: {}
+#  cld_nascn:
+#    sample: cld
+#    condition: 500mM_NaSCN_16ms
+#    approach: split-odd-even-v1   # optional: overrides the current reduce approach

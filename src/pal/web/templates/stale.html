@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Stale results</h1>
+<p class="muted">A result is stale when its approach is no longer current or its inputs changed (sample, geometry, mask, data files, upstream results). Reprocessing never starts by itself: it is queued here and submitted at most {{ cfg.backend.max_in_flight }} jobs at a time. Downstream results become reprocessable once their upstream results are current.</p>
+<div class="card">
+  <b>Current approaches:</b>
+  {% for stage, sa in cfg.approaches.items() %}{{ stage }} = <code>{{ sa.current }}</code> <span class="muted">({{ sa.available[sa.current].fingerprint() }})</span>{% if not loop.last %} · {% endif %}{% endfor %}
+</div>
+<div class="card">
+  <b>Reprocessing cost:</b>
+  {{ stale.integrate | length }} runs, {{ stale.reduce | length }} datasets, {{ stale.downstream | length }} downstream results are stale.
+</div>
+{% for stage in ["integrate", "reduce", "downstream"] %}
+<h2>{{ stage | capitalize }} ({{ stale[stage] | length }})</h2>
+{% if stale[stage] %}
+<form method="post" action="/reprocess">
+  <input type="hidden" name="stage" value="{{ stage }}">
+  <div class="toolbar"><label>Who <input name="who" size="10"></label><button class="primary">Reprocess selected</button></div>
+  <table>
+  <thead><tr><th></th><th>Target</th><th>Why</th><th>Last job</th></tr></thead>
+  <tbody>
+  {% for s in stale[stage] %}
+  <tr><td><input type="checkbox" name="target" value="{{ s.target }}" checked></td><td>{{ s.target }}</td><td>{{ s.detail }}</td><td>{% if s.latest_job %}{{ s.latest_job.id }} · {{ s.latest_job.approach }} · {{ s.latest_job.state }}{% endif %}</td></tr>
+  {% endfor %}
+  </tbody>
+  </table>
+</form>
+{% else %}<p class="muted">Nothing stale.</p>{% endif %}
+{% endfor %}
+{% endblock %}

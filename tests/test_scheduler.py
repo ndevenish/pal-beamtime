@@ -1,0 +1,188 @@
+import json
+
+from conftest import FakeBackend
+
+from pal.pipeline import dataset_status, target_state
+from pal.scheduler import Scheduler
+from pal.watcher import Watcher
+
+
+def setup(factory, db, clock, runs, backend=None, updates=None):
+    if updates:
+        factory.write(**updates)
+    config = factory.load()
+    for run in runs:
+        factory.add_run(run)
+    factory.add_run(max(runs) + 1)
+    watcher = Watcher(config, db, clock=clock)
+    watcher.scan()
+    clock.advance(20)
+    watcher.scan()
+    backend = backend or FakeBackend()
+    return config, Scheduler(config, db, backend), backend
+
+
+def run_until_idle(scheduler, limit=10):
+    for _ in range(limit):
+        result = scheduler.tick()
+        if not any(result.values()):
+            return
+    raise AssertionError("scheduler did not settle")
+
+
+def test_unconfirmed_runs_are_not_processed(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1, 2])
+    db.annotate([1, 2], {"sample": "cld"})
+    run_until_idle(scheduler)
+    assert backend.submitted == []
+
+
+def test_confirm_refuses_missing_metadata_via_scheduler(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1])
+    db.confirm([1], "test")  # bypassing the UI check: the run still has no sample
+    run_until_idle(scheduler)
+    assert backend.submitted == []  # never runs with missing metadata
+
+
+def test_confirmed_run_integrates_once(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1])
+    db.annotate([1], {"sample": "cld"})
+    db.confirm([1], "test")
+    run_until_idle(scheduler)
+    assert [j["target"] for j in backend.submitted] == ["run:1"]
+    job = db.jobs(stage="integrate")[0]
+    assert job["state"] == "done"
+    assert job["stats"]["n_hits"] == 2
+    run_until_idle(scheduler)
+    assert len(backend.submitted) == 1
+
+
+def test_reduce_waits_for_every_member(factory, db, clock):
+    backend = FakeBackend(fail_targets={"run:2"})
+    config, scheduler, backend = setup(factory, db, clock, [1, 2], backend=backend)
+    db.annotate([1, 2], {"sample": "cld", "condition": "A"})
+    db.confirm([1, 2], "test")
+    run_until_idle(scheduler)
+    status = dataset_status(config, db, "cld_a")
+    assert not status.complete
+    assert "failed" in status.missing[2]
+    assert db.jobs(stage="reduce") == []
+
+    # Retry run 2 successfully: the dataset completes and reduces by itself
+    backend.fail_targets.clear()
+    scheduler.request("integrate", ["run:2"], "test")
+    run_until_idle(scheduler)
+    reduce_jobs = db.jobs(stage="reduce")
+    assert len(reduce_jobs) == 1 and reduce_jobs[0]["state"] == "done"
+    assert sorted(reduce_jobs[0]["inputs"]["integrate_jobs"])  # recorded membership
+    # ...and dimple runs on its product
+    downstream = db.jobs(stage="downstream")
+    assert len(downstream) == 1 and downstream[0]["stats"]["r_free"] == 0.2412
+
+
+def test_new_member_triggers_rereduce(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1, 2, 3])
+    db.annotate([1, 2, 3], {"sample": "cld", "condition": "A"})
+    db.confirm([1, 2], "test")
+    run_until_idle(scheduler)
+    assert len(db.jobs(stage="reduce")) == 1
+
+    db.confirm([3], "test")
+    run_until_idle(scheduler)
+    reduces = db.jobs(stage="reduce")
+    assert len(reduces) == 2
+    assert len(reduces[0]["inputs"]["integrate_jobs"]) == 3
+
+
+def test_series_repeat_products(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1])
+    db.annotate([1], {"sample": "cld", "condition": "B"})
+    db.confirm([1], "test")
+    run_until_idle(scheduler)
+    reduce_job = db.jobs(stage="reduce", target="dataset:cld_split")[0]
+    labels = [p["label"] for p in db.products(reduce_job["id"])]
+    assert labels == ["all", "odd", "even"]
+    script = (__import__("pathlib").Path(reduce_job["workdir"]) / "run.sh").read_text()
+    assert "series_repeat=2" in script
+    targets = sorted(j["target"] for j in db.jobs(stage="downstream"))
+    assert targets == [
+        "product:cld_split/all",
+        "product:cld_split/even",
+        "product:cld_split/odd",
+    ]
+
+
+def test_approach_change_makes_stale_but_never_auto_runs(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1, 2])
+    db.annotate([1, 2], {"sample": "cld", "condition": "A"})
+    db.confirm([1, 2], "test")
+    run_until_idle(scheduler)
+    n_before = len(backend.submitted)
+
+    _, approach = config.approach("integrate")
+    factory.write(
+        approaches={
+            "integrate": {
+                "current": "v2",
+                "available": {"v2": {"script": approach.script, "params": {"extra_args": ["x=1"]}}},
+            }
+        }
+    )
+    config = factory.load()
+    scheduler.config = config
+    run_until_idle(scheduler)
+    assert len(backend.submitted) == n_before  # nothing automatic
+
+    state = target_state(config, db, "integrate", "run:1")
+    assert state.status == "stale" and "approach changed" in state.detail
+    assert not dataset_status(config, db, "cld_a").complete
+
+    # A person reprocesses: then reduce and dimple follow automatically
+    outcome = scheduler.reprocess_stale("integrate", "test")
+    assert all(v.startswith("queued") for v in outcome.values())
+    run_until_idle(scheduler)
+    assert target_state(config, db, "integrate", "run:1").status == "current"
+    assert target_state(config, db, "reduce", "dataset:cld_a").status == "current"
+    assert len(db.jobs(stage="reduce")) == 2
+
+
+def test_metadata_change_needs_reprocess(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1])
+    db.annotate([1], {"sample": "cld"})
+    db.confirm([1], "test")
+    run_until_idle(scheduler)
+    db.annotate([1], {"sample": "ctxm"})
+    run_until_idle(scheduler)
+    assert len(backend.submitted) == 1
+    assert target_state(config, db, "integrate", "run:1").status == "stale"
+
+
+def test_max_in_flight(factory, db, clock):
+    class SlowBackend(FakeBackend):
+        def submit(self, job, workdir):
+            self.submitted.append(job)
+            return "slow"
+
+    config, scheduler, backend = setup(
+        factory, db, clock, [1, 2, 3, 4], backend=SlowBackend(), updates={"backend": {"kind": "dry-run", "max_in_flight": 2}}
+    )
+    db.annotate([1, 2, 3, 4], {"sample": "cld"})
+    db.confirm([1, 2, 3, 4], "test")
+    scheduler.tick()
+    scheduler.tick()
+    assert len(backend.submitted) == 2
+    assert len(db.jobs(states=("queued",))) == 2
+
+
+def test_job_directory_contents(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1])
+    db.annotate([1], {"sample": "cld"})
+    db.confirm([1], "test")
+    run_until_idle(scheduler)
+    job = db.jobs(stage="integrate")[0]
+    from pathlib import Path
+
+    wd = Path(job["workdir"])
+    assert (wd / "run.sh").is_file() and (wd / "ssx_results.py").is_file()
+    meta = json.loads((wd / "job.json").read_text())
+    assert meta["input_hash"] == job["input_hash"]

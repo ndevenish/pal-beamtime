@@ -1,0 +1,241 @@
+"""Decide what to run, submit it, and follow it to completion.
+
+Automatic rules (anything else needs a person):
+  - integrate: a confirmed, ready run that has never had a job.
+  - reduce: a dataset whose member runs are all complete, unless the reduce
+    approach changed since its last job.
+  - downstream: a current reduce product, unless the downstream approach
+    changed since its last job.
+Jobs are created `queued`, and submitted only while fewer than
+`backend.max_in_flight` are active.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from pathlib import Path
+from typing import Protocol
+
+from .config import Config
+from .db import ACTIVE_STATES, Database
+from .jobs import Backend, collect_results, create_job, make_backend, prepare_workdir, read_exit_code
+from .pipeline import (
+    Plan,
+    Unresolvable,
+    current_products,
+    dataset_target,
+    plan_downstream,
+    plan_for_target,
+    plan_integrate,
+    plan_reduce,
+    run_target,
+    target_state,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class Listener(Protocol):
+    def run_ready(self, run: int) -> None: ...
+
+    def job_finished(self, job: dict) -> None: ...
+
+
+class Scheduler:
+    def __init__(
+        self,
+        config: Config,
+        db: Database,
+        backend: Backend | None = None,
+        listeners: list[Listener] | None = None,
+    ):
+        self.config = config
+        self.db = db
+        self.backend = backend or make_backend(config)
+        self.listeners = listeners or []
+
+    # The loop
+
+    def tick(self) -> dict[str, int]:
+        finished = self.poll()
+        created = self.auto_create()
+        submitted = self.submit_queued()
+        return {"finished": finished, "created": created, "submitted": submitted}
+
+    def poll(self) -> int:
+        active = self.db.jobs(states=("submitted", "running", "held"))
+        finished = 0
+        pending_poll = []
+        for job in active:
+            code = read_exit_code(Path(job["workdir"]))
+            if code is None:
+                pending_poll.append(job)
+                continue
+            self._finish(job, code)
+            finished += 1
+        if pending_poll:
+            for job_id, (state, message) in self.backend.poll(pending_poll).items():
+                job = next(j for j in pending_poll if j["id"] == job_id)
+                if state == "lost":
+                    # One last look: it may have just finished
+                    code = read_exit_code(Path(job["workdir"]))
+                    if code is not None:
+                        self._finish(job, code)
+                    else:
+                        self.db.update_job(job_id, state="failed", message=message, finished_at=time.time())
+                    finished += 1
+                elif state == "cancelled":
+                    self.db.update_job(job_id, state="cancelled", message="removed from the queue", finished_at=time.time())
+                    finished += 1
+                elif state != job["state"] or message != job.get("message"):
+                    self.db.update_job(job_id, state=state, message=message)
+        return finished
+
+    def _finish(self, job: dict, code: int) -> None:
+        now = time.time()
+        if code != 0:
+            self.db.update_job(job["id"], state="failed", exit_code=code, message=f"exit code {code}", finished_at=now)
+            logger.info("Job %s %s failed (exit %s)", job["id"], job["target"], code)
+            return
+        try:
+            ok, message = collect_results(self.config, self.db, job)
+        except Exception as e:  # noqa: BLE001 - a bad output must not stop the loop
+            ok, message = False, f"collecting results: {type(e).__name__}: {e}"
+        self.db.update_job(
+            job["id"],
+            state="done" if ok else "failed",
+            exit_code=code,
+            message=message,
+            finished_at=now,
+        )
+        logger.info("Job %s %s %s", job["id"], job["target"], "done" if ok else f"failed: {message}")
+        if ok:
+            for listener in self.listeners:
+                try:
+                    listener.job_finished(self.db.job(job["id"]))
+                except Exception:  # noqa: BLE001
+                    logger.exception("listener failed")
+
+    # Automatic job creation
+
+    def _has_jobs(self, stage: str, target: str) -> list[dict]:
+        return [j for j in self.db.jobs(stage=stage, target=target) if j["state"] != "cancelled"]
+
+    def _approach_changed(self, plan: Plan, jobs: list[dict]) -> bool:
+        return any(
+            j["approach"] != plan.approach_name or j["fingerprint"] != plan.fingerprint
+            for j in jobs
+        )
+
+    def auto_create(self) -> int:
+        created = 0
+        for row in self.db.runs():
+            if row["ready_at"] is None or row["confirmed_at"] is None or row["bad"]:
+                continue
+            target = run_target(row["run"])
+            if self._has_jobs("integrate", target):
+                continue
+            try:
+                plan = plan_integrate(self.config, self.db, row["run"])
+            except Unresolvable as e:
+                logger.debug("Run %s confirmed but unresolvable: %s", row["run"], e)
+                continue
+            create_job(self.config, self.db, plan, requested_by="auto")
+            created += 1
+
+        for name in self.config.datasets:
+            try:
+                plan = plan_reduce(self.config, self.db, name)
+            except Unresolvable:
+                continue
+            created += self._auto_create_plan(plan)
+
+        for dataset, label in current_products(self.config, self.db):
+            try:
+                plan = plan_downstream(self.config, self.db, dataset, label)
+            except Unresolvable:
+                continue
+            created += self._auto_create_plan(plan)
+        return created
+
+    def _auto_create_plan(self, plan: Plan) -> int:
+        if self.db.job_for_hash(plan.stage, plan.target, plan.input_hash):
+            return 0
+        previous = self._has_jobs(plan.stage, plan.target)
+        if previous and self._approach_changed(plan, previous):
+            return 0
+        create_job(self.config, self.db, plan, requested_by="auto")
+        return 1
+
+    # Submission
+
+    def submit_queued(self) -> int:
+        slots = self.config.backend.max_in_flight - self.db.count_active()
+        if slots <= 0:
+            return 0
+        submitted = 0
+        for job in sorted(self.db.jobs(states=("queued",)), key=lambda j: j["id"])[:slots]:
+            try:
+                plan = plan_for_target(self.config, self.db, job["stage"], job["target"])
+            except Unresolvable as e:
+                self.db.update_job(job["id"], state="failed", message=f"no longer resolvable: {e}", finished_at=time.time())
+                continue
+            if plan.input_hash != job["input_hash"]:
+                self.db.update_job(job["id"], state="cancelled", message="inputs changed before submission", finished_at=time.time())
+                continue
+            try:
+                workdir = prepare_workdir(self.config, plan, job["id"])
+                backend_id = self.backend.submit(job, workdir)
+            except Exception as e:  # noqa: BLE001
+                logger.exception("Submitting job %s", job["id"])
+                self.db.update_job(job["id"], state="failed", message=f"submit failed: {e}", finished_at=time.time())
+                continue
+            self.db.update_job(
+                job["id"],
+                state="submitted",
+                backend=self.backend.name,
+                backend_id=backend_id,
+                submitted_at=time.time(),
+            )
+            submitted += 1
+        return submitted
+
+    # Human actions
+
+    def request(self, stage: str, targets: list[str], who: str | None) -> dict[str, str]:
+        """Queue jobs for targets with their current inputs. Returns per-target outcome."""
+        outcome: dict[str, str] = {}
+        for target in targets:
+            try:
+                plan = plan_for_target(self.config, self.db, stage, target)
+            except Unresolvable as e:
+                outcome[target] = f"not queued: {e}"
+                continue
+            existing = self.db.job_for_hash(stage, target, plan.input_hash)
+            if existing and existing["state"] in (*ACTIVE_STATES, "done"):
+                outcome[target] = f"already {existing['state']} (job {existing['id']})"
+                continue
+            job_id = create_job(self.config, self.db, plan, requested_by=who)
+            outcome[target] = f"queued (job {job_id})"
+        return outcome
+
+    def reprocess_stale(self, stage: str, who: str | None, targets: list[str] | None = None) -> dict[str, str]:
+        from .pipeline import all_targets
+
+        candidates = targets or all_targets(self.config, self.db)[stage]
+        stale = [
+            t for t in candidates if target_state(self.config, self.db, stage, t).status == "stale"
+        ]
+        return self.request(stage, stale, who)
+
+    def cancel(self, job_id: int) -> None:
+        job = self.db.job(job_id)
+        if job is None or job["state"] not in ACTIVE_STATES:
+            return
+        if job["state"] != "queued":
+            self.backend.cancel(job)
+        self.db.update_job(job_id, state="cancelled", message="cancelled by user", finished_at=time.time())
+
+    def reduce_now(self, dataset: str, who: str | None) -> dict[str, str]:
+        return self.request("reduce", [dataset_target(dataset)], who)

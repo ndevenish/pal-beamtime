@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Pending confirmation</h1>
+<p class="muted">Ready runs wait here until someone confirms the metadata below. Runs with missing metadata cannot be confirmed: fix them on the Runs page first. Confirmed runs are integrated automatically.</p>
+<form method="post" action="/confirm">
+<div class="toolbar">
+  <label>Who <input name="who" size="10"></label>
+  <button class="primary">Confirm selected</button>
+</div>
+<div class="wrap">
+<table>
+<thead><tr><th></th><th>Run</th><th class="num">Frames</th><th>Sample</th><th>Space group</th><th>Unit cell</th><th>Geometry</th><th>Mask</th><th>Images</th><th>Problems</th></tr></thead>
+<tbody>
+{% for item in items %}
+{% set r = item.row %}{% set p = item.plan %}
+<tr>
+  <td>{% if p %}<input type="checkbox" name="run" value="{{ r.run }}" checked>{% endif %}</td>
+  <td><a href="/runs/{{ r.run }}">{{ r.run }}</a></td>
+  <td class="num">{{ r.n_frames or "" }}</td>
+  {% if p %}
+  <td>{{ p.context.sample.key }} · {{ p.context.sample.name }}</td>
+  <td>{{ p.context.sample.space_group }}</td>
+  <td>{{ p.context.sample.unit_cell | join(", ") }}</td>
+  <td class="muted">{{ (p.context.geometry or "none") | replace(cfg.visit.root|string ~ "/", "") }}</td>
+  <td class="muted">{{ (p.context.mask or "none") | replace(cfg.visit.root|string ~ "/", "") }}</td>
+  <td class="muted">{{ p.context.images | length }} {{ "(NeXus generated)" if p.context.make_nxs else "" }}</td>
+  <td></td>
+  {% else %}
+  <td colspan="6"></td>
+  <td><span class="badge s-failed">blocked</span> {{ item.problems | join("; ") }}</td>
+  {% endif %}
+</tr>
+{% else %}
+<tr><td colspan="10" class="muted">Nothing waiting.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+</form>
+<h2>Still arriving ({{ arriving | length }})</h2>
+<p class="muted">{% for r in arriving %}<a href="/runs/{{ r.run }}">{{ r.run }}</a> {% endfor %}</p>
+{% endblock %}

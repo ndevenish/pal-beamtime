@@ -1,0 +1,70 @@
+"""Synthetic PAL Rayonix h5 files, for tests and demos.
+
+Mirrors the structure rayonix2nxs reads; the pixel data is noise. Real files
+may differ in details: check against real data at the beamtime.
+"""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+import numpy as np
+
+
+def write_rayonix_h5(
+    path: Path,
+    run: int,
+    n_frames: int = 4,
+    shape: tuple[int, int] = (64, 64),
+    distance_mm: float = 120.0,
+    wavelength: float = 1.2,
+    rate_hz: float = 30.0,
+    time: str = "2026-11-25 12:00:00",
+) -> Path:
+    import h5py
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(run)
+    with h5py.File(path, "w") as f:
+        group = f.create_group(f"R{run:04d}")
+        header = group.create_group("header")
+        header["RunNumber"] = run
+        header["time"] = time
+        header["detector_0_modelname"] = "mx225hs"
+        header["detector_0_name"] = "Rayonix"
+        header["detector_0_distance"] = distance_mm
+        header["detector_0_number_of_pixel"] = np.array(shape)
+        header["xray_repetition_rate"] = rate_hz
+        header["num_images"] = n_frames
+        scan = group.create_group("scan_dat")
+        scan.create_dataset(
+            "raymx_data",
+            data=rng.poisson(5, size=(n_frames, *shape)).astype(np.uint16),
+            chunks=(1, *shape),
+        )
+        scan["photon_wavelength"] = np.full((n_frames,), wavelength)
+    return path
+
+
+def write_partial_copy(source: Path, dest: Path, fraction: float) -> Path:
+    """Copy the first part of a file, as an in-progress transfer would leave it."""
+    data = source.read_bytes()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data[: int(len(data) * fraction)])
+    return dest
+
+
+def make_demo_visit(root: Path, runs: list[int], n_frames: int = 4) -> list[Path]:
+    """A raw_data tree of synthetic runs, plus a JUNGFRAU-like tracked file."""
+    out = []
+    for run in runs:
+        h5 = root / "raw_data" / f"{run:07d}" / f"{run:07d}.h5"
+        out.append(write_rayonix_h5(h5, run, n_frames=n_frames))
+        jf = root / "raw_data" / f"{run:07d}" / f"{run:07d}_jungfrau.h5"
+        jf.write_bytes(b"\0" * 1024)
+    return out
+
+
+def copy_tree(source: Path, dest: Path) -> None:
+    shutil.copytree(source, dest, dirs_exist_ok=True)

@@ -1,0 +1,350 @@
+"""Turn plans into job directories, run them on a backend, and collect results."""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import shlex
+import shutil
+import subprocess
+import threading
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
+from pathlib import Path
+from typing import Protocol
+
+from jinja2 import Environment, StrictUndefined
+
+from .config import Config
+from .db import Database
+from .pipeline import Plan, parse_target, product_dir
+
+logger = logging.getLogger(__name__)
+
+JOBTOOLS = Path(__file__).parent / "jobtools"
+EXIT_FILE = ".exit_code"
+
+_env = Environment(undefined=StrictUndefined, keep_trailing_newline=True)
+
+
+def render_script(config: Config, plan: Plan) -> str:
+    body = _env.from_string(plan.approach.script).render(
+        **plan.context, params=plan.approach.params
+    )
+    setup = config.software.setup.strip()
+    return "\n".join(
+        [
+            "#!/bin/bash",
+            f"# pal job: {plan.stage} {plan.target} approach={plan.approach_name}",
+            f"# input hash: {plan.input_hash}",
+            "set -euo pipefail",
+            'cd "$(dirname "$0")"',
+            f"trap 'echo $? > {EXIT_FILE}' EXIT",
+            "date +%s > .started",
+            setup,
+            body.strip(),
+            "",
+        ]
+    )
+
+
+def create_job(config: Config, db: Database, plan: Plan, requested_by: str | None = None) -> int:
+    workdir = plan.workdir(config)
+    return db.create_job(
+        stage=plan.stage,
+        target=plan.target,
+        approach=plan.approach_name,
+        fingerprint=plan.fingerprint,
+        input_hash=plan.input_hash,
+        inputs={**plan.inputs, "context": plan.context},
+        workdir=str(workdir),
+        requested_by=requested_by,
+    )
+
+
+def prepare_workdir(config: Config, plan: Plan, job_id: int) -> Path:
+    workdir = plan.workdir(config)
+    if workdir.exists():
+        # Same inputs run again (e.g. a resubmit after failure): keep the old attempt
+        shutil.move(str(workdir), str(workdir.with_name(f"{workdir.name}.attempt-{int(time.time())}")))
+    workdir.mkdir(parents=True)
+    script = workdir / "run.sh"
+    script.write_text(render_script(config, plan))
+    script.chmod(0o755)
+    for tool in JOBTOOLS.glob("*.py"):
+        shutil.copy(tool, workdir / tool.name)
+    (workdir / "job.json").write_text(
+        json.dumps(
+            {
+                "job_id": job_id,
+                "stage": plan.stage,
+                "target": plan.target,
+                "approach": plan.approach_name,
+                "input_hash": plan.input_hash,
+                "context": plan.context,
+            },
+            indent=2,
+            default=str,
+        )
+    )
+    return workdir
+
+
+def read_exit_code(workdir: Path) -> int | None:
+    path = workdir / EXIT_FILE
+    if not path.is_file():
+        return None
+    try:
+        return int(path.read_text().strip())
+    except ValueError:
+        return None
+
+
+# Backends
+
+
+class Backend(Protocol):
+    name: str
+
+    def submit(self, job: dict, workdir: Path) -> str: ...
+
+    def poll(self, jobs: list[dict]) -> dict[int, tuple[str, str | None]]:
+        """Map job id -> (state, message) for jobs that are not finished.
+
+        Completion is detected separately from the exit-code file."""
+        ...
+
+    def cancel(self, job: dict) -> None: ...
+
+
+class DryRunBackend:
+    """Accepts jobs and never runs them. For trying the UI safely."""
+
+    name = "dry-run"
+
+    def submit(self, job: dict, workdir: Path) -> str:
+        return f"dry-{job['id']}"
+
+    def poll(self, jobs: list[dict]) -> dict[int, tuple[str, str | None]]:
+        return {j["id"]: ("submitted", "dry run: not executed") for j in jobs}
+
+    def cancel(self, job: dict) -> None:
+        pass
+
+
+class LocalBackend:
+    """Runs jobs as local subprocesses. For development and small setups."""
+
+    name = "local"
+
+    def __init__(self, workers: int):
+        self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="pal-job")
+        self._futures: dict[int, Future] = {}
+        self._procs: dict[int, subprocess.Popen] = {}
+        self._lock = threading.Lock()
+
+    def _run(self, job_id: int, workdir: Path) -> int:
+        with (workdir / "job.log").open("wb") as log:
+            proc = subprocess.Popen(
+                ["bash", str(workdir / "run.sh")], stdout=log, stderr=subprocess.STDOUT
+            )
+            with self._lock:
+                self._procs[job_id] = proc
+            code = proc.wait()
+        with self._lock:
+            self._procs.pop(job_id, None)
+        if read_exit_code(workdir) is None:
+            # Killed before the trap could run
+            (workdir / EXIT_FILE).write_text(str(code))
+        return code
+
+    def submit(self, job: dict, workdir: Path) -> str:
+        self._futures[job["id"]] = self._pool.submit(self._run, job["id"], workdir)
+        return f"local-{job['id']}"
+
+    def poll(self, jobs: list[dict]) -> dict[int, tuple[str, str | None]]:
+        out: dict[int, tuple[str, str | None]] = {}
+        for job in jobs:
+            future = self._futures.get(job["id"])
+            if future is None:
+                out[job["id"]] = ("lost", "not running in this server process")
+            elif future.running() or future.done():
+                out[job["id"]] = ("running", None)
+            else:
+                out[job["id"]] = ("submitted", None)
+        return out
+
+    def cancel(self, job: dict) -> None:
+        future = self._futures.get(job["id"])
+        if future:
+            future.cancel()
+        with self._lock:
+            proc = self._procs.get(job["id"])
+        if proc:
+            proc.terminate()
+
+
+class CondorBackend:
+    name = "condor"
+
+    _CONDOR_STATE = {1: "submitted", 2: "running", 3: "cancelled", 4: "running", 5: "held", 6: "running", 7: "held"}
+
+    def __init__(self, config: Config):
+        self.config = config.backend.condor
+
+    def submit(self, job: dict, workdir: Path) -> str:
+        cpus = self.config.request_cpus.get(job["stage"], 4)
+        _, name = parse_target(job["target"])
+        lines = {
+            "executable": str(workdir / "run.sh"),
+            "initialdir": str(workdir),
+            "output": "job.log",
+            "error": "job.log",
+            "log": "condor.log",
+            "getenv": "True",
+            "request_cpus": str(cpus),
+            "request_memory": self.config.request_memory,
+            "batch_name": f"pal-{job['stage']}-{re.sub(r'[^A-Za-z0-9_.-]', '_', name)}",
+            **self.config.extra,
+        }
+        sub = workdir / "job.sub"
+        sub.write_text("".join(f"{k} = {v}\n" for k, v in lines.items()) + "queue\n")
+        result = subprocess.run(
+            ["condor_submit", "-terse", str(sub)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        # -terse prints "123.0 - 123.0"
+        return result.stdout.split()[0]
+
+    def poll(self, jobs: list[dict]) -> dict[int, tuple[str, str | None]]:
+        if not jobs:
+            return {}
+        clusters = {j["backend_id"].split(".")[0]: j for j in jobs if j.get("backend_id")}
+        constraint = " || ".join(f"ClusterId == {c}" for c in clusters)
+        result = subprocess.run(
+            ["condor_q", "-json", "-attributes", "ClusterId,JobStatus,HoldReason", "-constraint", constraint],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            logger.warning("condor_q failed: %s", result.stderr.strip())
+            return {}
+        seen = {}
+        if result.stdout.strip():
+            for ad in json.loads(result.stdout):
+                seen[str(ad["ClusterId"])] = ad
+        out: dict[int, tuple[str, str | None]] = {}
+        for cluster, job in clusters.items():
+            ad = seen.get(cluster)
+            if ad is None:
+                out[job["id"]] = ("lost", "left the condor queue without writing an exit code")
+            else:
+                state = self._CONDOR_STATE.get(ad.get("JobStatus"), "running")
+                out[job["id"]] = (state, ad.get("HoldReason"))
+        return out
+
+    def cancel(self, job: dict) -> None:
+        if job.get("backend_id"):
+            subprocess.run(["condor_rm", job["backend_id"].split(".")[0]], capture_output=True)
+
+
+def make_backend(config: Config) -> Backend:
+    kind = config.backend.kind
+    if kind == "condor":
+        return CondorBackend(config)
+    if kind == "local":
+        return LocalBackend(config.backend.local_workers)
+    return DryRunBackend()
+
+
+# Results
+
+
+def _merge_stats(product_dir: Path) -> dict | None:
+    path = product_dir / "LogFiles" / "dials.merge.json"
+    if not path.is_file():
+        return None
+    data = json.loads(path.read_text())
+    if not data:
+        return None
+    first = data[next(iter(data))]
+    overall = first.get("merging_stats", {}).get("overall", {})
+    stats = {
+        k: overall.get(k)
+        for k in ("completeness", "multiplicity", "cc_one_half", "i_over_sigma_mean", "n_obs", "n_uniq")
+    }
+    d_star_sq = overall.get("d_star_sq_max")
+    if d_star_sq:
+        stats["d_min"] = round(1 / d_star_sq**0.5, 3)
+    return stats
+
+
+_DIMPLE_R = re.compile(r"R/Rfree\s+[\d.]+/[\d.]+\s*-+>\s*([\d.]+)/([\d.]+)")
+_DIMPLE_R_SIMPLE = re.compile(r"R/Rfree[^\d]*([\d.]+)\s*/\s*([\d.]+)")
+
+
+def parse_dimple_log(text: str) -> dict | None:
+    matches = _DIMPLE_R.findall(text) or _DIMPLE_R_SIMPLE.findall(text)
+    if not matches:
+        return None
+    r_work, r_free = matches[-1]
+    return {"r_work": float(r_work), "r_free": float(r_free)}
+
+
+def collect_results(config: Config, db: Database, job: dict) -> tuple[bool, str | None]:
+    """Read a finished job's outputs into the database. Returns (ok, message)."""
+    workdir = Path(job["workdir"])
+    stage = job["stage"]
+    if stage == "integrate":
+        stats_file = workdir / "pal_stats.json"
+        if not stats_file.is_file():
+            return False, "pal_stats.json missing"
+        db.update_job(job["id"], stats=json.loads(stats_file.read_text()))
+        return True, None
+
+    if stage == "reduce":
+        _, dataset = parse_target(job["target"])
+        approach = config.approaches["reduce"].available.get(job["approach"])
+        if approach is None:
+            return False, f"approach {job['approach']} no longer defined"
+        products = []
+        missing = []
+        for label in approach.product_labels():
+            pdir = workdir / product_dir(approach, label)
+            mtz = pdir / "DataFiles" / "merged.mtz"
+            if not mtz.is_file():
+                missing.append(label)
+                continue
+            products.append({"label": label, "path": str(mtz), "stats": _merge_stats(pdir)})
+        db.replace_products(job["id"], dataset, products)
+        all_stats = next((p["stats"] for p in products if p["label"] == "all"), None)
+        db.update_job(job["id"], stats={"products": len(products), **(all_stats or {})})
+        if missing:
+            return False, f"no merged.mtz for: {', '.join(missing)}"
+        return True, None
+
+    if stage == "downstream":
+        log = workdir / "out" / "dimple.log"
+        text = log.read_text() if log.is_file() else (workdir / "job.log").read_text(errors="replace")
+        stats = parse_dimple_log(text) or {}
+        final = workdir / "out" / "final.mtz"
+        if final.is_file():
+            stats["final_mtz"] = str(final)
+        db.update_job(job["id"], stats=stats)
+        return True, None
+    return False, f"unknown stage {stage}"
+
+
+def log_tail(job: dict, lines: int = 200) -> str:
+    log = Path(job["workdir"]) / "job.log"
+    if not log.is_file():
+        return "(no log yet)"
+    content = log.read_text(errors="replace").splitlines()
+    return "\n".join(content[-lines:])
+
+
+def shell_quote(value: str) -> str:
+    return shlex.quote(value)
