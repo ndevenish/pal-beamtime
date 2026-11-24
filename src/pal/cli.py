@@ -340,6 +340,25 @@ def fixtures(config_path: Path, out: Path) -> None:
         ],
         "dc.json": dcserver.collection_json(config, db, rows[-1]),
     }
+
+    # RabbitMQ messages, from real results when there are any
+    from .publish import Publisher
+
+    publisher = Publisher(config, db)
+    messages = []
+    for job in db.jobs(stage="integrate", states=("done",)):
+        hitfind = job["inputs"].get("context", {}).get("hitfind_dir")
+        if hitfind and (Path(hitfind) / "pia.json").is_file():
+            run = int(job["target"].split(":", 1)[1])
+            messages = publisher.messages_for_results(run, Path(hitfind))
+            break
+    if not messages:
+        click.secho("No processed results: writing no message fixtures", fg="yellow")
+    else:
+        documents["messages.json"] = [
+            {"routing_key": k, "body": b} for k, b in messages
+        ]
+
     for name, doc in documents.items():
         (out / name).write_text(json.dumps(doc, indent=2))
     click.echo(f"Wrote {len(documents)} fixtures to {out}")

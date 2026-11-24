@@ -63,7 +63,7 @@ class Publisher:
     def _params(self, run: int) -> dict:
         return {
             "session": self.config.visit.name,
-            "dcid": run,
+            "dcid": str(run),  # ssx-live decodes dcid as a string
             "experiment-type": self.config.features.experiment_type,
         }
 

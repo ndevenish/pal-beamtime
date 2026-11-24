@@ -169,7 +169,7 @@ def test_publisher_messages(factory, db, tmp_path):
     node = wrapper["recipe"][str(wrapper["recipe-pointer"])]
     assert node["parameters"] == {
         "session": "ue_test_SFX",
-        "dcid": 1,
+        "dcid": "1",
         "experiment-type": "Serial Fixed",
     }
     assert wrapper["payload"]["n_spots_total"] == 5
