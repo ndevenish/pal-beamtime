@@ -44,10 +44,20 @@ packages = ["src/pal"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["dials: needs a DIALS installation (set PAL_TEST_DIALS_BIN)"]
+filterwarnings = [
+    "ignore::DeprecationWarning:pal.rayonix2nxs",
+    "ignore:.*class-based `config`.*",
+    "ignore:.*model_fields.*",
+    "ignore:.*utcnow.*",
+    "ignore:.*httpx2.*",
+]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
-ignore = ["E501"]
+ignore = ["E501", "UP046"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/pal/rayonix2nxs.py" = ["B006"]
 
 [tool.mypy]
 ignore_missing_imports = true

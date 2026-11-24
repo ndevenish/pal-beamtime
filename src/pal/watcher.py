@@ -33,7 +33,9 @@ class ContentCheck:
         return True
 
 
-def check_rayonix_h5(path: Path, run: int, expected_frames_path: str | None) -> ContentCheck:
+def check_rayonix_h5(
+    path: Path, run: int, expected_frames_path: str | None
+) -> ContentCheck:
     """Open a PAL Rayonix h5 and check its image stack is readable."""
     import h5py  # imported late so HDF5_USE_FILE_LOCKING is already set
 
@@ -41,7 +43,9 @@ def check_rayonix_h5(path: Path, run: int, expected_frames_path: str | None) -> 
         with h5py.File(path, "r") as handle:
             groups = [k for k in handle.keys() if k.startswith("R") and k[1:].isdigit()]
             if len(groups) != 1:
-                return ContentCheck(None, None, f"expected one R#### group, found {groups}")
+                return ContentCheck(
+                    None, None, f"expected one R#### group, found {groups}"
+                )
             data = handle[groups[0]]["scan_dat/raymx_data"]
             n_frames = int(data.shape[0])
             if n_frames == 0:
@@ -122,7 +126,9 @@ class Watcher:
                     continue
                 det: DetectorConfig = self.config.detectors[row["detector"]]
                 if det.kind == "rayonix" and cfg.content_check:
-                    check = check_rayonix_h5(Path(row["path"]), run, cfg.expected_frames_path)
+                    check = check_rayonix_h5(
+                        Path(row["path"]), run, cfg.expected_frames_path
+                    )
                     if not check.ok:
                         error = check.error or (
                             f"{check.n_frames} of {check.expected_frames} frames"
@@ -149,16 +155,16 @@ class Watcher:
                 row["ready_at"] = now
 
             process_rows = [
-                r for r in rows if self.config.detectors[r["detector"]].role == "process"
+                r
+                for r in rows
+                if self.config.detectors[r["detector"]].role == "process"
             ]
             all_ready = bool(process_rows) and all(r["ready_at"] for r in process_rows)
             run_row = runs.get(run)
             if all_ready and run_row and run_row["ready_at"] is None:
                 frames = [r.get("n_frames") for r in process_rows]
                 n_frames = (
-                    sum(f for f in frames if f)
-                    if any(frames)
-                    else len(process_rows)
+                    sum(f for f in frames if f) if any(frames) else len(process_rows)
                 )
                 self.db.set_run_ready(run, now, n_frames)
                 newly_ready += 1

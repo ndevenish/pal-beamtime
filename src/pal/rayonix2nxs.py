@@ -7,10 +7,10 @@ from __future__ import annotations
 
 import copy
 import datetime
+import sys
 from argparse import ArgumentParser
 from pathlib import Path
-import sys
-from typing import Any, Generic, Literal, Type, TypeVar
+from typing import Any, Generic, Literal, TypeVar
 
 import dateutil.tz
 import h5py
@@ -64,7 +64,7 @@ def _handle_grouped_default(
 
 
 def _read_all_nexus_attrs(
-    name: str, target: Type[BaseModel] | BaseModel
+    name: str, target: type[BaseModel] | BaseModel
 ) -> set[str] | dict[str, Any] | None:
     if not isinstance(target, type):
         target = type(target)
@@ -172,7 +172,7 @@ def _apply_single_to_node(
         pass
     else:
         raise RuntimeError(
-            f"Do not know how to handle field type: {type(value)} on path {'/'.join(path+[name])}"
+            f"Do not know how to handle field type: {type(value)} on path {'/'.join(path + [name])}"
         )
 
 

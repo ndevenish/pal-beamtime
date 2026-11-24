@@ -124,7 +124,9 @@ def test_approach_change_makes_stale_but_never_auto_runs(factory, db, clock):
         approaches={
             "integrate": {
                 "current": "v2",
-                "available": {"v2": {"script": approach.script, "params": {"extra_args": ["x=1"]}}},
+                "available": {
+                    "v2": {"script": approach.script, "params": {"extra_args": ["x=1"]}}
+                },
             }
         }
     )
@@ -164,7 +166,12 @@ def test_max_in_flight(factory, db, clock):
             return "slow"
 
     config, scheduler, backend = setup(
-        factory, db, clock, [1, 2, 3, 4], backend=SlowBackend(), updates={"backend": {"kind": "dry-run", "max_in_flight": 2}}
+        factory,
+        db,
+        clock,
+        [1, 2, 3, 4],
+        backend=SlowBackend(),
+        updates={"backend": {"kind": "dry-run", "max_in_flight": 2}},
     )
     db.annotate([1, 2, 3, 4], {"sample": "cld"})
     db.confirm([1, 2, 3, 4], "test")

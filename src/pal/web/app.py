@@ -57,14 +57,18 @@ def _ago(value: float | None) -> str:
 class Engine:
     """Owns the config, database and background loop."""
 
-    def __init__(self, config_path: Path, backend: Backend | None = None, background: bool = True):
+    def __init__(
+        self, config_path: Path, backend: Backend | None = None, background: bool = True
+    ):
         self.config_path = Path(config_path)
         self.config: Config = load_config(self.config_path)
         self.config_mtime = self.config_path.stat().st_mtime
         self.config_error: str | None = None
         self.db = Database(self.config.db_path())
         self.publisher = Publisher(self.config, self.db)
-        self.scheduler = Scheduler(self.config, self.db, backend, listeners=[self.publisher])
+        self.scheduler = Scheduler(
+            self.config, self.db, backend, listeners=[self.publisher]
+        )
         self.watcher = Watcher(self.config, self.db)
         self.background = background
         self.last_scan: float | None = None
@@ -107,14 +111,20 @@ class Engine:
         with self._lock:
             self.maybe_reload()
             now = time.time()
-            if self.last_scan is None or now - self.last_scan >= self.config.server.scan_interval:
+            if (
+                self.last_scan is None
+                or now - self.last_scan >= self.config.server.scan_interval
+            ):
                 before = {r["run"] for r in self.db.runs() if r["ready_at"]}
                 self.watcher.scan()
                 self.last_scan = now
                 for row in self.db.runs():
                     if row["ready_at"] and row["run"] not in before:
                         self.publisher.run_ready(row["run"])
-            if self.last_tick is None or now - self.last_tick >= self.config.server.schedule_interval:
+            if (
+                self.last_tick is None
+                or now - self.last_tick >= self.config.server.schedule_interval
+            ):
                 self.scheduler.tick()
                 self.last_tick = now
 
@@ -130,7 +140,9 @@ class Engine:
 
     def start(self) -> None:
         if self.background and self._thread is None:
-            self._thread = threading.Thread(target=self._loop, name="pal-loop", daemon=True)
+            self._thread = threading.Thread(
+                target=self._loop, name="pal-loop", daemon=True
+            )
             self._thread.start()
 
     def stop(self) -> None:
@@ -156,7 +168,9 @@ class Engine:
         self._stale_cache = None
 
 
-def create_app(config_path: Path, backend: Backend | None = None, background: bool = True) -> FastAPI:
+def create_app(
+    config_path: Path, backend: Backend | None = None, background: bool = True
+) -> FastAPI:
     engine = Engine(config_path, backend, background)
 
     @asynccontextmanager
@@ -173,7 +187,9 @@ def create_app(config_path: Path, backend: Backend | None = None, background: bo
     templates.env.filters["ago"] = _ago
 
     if engine.config.features.dcserver_api:
-        app.include_router(dcserver.build_router(lambda: engine.config, engine.db), prefix="/dcserver")
+        app.include_router(
+            dcserver.build_router(lambda: engine.config, engine.db), prefix="/dcserver"
+        )
 
     def render(request: Request, name: str, **context: Any) -> HTMLResponse:
         cfg = engine.config
@@ -192,7 +208,9 @@ def create_app(config_path: Path, backend: Backend | None = None, background: bo
         return form_who or request.headers.get("x-user") or "ui"
 
     def back(request: Request, default: str = "/") -> RedirectResponse:
-        return RedirectResponse(request.headers.get("referer") or default, status_code=303)
+        return RedirectResponse(
+            request.headers.get("referer") or default, status_code=303
+        )
 
     # Board
 
@@ -205,7 +223,9 @@ def create_app(config_path: Path, backend: Backend | None = None, background: bo
         rows = []
         for row in reversed(engine.db.runs()):
             job = latest.get(f"run:{row['run']}")
-            rows.append({**row, "job": job, "detectors": file_counts.get(row["run"], {})})
+            rows.append(
+                {**row, "job": job, "detectors": file_counts.get(row["run"], {})}
+            )
         return rows
 
     @app.get("/", response_class=HTMLResponse)
@@ -233,7 +253,12 @@ def create_app(config_path: Path, backend: Backend | None = None, background: bo
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         changes: dict[str, Any] = {}
-        for field, value in (("sample", sample), ("chip", chip), ("condition", condition), ("notes", notes)):
+        for field, value in (
+            ("sample", sample),
+            ("chip", chip),
+            ("condition", condition),
+            ("notes", notes),
+        ):
             if value.strip():
                 changes[field] = value.strip()
         if tags.strip():
@@ -322,13 +347,20 @@ def create_app(config_path: Path, backend: Backend | None = None, background: bo
         out = []
         for name in engine.config.datasets:
             status = dataset_status(engine.config, engine.db, name)
-            reduce_state = target_state(engine.config, engine.db, "reduce", dataset_target(name))
+            reduce_state = target_state(
+                engine.config, engine.db, "reduce", dataset_target(name)
+            )
             products = []
             reduce_jobs = engine.db.jobs(stage="reduce", target=dataset_target(name))
             done = next((j for j in reduce_jobs if j["state"] == "done"), None)
             if done:
                 for p in engine.db.products(done["id"]):
-                    ds = target_state(engine.config, engine.db, "downstream", product_target(name, p["label"]))
+                    ds = target_state(
+                        engine.config,
+                        engine.db,
+                        "downstream",
+                        product_target(name, p["label"]),
+                    )
                     products.append({"product": p, "downstream": ds})
             out.append(
                 {
@@ -362,7 +394,9 @@ def create_app(config_path: Path, backend: Backend | None = None, background: bo
         form = await request.form()
         stage = str(form["stage"])
         targets = [str(t) for t in form.getlist("target")] or None
-        outcome = engine.scheduler.reprocess_stale(stage, who(request, str(form.get("who") or "")), targets)
+        outcome = engine.scheduler.reprocess_stale(
+            stage, who(request, str(form.get("who") or "")), targets
+        )
         engine.invalidate()
         return render(request, "outcome.html", outcome=outcome, stage=stage)
 
@@ -371,7 +405,9 @@ def create_app(config_path: Path, backend: Backend | None = None, background: bo
         form = await request.form()
         stage = str(form["stage"])
         targets = [str(t) for t in form.getlist("target")]
-        outcome = engine.scheduler.request(stage, targets, who(request, str(form.get("who") or "")))
+        outcome = engine.scheduler.request(
+            stage, targets, who(request, str(form.get("who") or ""))
+        )
         return render(request, "outcome.html", outcome=outcome, stage=stage)
 
     # Jobs

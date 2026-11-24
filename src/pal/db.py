@@ -157,7 +157,9 @@ class Database:
     ) -> dict:
         """Record a stat of a file. Returns the stored row after the update."""
         with self.connect() as conn:
-            existing = conn.execute("SELECT * FROM files WHERE path=?", (path,)).fetchone()
+            existing = conn.execute(
+                "SELECT * FROM files WHERE path=?", (path,)
+            ).fetchone()
             if existing is None:
                 conn.execute(
                     "INSERT INTO files(path, run, detector, size, mtime, first_seen, last_change) "
@@ -169,7 +171,8 @@ class Database:
                     (path, now, size),
                 )
                 conn.execute(
-                    "INSERT OR IGNORE INTO runs(run, first_seen) VALUES (?, ?)", (run, now)
+                    "INSERT OR IGNORE INTO runs(run, first_seen) VALUES (?, ?)",
+                    (run, now),
                 )
                 self.bump(conn)
             elif existing["size"] != size or existing["mtime"] != mtime:
@@ -216,10 +219,13 @@ class Database:
                 ).fetchall()
             return [dict(r) for r in rows]
 
-    def set_run_ready(self, run: int, ready_at: float | None, n_frames: int | None) -> None:
+    def set_run_ready(
+        self, run: int, ready_at: float | None, n_frames: int | None
+    ) -> None:
         with self.connect() as conn:
             conn.execute(
-                "UPDATE runs SET ready_at=?, n_frames=? WHERE run=?", (ready_at, n_frames, run)
+                "UPDATE runs SET ready_at=?, n_frames=? WHERE run=?",
+                (ready_at, n_frames, run),
             )
             self.bump(conn)
 
@@ -245,7 +251,9 @@ class Database:
             row = conn.execute("SELECT MAX(run) FROM runs").fetchone()
             return row[0]
 
-    def confirm(self, runs: list[int], who: str | None, now: float | None = None) -> int:
+    def confirm(
+        self, runs: list[int], who: str | None, now: float | None = None
+    ) -> int:
         now = now or time.time()
         with self.connect() as conn:
             count = 0
@@ -263,7 +271,8 @@ class Database:
         with self.connect() as conn:
             for run in runs:
                 conn.execute(
-                    "UPDATE runs SET confirmed_at=NULL, confirmed_by=NULL WHERE run=?", (run,)
+                    "UPDATE runs SET confirmed_at=NULL, confirmed_by=NULL WHERE run=?",
+                    (run,),
                 )
             self.bump(conn)
 
@@ -277,7 +286,9 @@ class Database:
 
     def annotation(self, run: int) -> dict[str, Any]:
         with self.connect() as conn:
-            row = conn.execute("SELECT * FROM annotations WHERE run=?", (run,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM annotations WHERE run=?", (run,)
+            ).fetchone()
             return _decode(row, ("tags",)) or {"run": run, "tags": []}
 
     def annotations(self) -> dict[int, dict[str, Any]]:
@@ -295,14 +306,22 @@ class Database:
         now = time.time()
         with self.connect() as conn:
             for run in runs:
-                conn.execute("INSERT OR IGNORE INTO annotations(run) VALUES (?)", (run,))
+                conn.execute(
+                    "INSERT OR IGNORE INTO annotations(run) VALUES (?)", (run,)
+                )
                 current = _decode(
-                    conn.execute("SELECT * FROM annotations WHERE run=?", (run,)).fetchone(),
+                    conn.execute(
+                        "SELECT * FROM annotations WHERE run=?", (run,)
+                    ).fetchone(),
                     ("tags",),
                 )
                 for field, value in changes.items():
                     old = current.get(field) if current else None
-                    stored = json.dumps(sorted(set(value or []))) if field == "tags" else value
+                    stored = (
+                        json.dumps(sorted(set(value or [])))
+                        if field == "tags"
+                        else value
+                    )
                     old_stored = json.dumps(old) if field == "tags" else old
                     if old_stored == stored:
                         continue
@@ -367,13 +386,17 @@ class Database:
     def update_job(self, job_id: int, **fields: Any) -> None:
         if not fields:
             return
-        if "stats" in fields and fields["stats"] is not None and not isinstance(
-            fields["stats"], str
+        if (
+            "stats" in fields
+            and fields["stats"] is not None
+            and not isinstance(fields["stats"], str)
         ):
             fields["stats"] = json.dumps(fields["stats"])
         sets = ", ".join(f"{k}=?" for k in fields)
         with self.connect() as conn:
-            conn.execute(f"UPDATE jobs SET {sets} WHERE id=?", (*fields.values(), job_id))
+            conn.execute(
+                f"UPDATE jobs SET {sets} WHERE id=?", (*fields.values(), job_id)
+            )
             self.bump(conn)
 
     def job(self, job_id: int) -> dict | None:
@@ -445,7 +468,13 @@ class Database:
                 conn.execute(
                     "INSERT INTO products(job_id, dataset, label, path, stats) "
                     "VALUES (?, ?, ?, ?, ?)",
-                    (job_id, dataset, p["label"], p["path"], json.dumps(p.get("stats"))),
+                    (
+                        job_id,
+                        dataset,
+                        p["label"],
+                        p["path"],
+                        json.dumps(p.get("stats")),
+                    ),
                 )
             self.bump(conn)
 
@@ -465,7 +494,8 @@ class Database:
         """Record that a message was sent. Returns False if already sent."""
         with self.connect() as conn:
             cur = conn.execute(
-                "INSERT OR IGNORE INTO published(key, at) VALUES (?, ?)", (key, time.time())
+                "INSERT OR IGNORE INTO published(key, at) VALUES (?, ?)",
+                (key, time.time()),
             )
             return cur.rowcount == 1
 

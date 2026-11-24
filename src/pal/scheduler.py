@@ -19,7 +19,14 @@ from typing import Protocol
 
 from .config import Config
 from .db import ACTIVE_STATES, Database
-from .jobs import Backend, collect_results, create_job, make_backend, prepare_workdir, read_exit_code
+from .jobs import (
+    Backend,
+    collect_results,
+    create_job,
+    make_backend,
+    prepare_workdir,
+    read_exit_code,
+)
 from .pipeline import (
     Plan,
     Unresolvable,
@@ -83,10 +90,20 @@ class Scheduler:
                     if code is not None:
                         self._finish(job, code)
                     else:
-                        self.db.update_job(job_id, state="failed", message=message, finished_at=time.time())
+                        self.db.update_job(
+                            job_id,
+                            state="failed",
+                            message=message,
+                            finished_at=time.time(),
+                        )
                     finished += 1
                 elif state == "cancelled":
-                    self.db.update_job(job_id, state="cancelled", message="removed from the queue", finished_at=time.time())
+                    self.db.update_job(
+                        job_id,
+                        state="cancelled",
+                        message="removed from the queue",
+                        finished_at=time.time(),
+                    )
                     finished += 1
                 elif state != job["state"] or message != job.get("message"):
                     self.db.update_job(job_id, state=state, message=message)
@@ -95,7 +112,13 @@ class Scheduler:
     def _finish(self, job: dict, code: int) -> None:
         now = time.time()
         if code != 0:
-            self.db.update_job(job["id"], state="failed", exit_code=code, message=f"exit code {code}", finished_at=now)
+            self.db.update_job(
+                job["id"],
+                state="failed",
+                exit_code=code,
+                message=f"exit code {code}",
+                finished_at=now,
+            )
             logger.info("Job %s %s failed (exit %s)", job["id"], job["target"], code)
             return
         try:
@@ -109,7 +132,12 @@ class Scheduler:
             message=message,
             finished_at=now,
         )
-        logger.info("Job %s %s %s", job["id"], job["target"], "done" if ok else f"failed: {message}")
+        logger.info(
+            "Job %s %s %s",
+            job["id"],
+            job["target"],
+            "done" if ok else f"failed: {message}",
+        )
         if ok:
             for listener in self.listeners:
                 try:
@@ -120,7 +148,11 @@ class Scheduler:
     # Automatic job creation
 
     def _has_jobs(self, stage: str, target: str) -> list[dict]:
-        return [j for j in self.db.jobs(stage=stage, target=target) if j["state"] != "cancelled"]
+        return [
+            j
+            for j in self.db.jobs(stage=stage, target=target)
+            if j["state"] != "cancelled"
+        ]
 
     def _approach_changed(self, plan: Plan, jobs: list[dict]) -> bool:
         return any(
@@ -175,21 +207,40 @@ class Scheduler:
         if slots <= 0:
             return 0
         submitted = 0
-        for job in sorted(self.db.jobs(states=("queued",)), key=lambda j: j["id"])[:slots]:
+        for job in sorted(self.db.jobs(states=("queued",)), key=lambda j: j["id"])[
+            :slots
+        ]:
             try:
-                plan = plan_for_target(self.config, self.db, job["stage"], job["target"])
+                plan = plan_for_target(
+                    self.config, self.db, job["stage"], job["target"]
+                )
             except Unresolvable as e:
-                self.db.update_job(job["id"], state="failed", message=f"no longer resolvable: {e}", finished_at=time.time())
+                self.db.update_job(
+                    job["id"],
+                    state="failed",
+                    message=f"no longer resolvable: {e}",
+                    finished_at=time.time(),
+                )
                 continue
             if plan.input_hash != job["input_hash"]:
-                self.db.update_job(job["id"], state="cancelled", message="inputs changed before submission", finished_at=time.time())
+                self.db.update_job(
+                    job["id"],
+                    state="cancelled",
+                    message="inputs changed before submission",
+                    finished_at=time.time(),
+                )
                 continue
             try:
                 workdir = prepare_workdir(self.config, plan, job["id"])
                 backend_id = self.backend.submit(job, workdir)
             except Exception as e:  # noqa: BLE001
                 logger.exception("Submitting job %s", job["id"])
-                self.db.update_job(job["id"], state="failed", message=f"submit failed: {e}", finished_at=time.time())
+                self.db.update_job(
+                    job["id"],
+                    state="failed",
+                    message=f"submit failed: {e}",
+                    finished_at=time.time(),
+                )
                 continue
             self.db.update_job(
                 job["id"],
@@ -203,7 +254,9 @@ class Scheduler:
 
     # Human actions
 
-    def request(self, stage: str, targets: list[str], who: str | None) -> dict[str, str]:
+    def request(
+        self, stage: str, targets: list[str], who: str | None
+    ) -> dict[str, str]:
         """Queue jobs for targets with their current inputs. Returns per-target outcome."""
         outcome: dict[str, str] = {}
         for target in targets:
@@ -220,12 +273,16 @@ class Scheduler:
             outcome[target] = f"queued (job {job_id})"
         return outcome
 
-    def reprocess_stale(self, stage: str, who: str | None, targets: list[str] | None = None) -> dict[str, str]:
+    def reprocess_stale(
+        self, stage: str, who: str | None, targets: list[str] | None = None
+    ) -> dict[str, str]:
         from .pipeline import all_targets
 
         candidates = targets or all_targets(self.config, self.db)[stage]
         stale = [
-            t for t in candidates if target_state(self.config, self.db, stage, t).status == "stale"
+            t
+            for t in candidates
+            if target_state(self.config, self.db, stage, t).status == "stale"
         ]
         return self.request(stage, stale, who)
 
@@ -235,7 +292,12 @@ class Scheduler:
             return
         if job["state"] != "queued":
             self.backend.cancel(job)
-        self.db.update_job(job_id, state="cancelled", message="cancelled by user", finished_at=time.time())
+        self.db.update_job(
+            job_id,
+            state="cancelled",
+            message="cancelled by user",
+            finished_at=time.time(),
+        )
 
     def reduce_now(self, dataset: str, who: str | None) -> dict[str, str]:
         return self.request("reduce", [dataset_target(dataset)], who)

@@ -11,8 +11,8 @@ collection group = the same run; samples, crystals and proteins = config samples
 from __future__ import annotations
 
 import datetime
-from pathlib import Path
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Body, HTTPException
@@ -42,11 +42,15 @@ def protein_json(config: Config, key: str, *, with_crystals: bool) -> dict[str, 
         "name": sample.name,
         "acronym": key,
         "pdbCount": 1 if sample.pdb else 0,
-        "crystals": [crystal_json(config, key, with_protein=False)] if with_crystals else None,
+        "crystals": [crystal_json(config, key, with_protein=False)]
+        if with_crystals
+        else None,
     }
 
 
-def crystal_json(config: Config, key: str, *, with_protein: bool = True) -> dict[str, Any]:
+def crystal_json(
+    config: Config, key: str, *, with_protein: bool = True
+) -> dict[str, Any]:
     sample = config.samples[key]
     a, b, c, alpha, beta, gamma = sample.unit_cell
     return {
@@ -67,7 +71,9 @@ def crystal_json(config: Config, key: str, *, with_protein: bool = True) -> dict
         "comments": None,
         "sampleCount": 1,
         "dataCollectionCount": None,
-        "protein": protein_json(config, key, with_crystals=False) if with_protein else None,
+        "protein": protein_json(config, key, with_crystals=False)
+        if with_protein
+        else None,
     }
 
 
@@ -95,8 +101,14 @@ def session_json(config: Config, db: Database) -> dict[str, Any]:
 
 def collection_json(config: Config, db: Database, row: dict) -> dict[str, Any]:
     run = row["run"]
-    files = [f for f in db.files(run) if config.detectors[f["detector"]].role == "process"]
-    image_dir = Path(files[0]["path"]).parent if files else config.visit.raw_path() / f"{run:07d}"
+    files = [
+        f for f in db.files(run) if config.detectors[f["detector"]].role == "process"
+    ]
+    image_dir = (
+        Path(files[0]["path"]).parent
+        if files
+        else config.visit.raw_path() / f"{run:07d}"
+    )
     template = None
     if files:
         raw = Path(files[0]["path"])
@@ -116,7 +128,9 @@ def collection_json(config: Config, db: Database, row: dict) -> dict[str, Any]:
         "numberOfImages": row.get("n_frames"),
         "startImageNumber": 1,
         "exposureTime": None,
-        "runStatus": "DataCollection Successful" if row["ready_at"] else "Data Collection In Progress",
+        "runStatus": "DataCollection Successful"
+        if row["ready_at"]
+        else "Data Collection In Progress",
         "group": {
             "dataCollectionGroupId": run,
             "visit": config.visit.name,
@@ -124,7 +138,9 @@ def collection_json(config: Config, db: Database, row: dict) -> dict[str, Any]:
             "startTime": start,
             "endTime": end,
         },
-        "sample": blsample_json(config, sample_key) if sample_key in config.samples else None,
+        "sample": blsample_json(config, sample_key)
+        if sample_key in config.samples
+        else None,
     }
 
 
@@ -156,7 +172,10 @@ def build_router(get_config: Callable[[], Config], db: Database) -> APIRouter:
     @router.get("/visit/{visit}/proteins")
     def proteins(visit: str) -> list[dict]:
         check_visit(visit)
-        return [protein_json(get_config(), key, with_crystals=True) for key in sorted(get_config().samples)]
+        return [
+            protein_json(get_config(), key, with_crystals=True)
+            for key in sorted(get_config().samples)
+        ]
 
     @router.get("/dc/{dcid}")
     def collection(dcid: int, include: str | None = None) -> dict:

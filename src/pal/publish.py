@@ -55,7 +55,9 @@ class Publisher:
             try:
                 import aio_pika  # noqa: F401
             except ImportError:
-                logger.error("rabbitmq enabled but aio-pika is not installed; disabling")
+                logger.error(
+                    "rabbitmq enabled but aio-pika is not installed; disabling"
+                )
                 self.enabled = False
 
     def _params(self, run: int) -> dict:
@@ -69,7 +71,9 @@ class Publisher:
         base = f"beamlines.{self.config.features.beamline}"
         return f"{base}.{suffix}" if suffix else base
 
-    def messages_for_results(self, run: int, hitfind_dir: Path) -> list[tuple[str, dict]]:
+    def messages_for_results(
+        self, run: int, hitfind_dir: Path
+    ) -> list[tuple[str, dict]]:
         params = self._params(run)
         messages = [(self._key(), recipe_wrapper(params, {}))]
         for record in read_jsonl(hitfind_dir / "pia.json"):
@@ -101,7 +105,9 @@ class Publisher:
             exchange = await channel.get_exchange(self.rmq.exchange, ensure=False)
             for key, body in messages:
                 await exchange.publish(
-                    aio_pika.Message(json.dumps(body).encode(), content_type="application/json"),
+                    aio_pika.Message(
+                        json.dumps(body).encode(), content_type="application/json"
+                    ),
                     routing_key=key,
                 )
 

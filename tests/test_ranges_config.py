@@ -78,7 +78,9 @@ def test_approach_fingerprint_tracks_any_change(factory):
         approaches={
             "integrate": {
                 "current": "tuned",
-                "available": {"tuned": {"script": a.script, "params": {"extra_args": ["x=1"]}}},
+                "available": {
+                    "tuned": {"script": a.script, "params": {"extra_args": ["x=1"]}}
+                },
             }
         }
     )

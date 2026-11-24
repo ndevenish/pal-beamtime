@@ -260,7 +260,9 @@ class Config(Strict):
 
         for name, rule in self.datasets.items():
             if rule.sample is not None and rule.sample not in self.samples:
-                raise ValueError(f"Dataset {name!r} names unknown sample {rule.sample!r}")
+                raise ValueError(
+                    f"Dataset {name!r} names unknown sample {rule.sample!r}"
+                )
             if rule.approach and rule.approach not in merged["reduce"].available:
                 raise ValueError(
                     f"Dataset {name!r} names unknown reduce approach {rule.approach!r}"
@@ -293,7 +295,9 @@ class Config(Strict):
         """Problems that are not fatal to loading, but should be fixed."""
         problems: list[str] = []
         if not self.visit.raw_path().is_dir():
-            problems.append(f"Raw data directory does not exist: {self.visit.raw_path()}")
+            problems.append(
+                f"Raw data directory does not exist: {self.visit.raw_path()}"
+            )
         for kind, table in (("geometry", self.geometry), ("mask", self.mask)):
             for key, path in table.items():
                 if not path.is_file():
@@ -309,7 +313,9 @@ class Config(Strict):
             for n, a in self.approaches[s].available.items()
         ):
             if approach.requires_pdb and not any(s.pdb for s in self.samples.values()):
-                problems.append(f"approach {name} needs a sample pdb, but no sample has one")
+                problems.append(
+                    f"approach {name} needs a sample pdb, but no sample has one"
+                )
         return problems
 
 

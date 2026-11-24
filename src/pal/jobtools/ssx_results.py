@@ -78,12 +78,16 @@ def summarise(workdir: Path, hit_threshold: int) -> tuple[dict, list[dict], list
                 frame = i
             key = (_path_of(expt, frame), frame)
             keys.append(key)
-            images.setdefault(key, {"n_spots_total": 0, "num_strong_pixels": 0, "n_indexed": 0})
+            images.setdefault(
+                key, {"n_spots_total": 0, "num_strong_pixels": 0, "n_indexed": 0}
+            )
 
         if strong_file.is_file():
             strong = flex.reflection_table.from_file(str(strong_file))
             ids = list(strong["id"])
-            n_signal = list(strong["n_signal"]) if "n_signal" in strong else [0] * len(ids)
+            n_signal = (
+                list(strong["n_signal"]) if "n_signal" in strong else [0] * len(ids)
+            )
             for expt_id, pixels in zip(ids, n_signal, strict=True):
                 if 0 <= expt_id < len(keys) and keys[expt_id] is not None:
                     rec = images[keys[expt_id]]
@@ -143,7 +147,9 @@ def summarise(workdir: Path, hit_threshold: int) -> tuple[dict, list[dict], list
 
     stats = {
         "n_images": len(ordered),
-        "n_hits": sum(1 for k in ordered if images[k]["n_spots_total"] >= hit_threshold),
+        "n_hits": sum(
+            1 for k in ordered if images[k]["n_spots_total"] >= hit_threshold
+        ),
         "n_indexed_images": len(index),
         "n_lattices": sum(len(v) for v in lattices.values()),
         "n_integrated": n_integrated,

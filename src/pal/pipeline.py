@@ -37,7 +37,9 @@ def file_identity(path: Path | str | None) -> list[Any] | None:
 
 
 def _hash(obj: Any) -> str:
-    return hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()
+    return hashlib.sha256(
+        json.dumps(obj, sort_keys=True, default=str).encode()
+    ).hexdigest()
 
 
 def run_target(run: int) -> str:
@@ -142,9 +144,7 @@ def plan_integrate(config: Config, db: Database, run: int) -> Plan:
         problems.append("no mask covers this run")
 
     files = [
-        f
-        for f in db.files(run)
-        if config.detectors[f["detector"]].role == "process"
+        f for f in db.files(run) if config.detectors[f["detector"]].role == "process"
     ]
     if not files:
         problems.append("no data files for a processing detector")
@@ -162,7 +162,12 @@ def plan_integrate(config: Config, db: Database, run: int) -> Plan:
         if config.nexus.location == "beside_raw":
             nxs = raw.with_suffix(".nxs")
         else:
-            nxs = config.visit.proc_path() / "nexus" / f"{run:07d}" / raw.with_suffix(".nxs").name
+            nxs = (
+                config.visit.proc_path()
+                / "nexus"
+                / f"{run:07d}"
+                / raw.with_suffix(".nxs").name
+            )
         make_nxs, raw_file, nxs_file = True, str(raw), str(nxs)
         images = [str(nxs)]
     else:
@@ -183,13 +188,19 @@ def plan_integrate(config: Config, db: Database, run: int) -> Plan:
         **_software_context(config),
     }
     hash_inputs = {
-        "sample": {k: v for k, v in context["sample"].items() if k in ("space_group", "unit_cell")},
+        "sample": {
+            k: v
+            for k, v in context["sample"].items()
+            if k in ("space_group", "unit_cell")
+        },
         "geometry": file_identity(geometry),
         "mask": file_identity(mask),
         "files": sorted([f["path"], f["size"], int(f["mtime"])] for f in files),
         "make_nxs": make_nxs,
     }
-    return Plan("integrate", run_target(run), approach_name, approach, context, hash_inputs)
+    return Plan(
+        "integrate", run_target(run), approach_name, approach, context, hash_inputs
+    )
 
 
 def current_done(db: Database, plan: Plan) -> dict | None:
@@ -255,7 +266,9 @@ def plan_reduce(config: Config, db: Database, name: str) -> Plan:
     samples = {db.run(r)["sample"] for r in status.members}
     sample_key = rule.sample or (samples.pop() if len(samples) == 1 else None)
     if sample_key is None:
-        raise Unresolvable([f"runs have different samples: {sorted(map(str, samples))}"])
+        raise Unresolvable(
+            [f"runs have different samples: {sorted(map(str, samples))}"]
+        )
 
     approach_name, approach = config.approach("reduce", rule.approach)
     jobs = [status.integrate_jobs[r] for r in status.members]
@@ -388,11 +401,16 @@ def target_state(config: Config, db: Database, stage: str, target: str) -> Targe
         if job["state"] == "done":
             return TargetState(stage, target, "current", "", job, plan)
         if job["state"] == "failed":
-            return TargetState(stage, target, "failed", job.get("message") or "", job, plan)
+            return TargetState(
+                stage, target, "failed", job.get("message") or "", job, plan
+            )
         return TargetState(stage, target, "running", job["state"], job, plan)
     if latest_job is None:
         return TargetState(stage, target, "never", "", None, plan)
-    if latest_job["fingerprint"] != plan.fingerprint or latest_job["approach"] != plan.approach_name:
+    if (
+        latest_job["fingerprint"] != plan.fingerprint
+        or latest_job["approach"] != plan.approach_name
+    ):
         why = f"approach changed ({latest_job['approach']} -> {plan.approach_name})"
     else:
         why = "inputs changed"
@@ -401,7 +419,9 @@ def target_state(config: Config, db: Database, stage: str, target: str) -> Targe
 
 def all_targets(config: Config, db: Database) -> dict[str, list[str]]:
     integrate = [
-        run_target(r["run"]) for r in db.runs() if r["confirmed_at"] is not None and not r["bad"]
+        run_target(r["run"])
+        for r in db.runs()
+        if r["confirmed_at"] is not None and not r["bad"]
     ]
     reduce = [dataset_target(name) for name in config.datasets]
     downstream = [product_target(d, label) for d, label in current_products(config, db)]

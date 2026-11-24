@@ -49,7 +49,9 @@ def render_script(config: Config, plan: Plan) -> str:
     )
 
 
-def create_job(config: Config, db: Database, plan: Plan, requested_by: str | None = None) -> int:
+def create_job(
+    config: Config, db: Database, plan: Plan, requested_by: str | None = None
+) -> int:
     workdir = plan.workdir(config)
     return db.create_job(
         stage=plan.stage,
@@ -67,7 +69,10 @@ def prepare_workdir(config: Config, plan: Plan, job_id: int) -> Path:
     workdir = plan.workdir(config)
     if workdir.exists():
         # Same inputs run again (e.g. a resubmit after failure): keep the old attempt
-        shutil.move(str(workdir), str(workdir.with_name(f"{workdir.name}.attempt-{int(time.time())}")))
+        shutil.move(
+            str(workdir),
+            str(workdir.with_name(f"{workdir.name}.attempt-{int(time.time())}")),
+        )
     workdir.mkdir(parents=True)
     script = workdir / "run.sh"
     script.write_text(render_script(config, plan))
@@ -139,7 +144,9 @@ class LocalBackend:
     name = "local"
 
     def __init__(self, workers: int):
-        self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="pal-job")
+        self._pool = ThreadPoolExecutor(
+            max_workers=workers, thread_name_prefix="pal-job"
+        )
         self._futures: dict[int, Future] = {}
         self._procs: dict[int, subprocess.Popen] = {}
         self._lock = threading.Lock()
@@ -188,7 +195,15 @@ class LocalBackend:
 class CondorBackend:
     name = "condor"
 
-    _CONDOR_STATE = {1: "submitted", 2: "running", 3: "cancelled", 4: "running", 5: "held", 6: "running", 7: "held"}
+    _CONDOR_STATE = {
+        1: "submitted",
+        2: "running",
+        3: "cancelled",
+        4: "running",
+        5: "held",
+        6: "running",
+        7: "held",
+    }
 
     def __init__(self, config: Config):
         self.config = config.backend.condor
@@ -222,10 +237,19 @@ class CondorBackend:
     def poll(self, jobs: list[dict]) -> dict[int, tuple[str, str | None]]:
         if not jobs:
             return {}
-        clusters = {j["backend_id"].split(".")[0]: j for j in jobs if j.get("backend_id")}
+        clusters = {
+            j["backend_id"].split(".")[0]: j for j in jobs if j.get("backend_id")
+        }
         constraint = " || ".join(f"ClusterId == {c}" for c in clusters)
         result = subprocess.run(
-            ["condor_q", "-json", "-attributes", "ClusterId,JobStatus,HoldReason", "-constraint", constraint],
+            [
+                "condor_q",
+                "-json",
+                "-attributes",
+                "ClusterId,JobStatus,HoldReason",
+                "-constraint",
+                constraint,
+            ],
             capture_output=True,
             text=True,
         )
@@ -240,7 +264,10 @@ class CondorBackend:
         for cluster, job in clusters.items():
             ad = seen.get(cluster)
             if ad is None:
-                out[job["id"]] = ("lost", "left the condor queue without writing an exit code")
+                out[job["id"]] = (
+                    "lost",
+                    "left the condor queue without writing an exit code",
+                )
             else:
                 state = self._CONDOR_STATE.get(ad.get("JobStatus"), "running")
                 out[job["id"]] = (state, ad.get("HoldReason"))
@@ -248,7 +275,9 @@ class CondorBackend:
 
     def cancel(self, job: dict) -> None:
         if job.get("backend_id"):
-            subprocess.run(["condor_rm", job["backend_id"].split(".")[0]], capture_output=True)
+            subprocess.run(
+                ["condor_rm", job["backend_id"].split(".")[0]], capture_output=True
+            )
 
 
 def make_backend(config: Config) -> Backend:
@@ -274,7 +303,14 @@ def _merge_stats(product_dir: Path) -> dict | None:
     overall = first.get("merging_stats", {}).get("overall", {})
     stats = {
         k: overall.get(k)
-        for k in ("completeness", "multiplicity", "cc_one_half", "i_over_sigma_mean", "n_obs", "n_uniq")
+        for k in (
+            "completeness",
+            "multiplicity",
+            "cc_one_half",
+            "i_over_sigma_mean",
+            "n_obs",
+            "n_uniq",
+        )
     }
     d_star_sq = overall.get("d_star_sq_max")
     if d_star_sq:
@@ -318,7 +354,9 @@ def collect_results(config: Config, db: Database, job: dict) -> tuple[bool, str 
             if not mtz.is_file():
                 missing.append(label)
                 continue
-            products.append({"label": label, "path": str(mtz), "stats": _merge_stats(pdir)})
+            products.append(
+                {"label": label, "path": str(mtz), "stats": _merge_stats(pdir)}
+            )
         db.replace_products(job["id"], dataset, products)
         all_stats = next((p["stats"] for p in products if p["label"] == "all"), None)
         db.update_job(job["id"], stats={"products": len(products), **(all_stats or {})})
@@ -328,7 +366,11 @@ def collect_results(config: Config, db: Database, job: dict) -> tuple[bool, str 
 
     if stage == "downstream":
         log = workdir / "out" / "dimple.log"
-        text = log.read_text() if log.is_file() else (workdir / "job.log").read_text(errors="replace")
+        text = (
+            log.read_text()
+            if log.is_file()
+            else (workdir / "job.log").read_text(errors="replace")
+        )
         stats = parse_dimple_log(text) or {}
         final = workdir / "out" / "final.mtz"
         if final.is_file():
