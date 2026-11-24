@@ -35,8 +35,8 @@ def test_round_trip_keeps_file_exactly():
 def test_edits_keep_comments_and_validate():
     doc = load_doc(EXAMPLE.read_text())
     set_sample(
-        "ctxm",
-        {"name": "CTX-M-15", "space_group": "P212121", "unit_cell": "44.9 45.4 117.6"},
+        "lyso",
+        {"name": "Lysozyme", "space_group": "P43212", "unit_cell": "79.1 79.1 37.9"},
     )(doc)
     set_range_table("geometry", [("2000-", "/b.expt"), ("1-1999", "/a.expt")])(doc)
     set_approach(
@@ -48,7 +48,7 @@ def test_edits_keep_comments_and_validate():
     text = dump_doc(doc)
     assert "# Run ranges: N, N-M (inclusive)" in text  # comments survive
     config = config_from_text(text)
-    assert config.samples["ctxm"].unit_cell == [44.9, 45.4, 117.6, 90, 90, 90]
+    assert config.samples["lyso"].unit_cell == [79.1, 79.1, 37.9, 90, 90, 90]
     assert list(config.geometry) == ["1-1999", "2000-"]  # sorted by run
     name, approach = config.approach("integrate")
     assert name == "tuned-v2"

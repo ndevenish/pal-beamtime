@@ -64,12 +64,28 @@ features:
     url_file: ~/.amqp         # file containing amqp://user:pass@host/
     exchange: amq.topic
 
+# The samples from the June 2024 beamtime. Their reference files were under
+# /pal/data/orville/2023-2nd-NCI-014/pdb/; set pdb (and mtz) to where they are
+# now. pdb is needed for the reduce reference and for dimple.
 samples:
   cld:
     name: Cld
     space_group: P1
     unit_cell: [52.643, 53.142, 55.169, 107.22, 98.39, 110.13]
-    # pdb: /path/to/reference.pdb   # needed for reduce reference and dimple
+    # pdb: /pal/data/orville/2023-2nd-NCI-014/pdb/Cld_serial_reference.pdb
+  ctxm:
+    name: CTX-M-15
+    pdb_code: 7bh6
+    space_group: P212121
+    unit_cell: [44.9, 45.4, 117.6]
+    # pdb: /pal/data/orville/2023-2nd-NCI-014/pdb/CTXM15.pdb
+    # mtz: /pal/data/orville/2023-2nd-NCI-014/pdb/CTXM15.mtz
+  ampc:
+    name: AmpC
+    space_group: C121
+    unit_cell: [119.2, 77.8, 99.1, 90, 116, 90]
+    # pdb: /pal/data/orville/2023-2nd-NCI-014/pdb/AmpC_C121_cryo_noGOL.pdb
+    # mtz: /pal/data/orville/2023-2nd-NCI-014/pdb/AmpC.mtz
 
 # Run ranges: N, N-M (inclusive) or N- (open). Overlapping ranges are an error.
 # If either table is non-empty, every processed run must be covered by it.

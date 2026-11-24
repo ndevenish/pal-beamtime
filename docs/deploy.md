@@ -73,10 +73,25 @@ Building ssx-live needs HDF5 with the bitshuffle/lz4 plugins: either the
 container image, or `HDF5_DIR` pointing at a conda environment that has them
 (the DIALS environment does).
 
-For live updates, run RabbitMQ (`infrastructure/` in the xfel-pal repo has a
-supervisord config), set `features.rabbitmq.enabled: true` with a `url_file`,
-and give ssx-live a `ZOCALO_CONFIG` whose RabbitMQ section points at the same
-broker instead of `SSX_LIVE_NO_ZOCALO`.
+For live updates, run RabbitMQ, set `features.rabbitmq.enabled: true` with a
+`url_file`, and give ssx-live a `ZOCALO_CONFIG` whose RabbitMQ section points
+at the same broker instead of `SSX_LIVE_NO_ZOCALO`.
+
+The broker needs no setup: pal publishes to the built-in `amq.topic` exchange
+and ssx-live declares its own queue. A stock `rabbitmq-server` with its data
+kept in a directory you own is enough:
+
+```ini
+[program:rabbitmq]
+command=rabbitmq-server
+environment=RABBITMQ_MNESIA_BASE=%(here)s/rabbitmq,RABBITMQ_LOG_BASE=%(here)s/logs,RABBITMQ_CONFIG_FILE=%(here)s/rabbitmq.conf
+autorestart=true
+```
+
+with `rabbitmq.conf` containing `listeners.tcp.default = 127.0.0.1:5672`. The
+default `guest` user can then connect, but only from the same host. If
+ssx-live runs on another machine, create a user instead of opening up `guest`.
+Add `rabbitmq_management` to the enabled plugins only if you want its web UI.
 
 Sample names in ssx-live come from `samples` in `pal.yaml`. Choosing a sample
 in ssx-live sets that run's annotation in pal; creating new proteins or
