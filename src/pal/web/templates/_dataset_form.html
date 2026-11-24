@@ -1,0 +1,17 @@
+<form method="post" action="/config/datasets" class="stack">
+  <input type="hidden" name="base_hash" value="{{ base_hash }}">
+  <input type="hidden" name="original" value="{{ original }}">
+  <label>Name</label><input name="name" value="{{ d.name or '' }}" required placeholder="cld_nascn">
+  <label>Sample</label>
+  <select name="sample"><option value="">(any)</option>{% for key in cfg.samples %}<option value="{{ key }}" {% if d.sample == key %}selected{% endif %}>{{ key }} · {{ cfg.samples[key].name }}</option>{% endfor %}</select>
+  <label>Condition</label><input name="condition" value="{{ d.condition or '' }}" list="conditions">
+  <label>Chips</label><input name="chips" value="{{ d.chips or '' }}" list="chips" placeholder="comma-separated">
+  <label>Runs</label><input name="runs" value="{{ d.runs or '' }}" placeholder="e.g. 2362-2387, 2400-">
+  <label>Tags</label><input name="tags" value="{{ d.tags or '' }}" placeholder="all of these, comma-separated">
+  <span class="hint">{% if known.tags %}In use: {{ known.tags | join(", ") }}{% endif %}</span>
+  <label>Reduce approach</label>
+  <select name="approach"><option value="">(current: {{ cfg.approaches.reduce.current }})</option>{% for a in reduce_approaches %}<option value="{{ a }}" {% if d.approach == a %}selected{% endif %}>{{ a }}</option>{% endfor %}</select>
+  <span></span><div class="match muted" hx-post="/config/datasets/match" hx-include="closest form"
+    hx-trigger="load, input changed delay:300ms from:closest form, change from:closest form"></div>
+  <span></span><div><button class="primary">Check</button></div>
+</form>

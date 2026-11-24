@@ -96,3 +96,17 @@ class RangeMap(Generic[T]):
 
     def __len__(self) -> int:
         return len(self._items)
+
+
+def compress_runs(runs: Iterable[int]) -> str:
+    """The shortest range list for a set of runs, e.g. ``"1-3, 7, 9-10"``."""
+    out: list[str] = []
+    ordered = sorted(set(runs))
+    i = 0
+    while i < len(ordered):
+        j = i
+        while j + 1 < len(ordered) and ordered[j + 1] == ordered[j] + 1:
+            j += 1
+        out.append(str(RunRange(ordered[i], ordered[j])))
+        i = j + 1
+    return ", ".join(out)

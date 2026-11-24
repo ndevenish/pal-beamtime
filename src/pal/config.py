@@ -13,6 +13,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .approaches import BUILTIN_APPROACHES, BUILTIN_CURRENT
+from .crystal import check_symmetry
 from .ranges import RangeMap, RunRange, parse_run_list
 
 STAGES = ("integrate", "reduce", "downstream")
@@ -49,6 +50,8 @@ class ServerConfig(Strict):
     port: int = 8000
     scan_interval: float = 10.0
     schedule_interval: float = 10.0
+    # Commit config edits made in the web UI to git (the file must be in a repo)
+    config_git_commit: bool = False
 
 
 class DetectorConfig(Strict):
@@ -150,14 +153,30 @@ class Sample(Strict):
 
 
 class Approach(Strict):
-    script: str
+    # Either a full script, or `extends` another approach of the same stage and
+    # overrides some of its fields (params are merged key by key).
+    script: str | None = None
+    extends: str | None = None
     series_repeat: int | None = None
     group_labels: list[str] | None = None
     requires_pdb: bool = False
     params: dict[str, Any] = {}
 
+    def resolved(self, base: Approach) -> Approach:
+        """This approach with unset fields taken from `base`."""
+        data = base.model_dump()
+        own = self.model_dump(include=self.model_fields_set)
+        params = {**base.params, **own.pop("params", {})}
+        data.update(own)
+        data["params"] = params
+        data["extends"] = self.extends
+        return Approach(**data)
+
     def fingerprint(self) -> str:
-        blob = json.dumps(self.model_dump(mode="json"), sort_keys=True)
+        # `extends` is excluded: the resolved fields are what the job runs
+        blob = json.dumps(
+            self.model_dump(mode="json", exclude={"extends"}), sort_keys=True
+        )
         return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
     def groups(self) -> list[dict[str, Any]]:
@@ -229,6 +248,14 @@ class Config(Strict):
     # Not part of the file: where it was loaded from
     source: Path | None = Field(default=None, exclude=True)
 
+    @field_validator("geometry", "mask", mode="before")
+    @classmethod
+    def _keys_as_text(cls, value: Any) -> Any:
+        # YAML reads a single-run key such as `2362:` as an integer
+        if isinstance(value, dict):
+            return {str(k): v for k, v in value.items()}
+        return value
+
     @field_validator("geometry", "mask")
     @classmethod
     def _no_overlaps(cls, value: dict[str, Path]) -> dict[str, Path]:
@@ -246,6 +273,7 @@ class Config(Strict):
             }
             configured = self.approaches.get(stage)
             available = {**builtin, **(configured.available if configured else {})}
+            available = _resolve_extends(stage, available, builtin)
             current = configured.current if configured else BUILTIN_CURRENT[stage]
             if current not in available:
                 raise ValueError(
@@ -307,6 +335,10 @@ class Config(Strict):
                 path = getattr(sample, attr)
                 if path is not None and not path.is_file():
                     problems.append(f"sample {key}: {attr} not found: {path}")
+            problems.extend(
+                f"sample {key}: {p}"
+                for p in check_symmetry(sample.space_group, sample.unit_cell)
+            )
         for name, (_, approach) in (
             (f"{s}/{n}", (n, a))
             for s in STAGES
@@ -319,12 +351,57 @@ class Config(Strict):
         return problems
 
 
+def _resolve_extends(
+    stage: str, available: dict[str, Approach], builtin: dict[str, Approach]
+) -> dict[str, Approach]:
+    resolved: dict[str, Approach] = {}
+
+    def resolve(name: str, seen: tuple[str, ...]) -> Approach:
+        if name in resolved:
+            return resolved[name]
+        approach = available[name]
+        if approach.extends is None:
+            if approach.script is None:
+                raise ValueError(f"{stage} approach {name!r} needs script or extends")
+            out = approach
+        else:
+            base_name = approach.extends
+            if base_name in seen:
+                raise ValueError(
+                    f"{stage} approaches extend in a loop: {' -> '.join((*seen, base_name))}"
+                )
+            if base_name == name:
+                # Extending a built-in of the same name: use the built-in itself
+                if name not in builtin:
+                    raise ValueError(f"{stage} approach {name!r} extends itself")
+                base = builtin[name]
+            elif base_name in available:
+                base = resolve(base_name, (*seen, name))
+            else:
+                raise ValueError(
+                    f"{stage} approach {name!r} extends unknown approach {base_name!r}"
+                )
+            out = approach.resolved(base)
+        resolved[name] = out
+        return out
+
+    for name in available:
+        resolve(name, (name,))
+    return resolved
+
+
+def config_from_text(text: str, source: Path | None = None) -> Config:
+    data = yaml.safe_load(text) or {}
+    if not isinstance(data, dict):
+        raise ValueError("The config file must be a mapping of sections")
+    config = Config(**data)
+    config.source = source.resolve() if source else None
+    return config
+
+
 def load_config(path: Path | str) -> Config:
     path = Path(path)
-    data = yaml.safe_load(path.read_text()) or {}
-    config = Config(**data)
-    config.source = path.resolve()
-    return config
+    return config_from_text(path.read_text(), path)
 
 
 def describe_range_keys(table: dict[str, Path]) -> list[str]:

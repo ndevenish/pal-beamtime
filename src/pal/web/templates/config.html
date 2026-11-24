@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% block content %}
+{% set here = "/config" %}{% include "_config_nav.html" %}
 <h1>Configuration</h1>
-<p class="muted">Loaded from {{ cfg.source }}. Edits are picked up automatically; a broken edit keeps the previous config and shows an error banner.</p>
+<p class="muted">Loaded from {{ cfg.source }}. Edit it with the pages above, or by hand: hand edits are picked up automatically, and a broken edit keeps the previous config and shows an error banner.</p>
 <h2>Checks</h2>
 {% if warnings %}<ul>{% for w in warnings %}<li>{{ w }}</li>{% endfor %}</ul>{% else %}<p>No problems found.</p>{% endif %}
 <h2>Features</h2>
@@ -26,4 +27,7 @@
 <thead><tr><th>Key</th><th>Name</th><th>Space group</th><th>Cell</th><th>PDB</th></tr></thead>
 <tbody>{% for key, s in cfg.samples.items() %}<tr><td>{{ key }}</td><td>{{ s.name }}</td><td>{{ s.space_group }}</td><td>{{ s.unit_cell | join(", ") }}</td><td class="muted">{{ s.pdb or "" }}</td></tr>{% endfor %}</tbody>
 </table>
+<h2>Recent edits</h2>
+{% if edits %}<table><tbody>{% for e in edits %}<tr><td class="muted">{{ e.at | t }}</td><td>{{ e.who }}</td><td>{{ e.message }}</td></tr>{% endfor %}</tbody></table>
+<p><a href="/config/history">All edits</a></p>{% else %}<p class="muted">None made through this UI.</p>{% endif %}
 {% endblock %}

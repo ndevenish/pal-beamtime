@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block content %}
+{% set here = "/config/history" %}{% include "_config_nav.html" %}
+<h1>Config edits</h1>
+<p class="muted">Edits saved through this UI. Hand edits to the file are not listed (use git for those). The file before each edit is kept in <code>.pal-config-history/</code> next to it.</p>
+<table>
+<thead><tr><th>When</th><th>Who</th><th>What</th><th></th></tr></thead>
+<tbody>
+{% for e in edits %}
+<tr><td>{{ e.at | t }}</td><td>{{ e.who }}</td><td>{{ e.message }}</td>
+<td><details><summary class="muted">diff</summary><pre class="diff">{% for line in (e.diff or "").splitlines()[2:] %}{% if line.startswith("@@") %}<span class="hunk">{{ line }}</span>{% elif line.startswith("+") %}<span class="add">{{ line }}</span>{% elif line.startswith("-") %}<span class="del">{{ line }}</span>{% else %}{{ line }}{% endif %}
+{% endfor %}</pre></details></td></tr>
+{% else %}<tr><td colspan="4" class="muted">No edits yet.</td></tr>{% endfor %}
+</tbody>
+</table>
+{% endblock %}

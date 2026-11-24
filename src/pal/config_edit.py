@@ -1,0 +1,665 @@
+"""Editing the config file from the web UI.
+
+The YAML file stays the source of truth: the UI edits it in place, the same as
+a person with a text editor would. Each edit is a function applied to the
+round-trip (comment-preserving) document. Every edit is previewed before it is
+saved: the whole new config is validated, and the preview shows the diff and
+what the change does to existing results. Saving refuses if the file changed
+since the preview, keeps a backup, writes atomically, logs who did it and
+optionally commits it to git.
+"""
+
+from __future__ import annotations
+
+import difflib
+import hashlib
+import io
+import logging
+import os
+import re
+import statistics
+import subprocess
+import tempfile
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from ruamel.yaml import YAML
+from ruamel.yaml.comments import CommentedMap, CommentedSeq
+
+from .config import STAGES, Config, config_from_text
+from .crystal import check_symmetry
+from .db import Database
+from .pipeline import all_targets, plan_integrate, target_state
+from .ranges import RangeMap, RunRange, parse_run_list
+
+logger = logging.getLogger(__name__)
+
+KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]*$")
+SAMPLE_FIELDS = ("name", "space_group", "unit_cell", "pdb", "mtz", "pdb_code")
+DATASET_FIELDS = ("sample", "condition", "chips", "runs", "tags", "approach")
+APPROACH_FIELDS = (
+    "extends",
+    "script",
+    "series_repeat",
+    "group_labels",
+    "requires_pdb",
+    "params",
+)
+HISTORY_DIR = ".pal-config-history"
+
+
+class EditError(ValueError):
+    """The edit is invalid; nothing was written."""
+
+    def __init__(self, problems: str | list[str]):
+        self.problems = [problems] if isinstance(problems, str) else list(problems)
+        super().__init__("; ".join(self.problems))
+
+
+class ConflictError(Exception):
+    """The file changed since the edit was started."""
+
+
+def text_hash(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+# Round-trip YAML
+
+
+def _yaml() -> YAML:
+    y = YAML()
+    y.preserve_quotes = True
+    y.width = 4096
+    # Write None as `null`, as people do, rather than as an empty value
+    y.representer.add_representer(
+        type(None),
+        lambda r, _: r.represent_scalar("tag:yaml.org,2002:null", "null"),
+    )
+    return y
+
+
+def load_doc(text: str) -> CommentedMap:
+    doc = _yaml().load(text)
+    if doc is None:
+        doc = CommentedMap()
+    if not isinstance(doc, CommentedMap):
+        raise EditError("The config file must be a mapping of sections")
+    return doc
+
+
+def dump_doc(doc: CommentedMap) -> str:
+    out = io.StringIO()
+    _yaml().dump(doc, out)
+    return out.getvalue()
+
+
+def _section(parent: CommentedMap, name: str) -> CommentedMap:
+    """A block-style mapping at parent[name], created if missing or empty."""
+    value = parent.get(name)
+    if not isinstance(value, CommentedMap):
+        value = CommentedMap()
+        parent[name] = value
+    value.fa.set_block_style()
+    return value
+
+
+def _flow(items: Iterable[Any]) -> CommentedSeq:
+    seq = CommentedSeq(items)
+    seq.fa.set_flow_style()
+    return seq
+
+
+def _flow_map(items: dict[str, Any]) -> CommentedMap:
+    m = CommentedMap(items)
+    m.fa.set_flow_style()
+    return m
+
+
+def _set_fields(
+    entry: CommentedMap, values: dict[str, Any], fields: Iterable[str]
+) -> None:
+    """Set each field, or remove it when the value is None/empty."""
+    for name in fields:
+        if name not in values:
+            continue
+        value = values[name]
+        if value is None or value == "" or value == []:
+            entry.pop(name, None)
+        elif isinstance(value, list):
+            entry[name] = _flow(value)
+        elif isinstance(value, dict):
+            entry[name] = _flow_map(value) if value else _flow_map({})
+        else:
+            entry[name] = value
+
+
+def _put(
+    table: CommentedMap, key: str, original: str | None, entry: CommentedMap
+) -> None:
+    """Insert or replace table[key], keeping the position of `original`."""
+    if original is not None and original != key and original in table:
+        position = list(table).index(original)
+        del table[original]
+        table.insert(position, key, entry)
+    else:
+        table[key] = entry
+
+
+def _check_key(kind: str, key: str) -> str:
+    key = (key or "").strip()
+    if not KEY_RE.match(key):
+        raise EditError(
+            f"{kind} name {key!r} must start with a letter or digit and contain "
+            "only letters, digits and _ . + -"
+        )
+    return key
+
+
+def split_list(text: str | None) -> list[str]:
+    return [p.strip() for p in re.split(r"[,\s]+", text or "") if p.strip()]
+
+
+def parse_cell(text: str) -> list[float]:
+    try:
+        cell = [float(x) for x in split_list(text)]
+    except ValueError:
+        raise EditError(f"Unit cell {text!r} must be numbers") from None
+    if len(cell) not in (3, 6):
+        raise EditError("Unit cell needs 6 values (or 3 for right angles)")
+    return [int(x) if x.is_integer() else x for x in cell]
+
+
+# Edits. Each takes the document and changes it in place.
+
+Edit = Callable[[CommentedMap], None]
+
+
+def set_sample(key: str, values: dict[str, Any], original: str | None = None) -> Edit:
+    key = _check_key("Sample", key)
+    for required in ("name", "space_group", "unit_cell"):
+        if not values.get(required):
+            raise EditError(f"Sample {required.replace('_', ' ')} is required")
+    cell = values["unit_cell"]
+    cell = parse_cell(cell) if isinstance(cell, str) else cell
+    full = cell if len(cell) == 6 else [*cell, 90, 90, 90]
+    problems = check_symmetry(values["space_group"], full)
+    if problems:
+        raise EditError(problems)
+    values = {**values, "unit_cell": cell}
+
+    def edit(doc: CommentedMap) -> None:
+        samples = _section(doc, "samples")
+        if key in samples and key != original:
+            raise EditError(f"Sample {key!r} already exists")
+        existing = samples.get(original if original is not None else key)
+        entry = existing if isinstance(existing, CommentedMap) else CommentedMap()
+        _set_fields(entry, values, SAMPLE_FIELDS)
+        _put(samples, key, original, entry)
+
+    return edit
+
+
+def delete_entry(section: str, key: str) -> Edit:
+    def edit(doc: CommentedMap) -> None:
+        table = doc.get(section)
+        if not isinstance(table, CommentedMap) or key not in table:
+            raise EditError(f"No {section} entry {key!r}")
+        del table[key]
+
+    return edit
+
+
+def set_dataset(name: str, values: dict[str, Any], original: str | None = None) -> Edit:
+    name = _check_key("Dataset", name)
+    if values.get("runs"):
+        try:
+            parse_run_list(values["runs"])
+        except ValueError as e:
+            raise EditError(str(e)) from None
+    if not any(values.get(f) for f in DATASET_FIELDS if f != "approach"):
+        raise EditError(
+            "A dataset needs at least one of sample, condition, chips, runs or tags"
+        )
+
+    def edit(doc: CommentedMap) -> None:
+        datasets = _section(doc, "datasets")
+        if name in datasets and name != original:
+            raise EditError(f"Dataset {name!r} already exists")
+        existing = datasets.get(original if original is not None else name)
+        entry = existing if isinstance(existing, CommentedMap) else CommentedMap()
+        entry.fa.set_block_style()
+        _set_fields(entry, values, DATASET_FIELDS)
+        _put(datasets, name, original, entry)
+
+    return edit
+
+
+def normalise_ranges(rows: Iterable[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Validated (range, path) rows, blank rows dropped, sorted by start run."""
+    out: list[tuple[RunRange, str]] = []
+    problems = []
+    for key, path in rows:
+        key, path = (key or "").strip(), (path or "").strip()
+        if not key and not path:
+            continue
+        if not key or not path:
+            problems.append(f"Row {key or path!r} needs both a run range and a file")
+            continue
+        try:
+            out.append((RunRange.parse(key), path))
+        except ValueError as e:
+            problems.append(str(e))
+    try:
+        RangeMap({str(r): p for r, p in out})
+    except ValueError as e:
+        problems.append(str(e))
+    if problems:
+        raise EditError(problems)
+    return [(str(r), p) for r, p in sorted(out)]
+
+
+def set_range_table(kind: str, rows: Iterable[tuple[str, str]]) -> Edit:
+    if kind not in ("geometry", "mask"):
+        raise EditError(f"Unknown table {kind!r}")
+    clean = normalise_ranges(rows)
+
+    def edit(doc: CommentedMap) -> None:
+        table = _section(doc, kind)
+        wanted = dict(clean)
+        existing = {str(RunRange.parse(k)): k for k in table}
+        for norm, raw in existing.items():
+            if norm not in wanted:
+                del table[raw]
+        for key, path in clean:
+            raw = existing.get(key)
+            if raw is not None:
+                if str(table[raw]) != path:
+                    table[raw] = path
+                table.move_to_end(raw)
+            else:
+                table[key] = path
+
+    return edit
+
+
+def split_ranges(
+    rows: Iterable[tuple[str, str]], start: int, end: int | None, path: str
+) -> list[tuple[str, str]]:
+    """Rows with runs start..end (end None: open) mapped to `path`, cutting
+    any existing ranges that overlap."""
+    new = RunRange(start, end)
+    out: list[tuple[str, str]] = []
+    for key, value in rows:
+        rng = RunRange.parse(key)
+        if not rng.overlaps(new):
+            out.append((str(rng), value))
+            continue
+        if rng.start < new.start:
+            out.append((str(RunRange(rng.start, new.start - 1)), value))
+        if new.end is not None and (rng.end is None or rng.end > new.end):
+            out.append((str(RunRange(new.end + 1, rng.end)), value))
+    out.append((str(new), path))
+    return out
+
+
+def set_current_approach(stage: str, name: str) -> Edit:
+    def edit(doc: CommentedMap) -> None:
+        stage_map = _section(_section(doc, "approaches"), stage)
+        stage_map["current"] = name
+        if list(stage_map)[0] != "current":
+            stage_map.move_to_end("current", last=False)
+
+    return edit
+
+
+def set_approach(
+    stage: str, name: str, values: dict[str, Any], original: str | None = None
+) -> Edit:
+    name = _check_key("Approach", name)
+    if stage not in STAGES:
+        raise EditError(f"Unknown stage {stage!r}")
+
+    def edit(doc: CommentedMap) -> None:
+        stage_map = _section(_section(doc, "approaches"), stage)
+        stage_map.setdefault("current", name)
+        available = _section(stage_map, "available")
+        if name in available and name != original:
+            raise EditError(f"{stage} approach {name!r} already exists")
+        existing = available.get(original if original is not None else name)
+        entry = existing if isinstance(existing, CommentedMap) else CommentedMap()
+        _set_fields(entry, values, APPROACH_FIELDS)
+        _put(available, name, original, entry)
+        if original is not None and original != name:
+            if stage_map.get("current") == original:
+                stage_map["current"] = name
+
+    return edit
+
+
+def delete_approach(stage: str, name: str) -> Edit:
+    def edit(doc: CommentedMap) -> None:
+        stage_map = (doc.get("approaches") or {}).get(stage) or {}
+        available = stage_map.get("available") or {}
+        if name not in available:
+            raise EditError(f"{stage} approach {name!r} is not defined in the file")
+        if stage_map.get("current") == name:
+            raise EditError(f"{name!r} is the current {stage} approach")
+        del available[name]
+
+    return edit
+
+
+# Impact of a change on existing results
+
+
+@dataclass
+class Change:
+    stage: str
+    target: str
+    before: str
+    after: str
+    detail: str = ""
+
+
+@dataclass
+class Impact:
+    rerun: dict[str, list[Change]] = field(default_factory=dict)
+    restored: dict[str, list[Change]] = field(default_factory=dict)
+    blocked: list[Change] = field(default_factory=list)
+    added: dict[str, list[str]] = field(default_factory=dict)
+    removed: dict[str, list[str]] = field(default_factory=dict)
+    pending_blocked: list[int] = field(default_factory=list)
+    pending_unblocked: list[int] = field(default_factory=list)
+    mean_seconds: dict[str, float] = field(default_factory=dict)
+    warnings_added: list[str] = field(default_factory=list)
+    warnings_removed: list[str] = field(default_factory=list)
+
+    @property
+    def empty(self) -> bool:
+        return not any(
+            [
+                *self.rerun.values(),
+                *self.restored.values(),
+                self.blocked,
+                *self.added.values(),
+                *self.removed.values(),
+                self.pending_blocked,
+                self.pending_unblocked,
+            ]
+        )
+
+    def job_hours(self, stage: str) -> float | None:
+        mean = self.mean_seconds.get(stage)
+        n = len(self.rerun.get(stage, []))
+        return None if mean is None or not n else n * mean / 3600
+
+
+def compute_impact(old: Config, new: Config, db: Database) -> Impact:
+    impact = Impact()
+    old_targets = all_targets(old, db)
+    new_targets = all_targets(new, db)
+    for stage in STAGES:
+        before = {t: target_state(old, db, stage, t) for t in old_targets[stage]}
+        after = {t: target_state(new, db, stage, t) for t in new_targets[stage]}
+        rerun, restored, removed = [], [], []
+        for target, b in before.items():
+            a = after.get(target)
+            if a is None and stage != "downstream":
+                removed.append(target)  # dataset deleted or renamed, run unconfirmed
+                continue
+            # A downstream target exists only while its reduce result is current
+            a_status = a.status if a else "waiting"
+            a_detail = a.detail if a else "redone after its reduce result"
+            if b.status == "current" and a_status != "current":
+                change = Change(stage, target, b.status, a_status, a_detail)
+                rerun.append(change)
+                if stage == "integrate" and a_status == "unresolvable":
+                    impact.blocked.append(change)
+            elif b.status != "current" and a_status == "current":
+                restored.append(Change(stage, target, b.status, a_status))
+        impact.rerun[stage] = rerun
+        impact.restored[stage] = restored
+        impact.added[stage] = [t for t in after if t not in before]
+        impact.removed[stage] = removed
+        durations = db.stage_durations(stage)
+        if durations:
+            impact.mean_seconds[stage] = statistics.mean(durations)
+
+    # Ready runs waiting for confirmation
+    for row in db.runs():
+        if row["ready_at"] is None or row["confirmed_at"] is not None or row["bad"]:
+            continue
+        ok_before = _resolvable(old, db, row["run"])
+        ok_after = _resolvable(new, db, row["run"])
+        if ok_before and not ok_after:
+            impact.pending_blocked.append(row["run"])
+        elif ok_after and not ok_before:
+            impact.pending_unblocked.append(row["run"])
+
+    old_w, new_w = set(old.file_warnings()), set(new.file_warnings())
+    impact.warnings_added = sorted(new_w - old_w)
+    impact.warnings_removed = sorted(old_w - new_w)
+    return impact
+
+
+def _resolvable(config: Config, db: Database, run: int) -> bool:
+    from .pipeline import Unresolvable
+
+    try:
+        plan_integrate(config, db, run)
+        return True
+    except Unresolvable:
+        return False
+
+
+# Proposals and saving
+
+
+@dataclass
+class Proposal:
+    message: str
+    base_hash: str
+    old_text: str
+    new_text: str
+    config: Config
+    impact: Impact
+
+    @property
+    def new_hash(self) -> str:
+        return text_hash(self.new_text)
+
+    @property
+    def unchanged(self) -> bool:
+        return self.old_text == self.new_text
+
+    def diff(self) -> list[str]:
+        return list(
+            difflib.unified_diff(
+                self.old_text.splitlines(),
+                self.new_text.splitlines(),
+                "before",
+                "after",
+                lineterm="",
+                n=2,
+            )
+        )
+
+
+class ConfigEditor:
+    def __init__(self, path: Path, db: Database, git_commit: bool = False):
+        self.path = Path(path).resolve()
+        self.db = db
+        self.git_commit = git_commit
+
+    def read(self) -> tuple[str, str]:
+        text = self.path.read_text()
+        return text, text_hash(text)
+
+    def validate(self, text: str) -> Config:
+        try:
+            return config_from_text(text, self.path)
+        except EditError:
+            raise
+        except Exception as e:  # noqa: BLE001 - yaml and pydantic errors
+            raise EditError(_describe(e)) from None
+
+    def propose(
+        self,
+        change: Edit | str,
+        base_hash: str | None,
+        message: str,
+        current: Config | None = None,
+    ) -> Proposal:
+        """Apply an edit (or replace the whole text) without saving it."""
+        old_text, old_hash = self.read()
+        if base_hash and base_hash != old_hash:
+            raise ConflictError(
+                "The config file changed since this page was loaded. "
+                "Reload the page and make the change again."
+            )
+        if isinstance(change, str):
+            new_text = change.replace("\r\n", "\n")
+        else:
+            doc = load_doc(old_text)
+            change(doc)
+            new_text = dump_doc(doc)
+        new_config = self.validate(new_text)
+        try:
+            old_config = config_from_text(old_text, self.path)
+        except Exception:  # noqa: BLE001 - the file on disk is broken: compare to what's running
+            old_config = current or new_config
+        impact = compute_impact(old_config, new_config, self.db)
+        return Proposal(message, old_hash, old_text, new_text, new_config, impact)
+
+    def commit(self, new_text: str, base_hash: str, who: str, message: str) -> str:
+        """Write previewed text, if the file is still what was previewed."""
+        new_text = new_text.replace("\r\n", "\n")
+        self.validate(new_text)
+        old_text, old_hash = self.read()
+        if old_hash != base_hash:
+            raise ConflictError(
+                "The config file changed since the preview (someone else saved, "
+                "or it was edited by hand). Nothing was written: make the change again."
+            )
+        if old_text == new_text:
+            return old_hash
+        self._backup(old_text)
+        self._atomic_write(new_text)
+        new_hash = text_hash(new_text)
+        diff = "\n".join(
+            difflib.unified_diff(
+                old_text.splitlines(), new_text.splitlines(), lineterm="", n=1
+            )
+        )
+        self.db.log_config_edit(who, message, old_hash, new_hash, diff)
+        if self.git_commit:
+            self._git_commit(who, message)
+        logger.info("Config edited by %s: %s", who, message)
+        return new_hash
+
+    def _backup(self, text: str) -> None:
+        history = self.path.parent / HISTORY_DIR
+        history.mkdir(exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        (history / f"{self.path.stem}.{stamp}.{text_hash(text)}.yaml").write_text(text)
+
+    def _atomic_write(self, text: str) -> None:
+        mode = self.path.stat().st_mode & 0o777
+        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=f".{self.path.name}.")
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            os.chmod(tmp, mode)
+            os.replace(tmp, self.path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+
+    def _git_commit(self, who: str, message: str) -> None:
+        cwd = self.path.parent
+        result = subprocess.run(
+            [
+                "git",
+                "commit",
+                "-q",
+                "-m",
+                f"{message}\n\nEdited in pal by {who}",
+                "--",
+                self.path.name,
+            ],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            # Possibly untracked: add it once, then commit
+            add = subprocess.run(
+                ["git", "add", "--", self.path.name],
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+            )
+            if add.returncode == 0:
+                result = subprocess.run(
+                    [
+                        "git",
+                        "commit",
+                        "-q",
+                        "-m",
+                        f"{message}\n\nEdited in pal by {who}",
+                        "--",
+                        self.path.name,
+                    ],
+                    cwd=cwd,
+                    capture_output=True,
+                    text=True,
+                )
+        if result.returncode != 0:
+            logger.warning("git commit of config failed: %s", result.stderr.strip())
+
+
+def _describe(error: Exception) -> list[str]:
+    """Readable problems from a pydantic ValidationError or a YAML error."""
+    errors = getattr(error, "errors", None)
+    if callable(errors):
+        out = []
+        for e in errors():
+            where = ".".join(str(p) for p in e.get("loc", ()))
+            msg = str(e.get("msg", "")).removeprefix("Value error, ")
+            out.append(f"{where}: {msg}" if where else msg)
+        return out
+    return [str(error)]
+
+
+# Usage, to refuse edits that would orphan runs
+
+
+def sample_usage(config: Config, db: Database, key: str) -> dict[str, list]:
+    runs = sorted(r for r, a in db.annotations().items() if a.get("sample") == key)
+    datasets = sorted(n for n, d in config.datasets.items() if d.sample == key)
+    return {"runs": runs, "datasets": datasets}
+
+
+def approach_usage(
+    config: Config, db: Database, stage: str, name: str
+) -> dict[str, Any]:
+    datasets = (
+        sorted(n for n, d in config.datasets.items() if d.approach == name)
+        if stage == "reduce"
+        else []
+    )
+    with db.connect() as conn:
+        n_jobs = conn.execute(
+            "SELECT COUNT(*) FROM jobs WHERE stage=? AND approach=?", (stage, name)
+        ).fetchone()[0]
+    return {
+        "current": config.approaches[stage].current == name,
+        "datasets": datasets,
+        "jobs": n_jobs,
+    }

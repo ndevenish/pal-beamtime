@@ -61,6 +61,28 @@ State lives in SQLite (`server.db`); the YAML config holds only what people
 decide. Edits to the config are picked up live; an invalid edit is ignored
 with a banner until fixed.
 
+## Editing the config in the UI
+
+The Config pages edit `pal.yaml` itself: samples, datasets, the geometry and
+mask tables, approaches, and the raw file. Run annotations (sample, chip,
+condition, tags) are edited on the Runs page and live in the database.
+
+Every config edit is checked before saving. The preview shows the diff and its
+effect: which results would need redoing (and roughly how many job-hours),
+which confirmed or pending runs it would block, and new file warnings. Saving:
+
+- rewrites the file keeping comments and layout (ruamel round-trip);
+- refuses if the file changed since the preview (another user, or a hand edit);
+- keeps the previous file in `.pal-config-history/` next to it, and logs who
+  made the change (History page);
+- commits to git if `server.config_git_commit` is set;
+- is picked up at once.
+
+Samples and approaches that are in use can't be renamed or deleted. Space
+groups and unit cells are checked against each other (gemmi). New approaches
+`extend` an existing one and override its `params`, rather than copying its
+script.
+
 ## Optional parts
 
 All can be switched off; processing never depends on them.
@@ -94,6 +116,9 @@ uv run ruff check src tests && uv run ruff format src tests
 # End-to-end with real DIALS (about 30 s):
 PAL_TEST_DIALS_BIN=/path/to/dials/bin PAL_TEST_CUNIR=/path/to/dials_data/cunir_serial uv run pytest tests/test_dials_e2e.py
 ```
+
+Hand editing still works the same. Add `.pal-config-history/` to the config
+repository's `.gitignore`.
 
 Known gaps: `rayonix2nxs` and the h5 content check are written against
 synthetic files that mimic the 2024 layout; check them on the first real data.

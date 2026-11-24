@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block content %}
+{% set here = "/config/samples" %}{% include "_config_nav.html" %}
+<h1>Samples</h1>
+<p class="muted">Changing a sample's symmetry or reference makes results that used it stale; you'll see how many before saving.</p>
+<table>
+<thead><tr><th>Key</th><th>Name</th><th>Space group</th><th>Unit cell</th><th>Reference</th><th>Used by</th><th></th></tr></thead>
+<tbody>
+{% for row in rows %}{% set s = row.sample %}
+<tr>
+  <td><b>{{ row.key }}</b></td><td>{{ s.name }}</td><td>{{ s.space_group }}</td><td>{{ s.unit_cell | join(", ") }}</td>
+  <td class="muted">{{ s.pdb or "" }}{% if s.mtz %}<br>{{ s.mtz }}{% endif %}</td>
+  <td>{% if row.usage.runs %}{{ row.usage.runs | length }} runs{% endif %}{% if row.usage.datasets %}{% if row.usage.runs %}, {% endif %}datasets {{ row.usage.datasets | join(", ") }}{% endif %}{% if not row.usage.runs and not row.usage.datasets %}<span class="muted">unused</span>{% endif %}
+  {% for p in row.problems %}<div class="err">{{ p }}</div>{% endfor %}</td>
+  <td>
+    <details {% if draft.original == row.key %}open{% endif %}><summary>Edit</summary>
+    {% if draft.original == row.key %}{% set v = draft %}{% else %}{% set v = {"key": row.key, "name": s.name, "space_group": s.space_group, "unit_cell": s.unit_cell | join(" "), "pdb": s.pdb or "", "mtz": s.mtz or "", "pdb_code": s.pdb_code or ""} %}{% endif %}
+    {% with s = v, original = row.key %}{% include "_sample_form.html" %}{% endwith %}
+    {% if not row.usage.runs and not row.usage.datasets %}
+    <form method="post" action="/config/samples/delete" style="margin-top:8px">
+      <input type="hidden" name="base_hash" value="{{ base_hash }}"><input type="hidden" name="key" value="{{ row.key }}">
+      <button>Delete {{ row.key }}…</button>
+    </form>
+    {% endif %}
+    </details>
+  </td>
+</tr>
+{% else %}<tr><td colspan="7" class="muted">No samples yet.</td></tr>{% endfor %}
+</tbody>
+</table>
+<h2>Add a sample</h2>
+<div class="card">
+{% with s = (draft if draft and not draft.original else {}), original = "" %}{% include "_sample_form.html" %}{% endwith %}
+</div>
+{% endblock %}

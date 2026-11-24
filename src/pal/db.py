@@ -92,6 +92,15 @@ CREATE TABLE IF NOT EXISTS published (
     key TEXT PRIMARY KEY,
     at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS config_edits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at REAL NOT NULL,
+    who TEXT,
+    message TEXT,
+    old_hash TEXT,
+    new_hash TEXT,
+    diff TEXT
+);
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -502,3 +511,34 @@ class Database:
     def unmark_published(self, key: str) -> None:
         with self.connect() as conn:
             conn.execute("DELETE FROM published WHERE key=?", (key,))
+
+    # Config edits made through the UI
+
+    def log_config_edit(
+        self, who: str, message: str, old_hash: str, new_hash: str, diff: str
+    ) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO config_edits(at, who, message, old_hash, new_hash, diff) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (time.time(), who, message, old_hash, new_hash, diff),
+            )
+            self.bump(conn)
+
+    def config_edits(self, limit: int = 100) -> list[dict]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM config_edits ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def stage_durations(self, stage: str, limit: int = 50) -> list[float]:
+        """Wall-clock seconds of recent successful jobs of a stage."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT finished_at - submitted_at AS d FROM jobs WHERE stage=? "
+                "AND state='done' AND submitted_at IS NOT NULL AND finished_at IS NOT NULL "
+                "ORDER BY id DESC LIMIT ?",
+                (stage, limit),
+            ).fetchall()
+            return [r["d"] for r in rows if r["d"] is not None and r["d"] >= 0]

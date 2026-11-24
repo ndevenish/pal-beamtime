@@ -15,6 +15,7 @@ server:
   port: 8000
   scan_interval: 10       # seconds between watcher passes
   schedule_interval: 10   # seconds between scheduler passes
+  config_git_commit: false  # commit edits made in the web UI to git
 
 detectors:
   rayonix:

@@ -1,0 +1,69 @@
+"""Space group and unit cell sanity checks (gemmi, so the server needs no cctbx)."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+try:
+    import gemmi
+except ImportError:  # pragma: no cover - gemmi is a dependency, but stay usable
+    gemmi = None  # type: ignore[assignment]
+
+ANGLE_TOL = 0.5  # degrees
+LENGTH_TOL = 0.005  # relative
+
+
+def _same(a: float, b: float) -> bool:
+    return abs(a - b) <= LENGTH_TOL * max(abs(a), abs(b))
+
+
+def _angle(value: float, target: float) -> bool:
+    return abs(value - target) <= ANGLE_TOL
+
+
+def find_space_group(name: str):
+    if gemmi is None:
+        return None
+    return gemmi.find_spacegroup_by_name(str(name).strip())
+
+
+def check_symmetry(space_group: str, cell: Sequence[float]) -> list[str]:
+    """Problems with a space group name, and with a cell that doesn't fit it."""
+    if gemmi is None:
+        return []
+    sg = find_space_group(space_group)
+    if sg is None:
+        return [f"unknown space group {space_group!r}"]
+    if len(cell) != 6:
+        return ["unit cell needs 6 values"]
+    a, b, c, al, be, ga = cell
+    if min(a, b, c) <= 0 or min(al, be, ga) <= 0:
+        return ["unit cell values must be positive"]
+    system = sg.crystal_system_str()
+    rhombohedral_axes = sg.hm.startswith("R") and sg.ext == "R"
+    problems = []
+
+    def need(ok: bool, what: str) -> None:
+        if not ok:
+            problems.append(f"{system} space group {sg.hm} needs {what}")
+
+    if system == "monoclinic":
+        need(_angle(al, 90) and _angle(ga, 90), "alpha = gamma = 90")
+    elif system == "orthorhombic":
+        need(all(_angle(x, 90) for x in (al, be, ga)), "all angles 90")
+    elif system == "tetragonal":
+        need(_same(a, b), "a = b")
+        need(all(_angle(x, 90) for x in (al, be, ga)), "all angles 90")
+    elif system in ("trigonal", "hexagonal") and not rhombohedral_axes:
+        need(_same(a, b), "a = b")
+        need(
+            _angle(al, 90) and _angle(be, 90) and _angle(ga, 120),
+            "alpha = beta = 90, gamma = 120",
+        )
+    elif rhombohedral_axes:
+        need(_same(a, b) and _same(b, c), "a = b = c")
+        need(_angle(al, be) and _angle(be, ga), "alpha = beta = gamma")
+    elif system == "cubic":
+        need(_same(a, b) and _same(b, c), "a = b = c")
+        need(all(_angle(x, 90) for x in (al, be, ga)), "all angles 90")
+    return problems

@@ -16,6 +16,7 @@ from fastapi.templating import Jinja2Templates
 
 from .. import dcserver
 from ..config import Config, load_config
+from ..config_edit import ConfigEditor
 from ..db import ACTIVE_STATES, Database
 from ..jobs import Backend, log_tail
 from ..pipeline import (
@@ -32,6 +33,7 @@ from ..publish import Publisher
 from ..ranges import expand_closed
 from ..scheduler import Scheduler
 from ..watcher import Watcher
+from . import config_pages
 
 logger = logging.getLogger(__name__)
 HERE = Path(__file__).parent
@@ -65,6 +67,9 @@ class Engine:
         self.config_mtime = self.config_path.stat().st_mtime
         self.config_error: str | None = None
         self.db = Database(self.config.db_path())
+        self.editor = ConfigEditor(
+            self.config_path, self.db, self.config.server.config_git_commit
+        )
         self.publisher = Publisher(self.config, self.db)
         self.scheduler = Scheduler(
             self.config, self.db, backend, listeners=[self.publisher]
@@ -81,13 +86,13 @@ class Engine:
 
     # Config reloading: a broken edit keeps the old config and shows an error
 
-    def maybe_reload(self) -> None:
+    def maybe_reload(self, force: bool = False) -> None:
         try:
             mtime = self.config_path.stat().st_mtime
         except FileNotFoundError:
             self.config_error = f"Config file {self.config_path} is missing"
             return
-        if mtime == self.config_mtime:
+        if mtime == self.config_mtime and not force:
             return
         self.config_mtime = mtime
         try:
@@ -102,6 +107,7 @@ class Engine:
             self.scheduler.config = config
             self.watcher = Watcher(config, self.db)
             self.publisher.config = config
+            self.editor.git_commit = config.server.config_git_commit
             self._stale_cache = None
         logger.info("Reloaded config")
 
@@ -439,11 +445,18 @@ def create_app(
         engine.scheduler.cancel(job_id)
         return back(request, "/jobs")
 
-    # Config
+    # Config: overview here, editing in config_pages
 
     @app.get("/config", response_class=HTMLResponse)
     def config_page(request: Request):
-        return render(request, "config.html", warnings=engine.config.file_warnings())
+        return render(
+            request,
+            "config.html",
+            warnings=engine.config.file_warnings(),
+            edits=engine.db.config_edits(limit=10),
+        )
+
+    config_pages.register(app, engine, render, who)
 
     @app.get("/api/status")
     def api_status() -> dict:
