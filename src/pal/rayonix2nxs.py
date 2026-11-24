@@ -25,9 +25,6 @@ NC = "\033[0m"
 
 
 class AttrValue(BaseModel, Generic[T]):
-    def __init__(self, value: T, **kwargs):
-        super().__init__(value=value, **kwargs)
-
     value: T
 
     class Config:
@@ -460,21 +457,21 @@ def main(argv: list[str] | None = None) -> None:
                 data_origin=(0, 0),
                 data_size=(size_s, size_f),
                 fast_pixel_direction=AttrTransformation(
-                    x_pixel_size,
+                    value=x_pixel_size,
                     transformation_type="translation",
                     offset=(0, 0, 0),
                     vector=(-1, 0, 0),
                     depends_on="/entry/instrument/detector/module/module_offset",
                 ),
                 slow_pixel_direction=AttrTransformation(
-                    y_pixel_size,
+                    value=y_pixel_size,
                     transformation_type="translation",
                     offset=(0, 0, 0),
                     vector=(0, -1, 0),
                     depends_on="/entry/instrument/detector/module/module_offset",
                 ),
                 module_offset=AttrTransformation(
-                    pint.Quantity(0, "m"),
+                    value=pint.Quantity(0, "m"),
                     transformation_type="translation",
                     offset=(
                         (detector_size / 2).magnitude,
@@ -495,7 +492,7 @@ def main(argv: list[str] | None = None) -> None:
             "transformations": NXtransformations(
                 axes={
                     "omega": AttrTransformation(
-                        pint.Quantity(np.zeros((num_images,)), "deg"),
+                        value=pint.Quantity(np.zeros((num_images,)), "deg"),
                         transformation_type="rotation",
                         vector=(0, 1, 0),
                         depends_on=".",
@@ -510,21 +507,21 @@ def main(argv: list[str] | None = None) -> None:
             start_time=source.run.time,
             end_time_estimated=end_time_estimated,
             source=NXsource(
-                name=AttrStringShortName("PAL-XFEL", short_name="PAL-XFEL"),
+                name=AttrStringShortName(value="PAL-XFEL", short_name="PAL-XFEL"),
                 type="Free-Electron Laser",
                 frequency=pal_frequency,
             ),
             data=NXdata(data=h5py.ExternalLink(source.filename, source.run.data_path)),
             sample=sample,
             instrument=NXinstrument(
-                name=AttrStringShortName("PAL-SFX", short_name="PAL-SFX"),
+                name=AttrStringShortName(value="PAL-SFX", short_name="PAL-SFX"),
                 detector=detector,
                 extra_fields={
                     "time_zone": tz_offset_str,
                     "transformations": NXtransformations(
                         axes={
                             "det_z": AttrTransformation(
-                                detector_distance,
+                                value=detector_distance,
                                 transformation_type="translation",
                                 vector=(0, 0, 1),
                             )

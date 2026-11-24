@@ -12,7 +12,7 @@ import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from jinja2 import Environment, StrictUndefined
 
@@ -346,7 +346,7 @@ def collect_results(config: Config, db: Database, job: dict) -> tuple[bool, str 
         approach = config.approaches["reduce"].available.get(job["approach"])
         if approach is None:
             return False, f"approach {job['approach']} no longer defined"
-        products = []
+        products: list[dict[str, Any]] = []
         missing = []
         for label in approach.product_labels():
             pdir = workdir / product_dir(approach, label)

@@ -350,7 +350,7 @@ def plan_downstream(config: Config, db: Database, dataset: str, label: str) -> P
 
 def current_products(config: Config, db: Database) -> list[tuple[str, str]]:
     """(dataset, label) for every product of a current reduce result."""
-    out = []
+    out: list[tuple[str, str]] = []
     for name in config.datasets:
         try:
             plan = plan_reduce(config, db, name)

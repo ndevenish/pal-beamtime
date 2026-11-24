@@ -300,7 +300,7 @@ def create_app(
     @app.post("/confirm")
     async def confirm(request: Request):
         form = await request.form()
-        runs = [int(r) for r in form.getlist("run")]
+        runs = [int(str(r)) for r in form.getlist("run")]
         if form.get("range"):
             runs.extend(expand_closed(str(form["range"])))
         ok = []
