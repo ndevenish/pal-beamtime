@@ -1,0 +1,83 @@
+# Deploying at PAL
+
+## First hour
+
+1. Find out how files arrive: the rsync mode, whether a run is written
+   before or during transfer, and whether any completion marker or checksum
+   list exists. Set `readiness` accordingly. If the h5 header records the
+   number of images, set `readiness.expected_frames_path`.
+2. Run `pal check` and fix every warning.
+3. Copy one real h5 somewhere private and test conversion and processing:
+   ```sh
+   uv run python -m pal.rayonix2nxs 0000001.h5 -o 0000001.nxs
+   dials.import 0000001.nxs && dials.image_viewer imported.expt
+   ```
+4. Start with `backend.kind: dry-run`, confirm one run, and read its script
+   with `pal render integrate run:N`. Switch to `condor` when it looks right.
+
+## Running pal
+
+pal needs Python 3.12+ and `uv`. Install it somewhere the condor nodes can
+also read, because NeXus generation runs `software.pal_python -m pal.rayonix2nxs`
+inside jobs:
+
+```sh
+git clone <repo> /pal/data/orville/SOFTWARE/pal-beamtime
+cd /pal/data/orville/SOFTWARE/pal-beamtime && uv sync --extra rabbitmq
+```
+
+Keep `pal.yaml` in git and the SQLite database on local disk (not NFS/GPFS).
+Run the server in tmux or under supervisord:
+
+```ini
+[program:pal]
+command=/pal/data/orville/SOFTWARE/pal-beamtime/.venv/bin/pal serve -c /path/to/pal.yaml
+autorestart=true
+redirect_stderr=true
+stdout_logfile=%(here)s/logs/pal.log
+```
+
+It binds to 127.0.0.1; reach it with `ssh -L 8000:localhost:8000 <host>`.
+
+If a long-running process isn't possible, run `pal tick -c pal.yaml` from cron
+every minute instead (condor backend only) and use the CLI for everything
+else.
+
+Restarting the server is safe: condor jobs keep running and are picked up
+again. Jobs of the `local` backend are marked failed on restart.
+
+## ssx-live (optional)
+
+ssx-live needs the `pal-support` branch, which adds:
+
+| Variable | Purpose |
+| --- | --- |
+| `SSX_LIVE_BEAMLINE=pal` | Subscribe to `beamlines.pal.#` (matches `features.beamline`) |
+| `HITFIND_ROOT=<visit root>/processed/hitfind_results` | Where results files are (matches `visit.hitfind_results`) |
+| `SSX_LIVE_NO_ZOCALO=1` | Run without RabbitMQ: pages update on reload, not live |
+
+and lets full-access (e.g. `--anonymous`) users read sessions not named in
+Diamond's scheme. Point it at pal:
+
+```sh
+SSX_LIVE_NO_ZOCALO=1 SSX_LIVE_BEAMLINE=pal \
+HITFIND_ROOT=/pal/data/.../processed/hitfind_results \
+DCSERVER_URL=http://127.0.0.1:8000/dcserver/ DCSERVER_TOKEN=unused \
+EXPEYE_URL=http://127.0.0.1:8000/expeye/ EXPEYE_TOKEN=unused \
+COOKIE_KEY=$(openssl rand -base64 64 | tr -d '\n') CLIENT_SECRET=unused \
+ROOT_URL=http://127.0.0.1:3000/ BIND_ADDR=127.0.0.1:3000 \
+ssx-live --anonymous
+```
+
+Building ssx-live needs HDF5 with the bitshuffle/lz4 plugins: either the
+container image, or `HDF5_DIR` pointing at a conda environment that has them
+(the DIALS environment does).
+
+For live updates, run RabbitMQ (`infrastructure/` in the xfel-pal repo has a
+supervisord config), set `features.rabbitmq.enabled: true` with a `url_file`,
+and give ssx-live a `ZOCALO_CONFIG` whose RabbitMQ section points at the same
+broker instead of `SSX_LIVE_NO_ZOCALO`.
+
+Sample names in ssx-live come from `samples` in `pal.yaml`. Choosing a sample
+in ssx-live sets that run's annotation in pal; creating new proteins or
+crystals in ssx-live is refused (add them to the config).

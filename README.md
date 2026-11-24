@@ -1,1 +1,101 @@
 # pal-beamtime
+
+Run tracking and processing for serial crystallography at PAL-XFEL. One
+process (`pal serve`) watches the raw data directory, decides when each run has
+fully arrived, waits for a person to confirm its metadata, then integrates,
+reduces and runs downstream tools on HTCondor. Its web UI shows the state of
+every run; optionally it also feeds [ssx-live](../ssx-live).
+
+## Quick start
+
+```sh
+uv sync                                   # add --extra rabbitmq for ssx-live live updates
+uv run pal demo /tmp/paldemo              # synthetic visit + config
+uv run pal -v serve -c /tmp/paldemo/pal.yaml --backend dry-run
+# open http://127.0.0.1:8000
+```
+
+For a real beamtime, start from `uv run pal example-config > pal.yaml`, edit
+it, and check it with `uv run pal check -c pal.yaml`. See
+[docs/deploy.md](docs/deploy.md).
+
+## How it works
+
+```
+raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person) ─► confirmed
+                                                                          │
+               integrate (per run) ◄──────────────────────────────────────┘
+                    │  every member run current
+                    ▼
+               reduce (per dataset) ─► products (all, odd, even, ...) ─► downstream (dimple)
+```
+
+- **Readiness.** A file is ready once its size and mtime have been unchanged
+  for `stable_seconds` and either a later run exists or it has been quiet for
+  `lone_stable_seconds`. Rayonix h5 files are then opened (without HDF5 file
+  locking) and their last frame read; if `expected_frames_path` is set, the
+  frame count must match. A run is ready when all its `role: process` files
+  are; `role: track` files (e.g. JUNGFRAU) are recorded but never block.
+- **Confirmation.** Nothing runs with missing metadata. Ready runs appear on
+  the Pending page with their resolved parameters; a run whose sample,
+  geometry or mask can't be resolved cannot be confirmed.
+- **Approaches.** Each stage runs a named approach: a Jinja template for a bash
+  script, plus parameters. Every job records an input hash (approach
+  fingerprint, resolved parameters, input file identities, upstream job ids).
+  A result is *current* if a done job has the current hash, otherwise *stale*.
+  Outputs go to `proc/<stage>/<approach>/<target>-<hash>/` and are never
+  overwritten.
+- **Automatic vs manual.** Integrate runs automatically once, when a run is
+  first confirmed. Reduce runs automatically when every confirmed run in a
+  dataset has a current integrate result (and again when new runs complete).
+  Downstream runs automatically on each current product. Anything made stale
+  by a changed approach or changed metadata waits for a person on the Stale
+  page (or `pal reprocess STAGE --yes`), and is submitted at most
+  `backend.max_in_flight` jobs at a time.
+- **Series repeats.** A reduce approach with `series_repeat: N` splits the data
+  with `dials.split_still_data` and reduces each group as well as the whole;
+  each group is a product with its own downstream jobs. Built in:
+  `split-odd-even-v1`.
+
+State lives in SQLite (`server.db`); the YAML config holds only what people
+decide. Edits to the config are picked up live; an invalid edit is ignored
+with a banner until fixed.
+
+## Optional parts
+
+All can be switched off; processing never depends on them.
+
+| Part | Config | What it does |
+| --- | --- | --- |
+| Results files | `visit.hitfind_results` | Each integrate job writes `pia.json` / `index.json` (ssx-live's format) |
+| DCServer + Expeye API | `features.dcserver_api` | `/dcserver/...` and `/expeye/samples` so ssx-live reads runs, samples and results from pal, and its sample picker writes pal annotations |
+| RabbitMQ | `features.rabbitmq.enabled` | Publishes collection, PIA and index messages for live ssx-live updates |
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `pal serve` | Web UI + watcher + scheduler |
+| `pal check` | Validate config, list missing files |
+| `pal status` | Runs and integrate state |
+| `pal resolve RUN` | Resolved parameters for a run, or what's missing |
+| `pal annotate RUNS --sample ... --chip ... --condition ... --tags ...` | Set metadata |
+| `pal confirm RUNS` | Approve runs for processing |
+| `pal render STAGE TARGET` | Print the job script, e.g. `pal render integrate run:2362` |
+| `pal reprocess STAGE [--yes]` | Show (then queue) stale targets |
+| `pal tick` | One watcher + scheduler pass, for cron instead of `serve` |
+| `pal fixtures OUT` | JSON fixtures for ssx-live's contract tests |
+
+## Development
+
+```sh
+uv run pytest                      # unit + integration tests
+uv run ruff check src tests && uv run ruff format src tests
+# End-to-end with real DIALS (about 30 s):
+PAL_TEST_DIALS_BIN=/path/to/dials/bin PAL_TEST_CUNIR=/path/to/dials_data/cunir_serial uv run pytest tests/test_dials_e2e.py
+```
+
+Known gaps: `rayonix2nxs` and the h5 content check are written against
+synthetic files that mimic the 2024 layout; check them on the first real data.
+`ssx_results.py` maps NeXus stills to frame numbers via each experiment's scan;
+this is verified on CBF data, not yet on a Rayonix `.nxs`.
