@@ -1,12 +1,16 @@
 """Write a NeXus (NXmx) wrapper for a PAL Rayonix h5 file.
 
-Ported from the 2024 xfel-pal tool. Not yet checked against this beamtime's files.
+Ported from the 2024 xfel-pal tool. Checked against a November 2026 file
+for layout and pixel reading; geometry comes from the file (see main) and
+should be replaced by a refined reference_geometry once data index.
 """
 
 from __future__ import annotations
 
 import copy
 import datetime
+import math
+import struct
 import sys
 from argparse import ArgumentParser
 from pathlib import Path
@@ -227,6 +231,7 @@ class NXdetector(NXobject):
     sensor_material: str | None = None
     sensor_thickness: pint.Quantity | None = None
     bit_depth_readout: int | None = None
+    saturation_value: int | None = None
     beam_center_x: pint.Quantity | None = None
     beam_center_y: pint.Quantity | None = None
     x_pixel_size: pint.Quantity | None = None
@@ -374,8 +379,54 @@ class PALRayonixRun:
         return self.group["header/detector_0_name"].asstr()[()]
 
     @property
-    def detector_distance(self) -> str:
-        return self.group["header/detector_0_distance"][()]
+    def detector_distance(self) -> float:
+        return float(self.group["header/detector_0_distance"][()])
+
+    def marccd_pixel_size(self) -> tuple[float, float] | None:
+        """(fast, slow) pixel size in mm from the per-frame MarCCD header.
+
+        Each frame carries the 4096-byte TIFF+MarCCD header the detector wrote;
+        pixelsize_x/y are int32 nanometres at 1024+772/776.
+        """
+        if "scan_dat/raymx_header" not in self.group:
+            return None
+        header = self.group["scan_dat/raymx_header"][0].tobytes()
+        if len(header) < 1024 + 780 or header[:4] != b"II*\x00":
+            return None
+        x_nm, y_nm = struct.unpack_from("<ii", header, 1024 + 772)
+        if x_nm <= 0 or y_nm <= 0:
+            return None
+        return x_nm / 1e6, y_nm / 1e6
+
+    def pyfai_geometry(self, shape: tuple[int, int]) -> PyFAIGeometry | None:
+        """The beamline's pyFAI calibration (header/ai_setting), if present and
+        for this image size. Lengths there are in mm, angles in radians."""
+        if "header/ai_setting" not in self.group:
+            return None
+        ai = self.group["header/ai_setting"]
+        try:
+            if (int(ai["dim1"][()]), int(ai["dim2"][()])) != shape:
+                return None
+            dist, poni1, poni2, rot1, rot2 = (
+                float(ai[k][()]) for k in ("distance", "poni1", "poni2", "rot1", "rot2")
+            )
+        except KeyError:
+            return None
+        # pyFAI's conversion to the direct-beam (Fit2D) geometry
+        return PyFAIGeometry(
+            distance=dist / (math.cos(rot1) * math.cos(rot2)),
+            beam_fast=poni2 - dist * math.tan(rot1),
+            beam_slow=poni1 + dist * math.tan(rot2) / math.cos(rot1),
+        )
+
+
+class PyFAIGeometry(BaseModel):
+    """Direct-beam geometry in mm: sample-to-detector distance along the beam,
+    and where the beam hits the detector from the first pixel's corner."""
+
+    distance: float
+    beam_fast: float
+    beam_slow: float
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -389,7 +440,18 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("input", help="Input h5 file to reference", type=Path)
     parser.add_argument(
-        "-d", "--distance", help="Known distance to Detector, in mm", type=float
+        "-d",
+        "--distance",
+        help="Known distance to Detector, in mm. Default: the file's pyFAI "
+        "calibration (header/ai_setting), else header/detector_0_distance",
+        type=float,
+    )
+    parser.add_argument(
+        "-b",
+        "--beam-centre",
+        help="Beam centre as FAST,SLOW in pixels. Default: the file's pyFAI "
+        "calibration, else the image centre",
+        type=lambda s: tuple(float(x) for x in s.split(",")),
     )
     parser.add_argument(
         "-w", "--wavelength", help="Known wavelength (Angstrom)", type=float
@@ -425,15 +487,42 @@ def main(argv: list[str] | None = None) -> None:
     tz_offset_str = f"{tz_offset // 3600:+03.0f}:{tz_offset % 3600:02.0f}"
 
     # Work out the dimension values
-    # Known hardcoded Rayonix MX225HS size values
-    detector_size = pint.Quantity(225 / 1000.0, "m")
-    # max_pixels = 5760
-    size_s, size_f = source.run["header/detector_0_number_of_pixel"]
-    detector_distance = pint.Quantity(
-        args.distance or source.run.detector_distance, "mm"
+    size_s, size_f = (int(n) for n in source.run["header/detector_0_number_of_pixel"])
+    data_shape = tuple(source[source.run.data_path].shape[1:])
+    if data_shape != (size_s, size_f):
+        sys.exit(f"Error: header says {size_s}x{size_f} pixels, data is {data_shape}")
+    if pixel_mm := source.run.marccd_pixel_size():
+        pixel_source = "MarCCD frame header"
+    else:
+        # The MX225HS's nominal 225 mm, for files without the frame header
+        pixel_mm = (225 / size_f, 225 / size_s)
+        pixel_source = "nominal 225 mm"
+    x_pixel_size = pint.Quantity(pixel_mm[0] / 1000, "m")
+    y_pixel_size = pint.Quantity(pixel_mm[1] / 1000, "m")
+
+    pyfai = source.run.pyfai_geometry((size_s, size_f))
+    header_distance = source.run.detector_distance
+    if args.distance:
+        distance_mm, distance_source = args.distance, "--distance"
+    elif pyfai:
+        distance_mm, distance_source = pyfai.distance, "pyFAI calibration"
+    else:
+        distance_mm, distance_source = header_distance, "header detector_0_distance"
+    if args.beam_centre:
+        beam_px, beam_source = args.beam_centre, "--beam-centre"
+    elif pyfai:
+        beam_px = (pyfai.beam_fast / pixel_mm[0], pyfai.beam_slow / pixel_mm[1])
+        beam_source = "pyFAI calibration"
+    else:
+        beam_px, beam_source = (size_f / 2, size_s / 2), "image centre"
+    print(
+        f"  pixel size  {pixel_mm[0] * 1000:.2f} x {pixel_mm[1] * 1000:.2f} µm ({pixel_source})"
     )
-    x_pixel_size = detector_size / size_f
-    y_pixel_size = detector_size / size_s
+    print(f"  distance    {distance_mm:.2f} mm ({distance_source})")
+    print(f"  beam centre {beam_px[0]:.1f}, {beam_px[1]:.1f} px ({beam_source})")
+    if abs(distance_mm - header_distance) > 1:
+        print(f"  note: header detector_0_distance is {header_distance:.2f} mm")
+    detector_distance = pint.Quantity(distance_mm, "mm")
 
     detector = NXdetector(
         description="Rayonix " + source.run.detector_model.upper(),
@@ -442,10 +531,12 @@ def main(argv: list[str] | None = None) -> None:
         type="CCD",
         x_pixel_size=x_pixel_size,
         y_pixel_size=y_pixel_size,
-        beam_center_x=pint.Quantity(size_s / 2, "pixels"),
-        beam_center_y=pint.Quantity(size_f / 2, "pixels"),
+        beam_center_x=pint.Quantity(beam_px[0], "pixels"),
+        beam_center_y=pint.Quantity(beam_px[1], "pixels"),
         sensor_material="Si",
         sensor_thickness=pint.Quantity(320, "microns"),
+        # dxtbx takes this as the highest trusted count; 65535 is saturated
+        saturation_value=65534,
         distance=detector_distance,
         detector_module={
             "module": NXdetector_module(
@@ -468,9 +559,10 @@ def main(argv: list[str] | None = None) -> None:
                 module_offset=AttrTransformation(
                     value=pint.Quantity(0, "m"),
                     transformation_type="translation",
+                    # Puts the beam (the origin) at the beam centre pixel
                     offset=(
-                        (detector_size / 2).magnitude,
-                        (detector_size / 2).magnitude,
+                        (beam_px[0] * x_pixel_size).magnitude,
+                        (beam_px[1] * y_pixel_size).magnitude,
                         0,
                     ),
                     vector=(1, 0, 0),

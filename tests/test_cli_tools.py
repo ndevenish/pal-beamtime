@@ -1,6 +1,7 @@
 import json
 
 import h5py
+import pytest
 from click.testing import CliRunner
 
 from pal.cli import main
@@ -66,3 +67,44 @@ def test_demo_and_fixtures(tmp_path):
     assert result.exit_code == 0, result.output
     dcs = json.loads((tmp_path / "fx" / "visit_dc.json").read_text())
     assert [d["dataCollectionId"] for d in dcs] == [1, 2, 3]
+
+
+def test_rayonix2nxs_geometry_from_file(tmp_path, capsys):
+    """Pixel size from the MarCCD frame header, distance and beam centre from
+    the pyFAI calibration, as in the November 2026 files."""
+    import struct
+
+    import numpy as np
+
+    source = write_rayonix_h5(tmp_path / "0000006.h5", 6, n_frames=2, shape=(40, 40))
+    with h5py.File(source, "a") as f:
+        header = np.zeros((2, 4096), np.uint8)
+        frame = bytearray(4096)
+        frame[:4] = b"II*\x00"
+        struct.pack_into("<ii", frame, 1024 + 772, 156400, 156400)
+        header[:] = np.frombuffer(bytes(frame), np.uint8)
+        f["R0006/scan_dat/raymx_header"] = header
+        ai = f.create_group("R0006/header/ai_setting")
+        for key, value in dict(
+            dim1=40, dim2=40, distance=147.5, poni1=3.0, poni2=3.2, rot1=0.0, rot2=0.0
+        ).items():
+            ai[key] = value
+    out = tmp_path / "0000006.nxs"
+    rayonix2nxs([str(source), "-o", str(out)])
+    assert "header detector_0_distance is 120.00" in capsys.readouterr().out
+    with h5py.File(out, "r") as f:
+        det = f["entry/instrument/detector"]
+        assert det["x_pixel_size"][()] == pytest.approx(156.4e-6)
+        assert det["distance"][()] == pytest.approx(147.5)
+        assert det["beam_center_x"][()] == pytest.approx(3.2 / 0.1564)
+        assert det["beam_center_y"][()] == pytest.approx(3.0 / 0.1564)
+        assert det["saturation_value"][()] == 65534
+        offset = det["module/module_offset"].attrs["offset"]
+        assert offset[:2] == pytest.approx([3.2e-3, 3.0e-3])
+
+    # Overrides win
+    rayonix2nxs([str(source), "-o", str(out), "-d", "130", "-b", "20,21"])
+    with h5py.File(out, "r") as f:
+        det = f["entry/instrument/detector"]
+        assert det["distance"][()] == pytest.approx(130)
+        assert det["beam_center_x"][()] == pytest.approx(20)
