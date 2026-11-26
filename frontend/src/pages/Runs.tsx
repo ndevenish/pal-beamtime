@@ -202,9 +202,9 @@ export default function Runs() {
           gap: 1,
           flexWrap: "wrap",
           // Top-align so the Runs helper text doesn't push its input up; the
-          // buttons are offset to sit centred on the 56px inputs.
+          // buttons sit in boxes as tall as a (small) input to stay centred on it.
           alignItems: "flex-start",
-          "& > .MuiButton-root, & > .MuiBox-root": { mt: "10px" },
+          "& > .buttons": { height: 40, display: "flex", alignItems: "center", gap: 1 },
         }}
       >
         <TextField
@@ -247,10 +247,12 @@ export default function Runs() {
           sx={{ width: 140 }}
         />
         <TextField label="Notes" value={fields.notes} onChange={set("notes")} sx={{ width: 200 }} />
-        <Button type="submit" variant="contained" disabled={!runsText || annotate.isPending}>
-          Annotate
-        </Button>
-        <Box sx={{ display: "flex", gap: 1, ml: "auto" }}>
+        <Box className="buttons">
+          <Button type="submit" variant="contained" disabled={!runsText || annotate.isPending}>
+            Annotate
+          </Button>
+        </Box>
+        <Box className="buttons" sx={{ ml: "auto" }}>
           <Button variant="outlined" disabled={!runsText} onClick={() => markBad.mutate(true)}>
             Mark bad
           </Button>
