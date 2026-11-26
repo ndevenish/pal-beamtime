@@ -1,8 +1,11 @@
+import LogIcon from "@mui/icons-material/ArticleOutlined";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Chip, { type ChipProps } from "@mui/material/Chip";
 import CircularProgress from "@mui/material/CircularProgress";
+import IconButton from "@mui/material/IconButton";
 import MuiLink, { type LinkProps as MuiLinkProps } from "@mui/material/Link";
+import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -18,9 +21,18 @@ export function Link({ to, ...props }: { to: string } & Omit<MuiLinkProps, "href
 /** The job's log page, which follows the log live while the job runs. */
 export function LogLink({ jobId }: { jobId: number }) {
   return (
-    <Link to={`/jobs/${jobId}/log`} target="_blank" rel="noreferrer">
-      log
-    </Link>
+    <Tooltip title="Log">
+      <IconButton
+        size="small"
+        aria-label="Log"
+        component={RouterLink}
+        to={`/jobs/${jobId}/log`}
+        target="_blank"
+        rel="noreferrer"
+      >
+        <LogIcon fontSize="small" />
+      </IconButton>
+    </Tooltip>
   );
 }
 
