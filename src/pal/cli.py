@@ -270,18 +270,14 @@ def nexus(config_path: Path, runs: str, force: bool, dry_run: bool) -> None:
         click.echo(f"run {run}: {target.raw} -> {target.nxs} (distance {distance})")
         if dry_run:
             continue
-        # Written under another name and renamed, so a job never picks up a
-        # half-written file
-        partial = target.nxs.with_name(f".{target.nxs.stem}.partial.nxs")
-        argv = [str(target.raw), "-o", str(partial)]
+        argv = [str(target.raw), "-o", str(target.nxs)]
         if target.distance:
             argv += ["-d", str(target.distance)]
         try:
+            # rayonix2nxs writes under a temporary name and renames
             target.nxs.parent.mkdir(parents=True, exist_ok=True)
             rayonix2nxs.main(argv)
-            partial.replace(target.nxs)
         except (Exception, SystemExit) as e:  # noqa: BLE001
-            partial.unlink(missing_ok=True)
             click.secho(f"run {run}: failed: {e}", fg="red", err=True)
             failed += 1
     if failed:

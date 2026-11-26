@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import datetime
 import math
+import os
 import struct
 import sys
 from argparse import ArgumentParser
@@ -655,8 +656,17 @@ def main(argv: list[str] | None = None) -> None:
     )
 
     print(f"Writing to {BOLD}{args.output}{NC}")
-    with h5py.File(args.output, "w") as nxs:
-        root.apply_to_node(nxs)
+    # Written under a temporary name in the same directory (so relative links
+    # still hold) and renamed into place: a job checks only that the .nxs
+    # exists, so a conversion that dies part way must not leave one behind.
+    # The pid keeps two jobs converting the same run apart.
+    partial = args.output.with_name(f".{args.output.name}.{os.getpid()}.partial")
+    try:
+        with h5py.File(partial, "w") as nxs:
+            root.apply_to_node(nxs)
+        partial.replace(args.output)
+    finally:
+        partial.unlink(missing_ok=True)
 
     # TODO:
     # Verify detector sensor material and thickness

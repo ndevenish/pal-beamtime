@@ -14,6 +14,7 @@ from pal.watcher import Watcher
 def test_rayonix2nxs_links_data(tmp_path):
     source = write_rayonix_h5(tmp_path / "0000005.h5", 5, n_frames=4, shape=(32, 48))
     rayonix2nxs([str(source), "-o", str(tmp_path / "0000005.nxs")])
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["0000005.h5", "0000005.nxs"]
     with h5py.File(tmp_path / "0000005.nxs", "r") as f:
         assert f["entry/definition"][()] == b"NXmx"
         assert f["entry/data/data_000001"].shape == (4, 32, 48)
@@ -147,7 +148,7 @@ def test_nexus_command(factory, db, clock):
     assert result.exit_code == 1
     assert "run 2: no nexus distance covers this run" in result.output
     (nxs,) = factory.root.rglob("*_147.5mm.nxs")
-    assert not list(factory.root.rglob(".*.partial.nxs"))
+    assert not list(factory.root.rglob(".*.partial"))
     with h5py.File(nxs, "r") as f:
         assert f["entry/instrument/detector/distance"][()] == pytest.approx(147.5)
 
@@ -168,3 +169,16 @@ def test_rayonix2nxs_command(tmp_path):
     )
     assert result.exit_code == 0, result.output
     assert out.exists()
+
+
+def test_rayonix2nxs_failure_leaves_no_file(tmp_path, monkeypatch):
+    source = write_rayonix_h5(tmp_path / "0000005.h5", 5, n_frames=2, shape=(32, 48))
+
+    def fail(self, node):
+        node["half"] = 1
+        raise OSError("disk full")
+
+    monkeypatch.setattr("pal.rayonix2nxs.NXroot.apply_to_node", fail)
+    with pytest.raises(OSError, match="disk full"):
+        rayonix2nxs([str(source), "-o", str(tmp_path / "0000005.nxs")])
+    assert [p.name for p in tmp_path.iterdir()] == ["0000005.h5"]
