@@ -41,7 +41,7 @@ nexus:
   enabled: true
   location: beside_raw        # or "proc" if raw_data is read-only
   # Measured distance (mm) by run range, written into the .nxs instead of the
-  # file's own value (still used for runs outside every range).
+  # file's own value. Once any is set, runs outside every range are blocked.
   distance: {}                # e.g. {"1-": 147.5}
 
 software:
