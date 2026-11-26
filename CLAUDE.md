@@ -17,13 +17,13 @@ uv run ty check --error-on-warning src tests
 pre-commit run --all-files                # ruff, mypy, ty, uv lock check, file hygiene
 
 # Frontend (in frontend/)
-npm run dev          # Vite on :5173, proxies /api to pal serve on :8000
+npm run dev          # Vite on :5173, proxies /api to `pal serve --reload` on :8000
 npm run gen:api      # regenerate src/api/schema.d.ts after changing web/api.py
 npm run lint && npm run typecheck && npm run format:check
 
 # Try it locally with synthetic data and no job submission
 uv run pal demo /tmp/paldemo
-uv run pal -v serve -c /tmp/paldemo/pal.yaml --backend dry-run   # http://127.0.0.1:8000
+uv run pal -v serve -c /tmp/paldemo/pal.yaml --backend dry-run   # http://127.0.0.1:8000; --reload to restart on code changes
 
 # End-to-end with real DIALS (~30 s)
 PAL_TEST_DIALS_BIN=/path/to/dials/bin PAL_TEST_CUNIR=/path/to/dials_data/cunir_serial uv run pytest tests/test_dials_e2e.py
@@ -55,7 +55,7 @@ Python code is in `src/pal/`, the web UI in `frontend/`. One process (`pal serve
 
 **Optional ssx-live integration**, which processing never depends on: `dcserver.py` is a DCServer/Expeye-compatible API whose field names must match the DCServer wire format exactly (ssx-live has contract tests against `pal fixtures` output); `publish.py` sends RabbitMQ notifications in zocalo format; integrate jobs can write `pia.json`/`index.json` results files.
 
-**Web UI**: `web/api.py` is the JSON API under `/api`; every response is a pydantic model so the OpenAPI schema is complete (`json_schema_serialization_defaults_required` makes defaulted response fields required). `python -m pal.web.openapi` prints it; `frontend/src/api/schema.d.ts` is generated from it with openapi-typescript and checked in (a pre-commit hook regenerates it). The frontend (`frontend/`: Vite, React, TypeScript, MUI with DataGrid, TanStack Query, React Router, openapi-fetch) builds into `src/pal/web/dist/`; `app.py` serves those files and `index.html` for any other non-API path, or a "not built" page if the build is missing. Live updates: the layout polls `/api/version` every 2 s and invalidates the page's queries when it changes (Stale keeps its own 15 s interval; editors opt out with `meta: { live: false }`). The version combines `db.version()`, which `db.bump()` increments on every write that changes a row (no-op writes must not bump it: use `Database._set`), the config file mtime and the error banners. Handlers record `who` from the request body (the name field in the header, kept in localStorage).
+**Web UI**: `web/api.py` is the JSON API under `/api`; every response is a pydantic model so the OpenAPI schema is complete (`json_schema_serialization_defaults_required` makes defaulted response fields required). `python -m pal.web.openapi` prints it; `frontend/src/api/schema.d.ts` is generated from it with openapi-typescript and checked in (a pre-commit hook regenerates it). The frontend (`frontend/`: Vite, React, TypeScript, MUI with DataGrid, TanStack Query, React Router, openapi-fetch) builds into `src/pal/web/dist/`; `app.py` serves those files and `index.html` for any other non-API path, or a "not built" page if the build is missing. Live updates: the layout polls `/api/version` every 2 s and invalidates the page's queries when it changes (Stale keeps its own 15 s interval; editors opt out with `meta: { live: false }`). The version combines the server start time, `db.version()`, which `db.bump()` increments on every write that changes a row (no-op writes must not bump it: use `Database._set`), the config file mtime and the error banners. Handlers record `who` from the request body (the name field in the header, kept in localStorage).
 
 ## Tests
 

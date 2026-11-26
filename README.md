@@ -18,9 +18,19 @@ uv run pal -v serve -c /tmp/paldemo/pal.yaml --backend dry-run
 
 The web UI is a React app in `frontend/`, built into `src/pal/web/dist/` and
 served by `pal serve`. Without a build, `pal serve` still runs (and the CLI and
-`/api` work) but the page says how to build it. To work on the UI, run
-`npm run dev` in `frontend/` alongside `pal serve` and open
-http://127.0.0.1:5173: it reloads on save and proxies `/api` to port 8000.
+`/api` work) but the page says how to build it.
+
+To work on the UI, run both halves with reloading:
+
+```sh
+uv run pal -v serve --reload -c /tmp/paldemo/pal.yaml --backend dry-run   # restarts on Python changes
+cd frontend && npm run dev                                                 # http://127.0.0.1:5173
+```
+
+Vite updates the page as you edit `frontend/src/` and proxies `/api` to port
+8000. When the Python side restarts, open pages refetch their data. After
+changing `src/pal/web/api.py`, run `npm run gen:api` to update the TypeScript
+types.
 
 For a real beamtime, start from `uv run pal example-config > pal.yaml`, edit
 it, and check it with `uv run pal check -c pal.yaml`. See

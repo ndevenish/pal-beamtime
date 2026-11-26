@@ -3,7 +3,9 @@ the optional DCServer-compatible API."""
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -29,6 +31,9 @@ HERE = Path(__file__).parent
 FRONTEND_DIST = HERE / "dist"
 # Paths that are never the frontend's client-side routes
 SERVER_PREFIXES = ("api/", "dcserver/", "expeye/", "docs", "openapi.json")
+
+# Set by `pal serve --reload` for app_from_env
+RELOAD_ENV = "PAL_SERVE_OPTIONS"
 
 NOT_BUILT = """<!doctype html><meta charset="utf-8"><title>pal</title>
 <body style="font: 15px system-ui, sans-serif; max-width: 46em; margin: 3em auto">
@@ -60,6 +65,8 @@ class Engine:
         )
         self.watcher = Watcher(self.config, self.db)
         self.background = background
+        # Part of /api/version, so open pages refetch after a restart or reload
+        self.started = time.time()
         self.last_scan: float | None = None
         self.last_tick: float | None = None
         self.loop_error: str | None = None
@@ -156,6 +163,24 @@ class Engine:
 
     def invalidate(self) -> None:
         self._stale_cache = None
+
+
+def app_from_env() -> FastAPI:
+    """The app for `pal serve --reload`, which re-imports it on each change."""
+    from ..jobs import make_backend
+
+    options = json.loads(os.environ[RELOAD_ENV])
+    # A fresh process: set up logging as `pal [-v] serve` did
+    logging.basicConfig(
+        level=options["log_level"],
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    backend = None
+    if options["backend"]:
+        config = load_config(Path(options["config"]))
+        config.backend.kind = options["backend"]  # type: ignore[assignment]
+        backend = make_backend(config)
+    return create_app(Path(options["config"]), backend=backend)
 
 
 def create_app(

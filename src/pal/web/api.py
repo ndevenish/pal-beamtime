@@ -751,13 +751,14 @@ def build_router(engine: Engine) -> APIRouter:
     def version() -> Version:
         """Cheap to poll: the frontend refetches its data when `version` changes.
 
-        Covers the database (every real write bumps a counter), the config file
+        Covers server restarts, the database (every real write bumps a counter), the config file
         (including hand edits, which only reach the server by reload) and the
         server's error banners. Scan and tick times change on every pass, so
         they are returned alongside rather than folded in.
         """
         errors = f"{engine.config_error or ''}|{engine.loop_error or ''}"
         parts = [
+            f"{engine.started:.0f}",
             str(engine.db.version()),
             repr(engine.config_mtime),
             hashlib.sha1(errors.encode()).hexdigest()[:8],

@@ -654,7 +654,7 @@ export interface paths {
      * Version
      * @description Cheap to poll: the frontend refetches its data when `version` changes.
      *
-     *     Covers the database (every real write bumps a counter), the config file
+     *     Covers server restarts, the database (every real write bumps a counter), the config file
      *     (including hand edits, which only reach the server by reload) and the
      *     server's error banners. Scan and tick times change on every pass, so
      *     they are returned alongside rather than folded in.

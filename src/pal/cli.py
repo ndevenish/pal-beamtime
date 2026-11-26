@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -82,22 +83,52 @@ def check(config_path: Path) -> None:
     default=None,
     help="Override the configured backend.",
 )
+@click.option(
+    "--reload",
+    is_flag=True,
+    help="Restart when pal's Python code changes (development; local jobs are "
+    "marked failed on each restart).",
+)
 def serve(
-    config_path: Path, host: str | None, port: int | None, backend: str | None
+    config_path: Path,
+    host: str | None,
+    port: int | None,
+    backend: str | None,
+    reload: bool,
 ) -> None:
     """Run the web UI with the watcher and scheduler in the background."""
     import uvicorn
 
     from .jobs import make_backend
-    from .web.app import create_app
+    from .web.app import RELOAD_ENV, create_app
 
     config, _ = _load(config_path)
+    host = host or config.server.host
+    port = port or config.server.port
+    if reload:
+        # uvicorn can only reload an app it imports itself: pass the options on
+        os.environ[RELOAD_ENV] = json.dumps(
+            {
+                "config": str(Path(config_path).resolve()),
+                "backend": backend,
+                "log_level": logging.getLogger().level,
+            }
+        )
+        uvicorn.run(
+            "pal.web.app:app_from_env",
+            factory=True,
+            reload=True,
+            reload_dirs=[str(Path(__file__).parent)],
+            host=host,
+            port=port,
+        )
+        return
     be = None
     if backend:
         config.backend.kind = backend  # type: ignore[assignment]
         be = make_backend(config)
     app = create_app(config_path, backend=be)
-    uvicorn.run(app, host=host or config.server.host, port=port or config.server.port)
+    uvicorn.run(app, host=host, port=port)
 
 
 @main.command()
