@@ -109,3 +109,21 @@ def test_rayonix2nxs_geometry(tmp_path, capsys):
         det = f["entry/instrument/detector"]
         assert det["distance"][()] == pytest.approx(130)
         assert det["beam_center_x"][()] == pytest.approx(20)
+
+    # Shifts, from the stored (pyFAI) centre or the panel centre
+    stored_x, stored_y = 3.2 / 0.1564, 3.0 / 0.1564
+    for extra, expected in [
+        (["--beam-shift=-1.5,2"], (stored_x - 1.5, stored_y + 2)),
+        (["--beam-shift", "1,-1", "--shift-from", "panel"], (21, 19)),
+    ]:
+        rayonix2nxs([str(source), "-o", str(out), *extra])
+        with h5py.File(out, "r") as f:
+            det = f["entry/instrument/detector"]
+            assert det["beam_center_x"][()] == pytest.approx(expected[0])
+            assert det["beam_center_y"][()] == pytest.approx(expected[1])
+            offset = det["module/module_offset"].attrs["offset"]
+            assert offset[:2] == pytest.approx(
+                [expected[0] * 156.4e-6, expected[1] * 156.4e-6]
+            )
+    with pytest.raises(SystemExit):
+        rayonix2nxs([str(source), "-o", str(out), "-b", "1,1", "--beam-shift", "1,1"])

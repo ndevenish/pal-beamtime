@@ -15,6 +15,9 @@
    The converter prints the pixel size, distance and beam centre it used.
    The file's distance is not trusted: set the measured one in
    `nexus.distance` (mm, by run range), which pal passes as `-d`.
+   To try another beam centre, `-b FAST,SLOW` sets it in pixels and
+   `--beam-shift=DF,DS` moves it from the stored one (`--shift-from panel`
+   to move it from the image centre instead).
 4. Start with `backend.kind: dry-run`, confirm one run, and read its script
    with `pal render integrate run:N`. Switch to `condor` when it looks right.
 

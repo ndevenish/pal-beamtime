@@ -445,12 +445,29 @@ def main(argv: list[str] | None = None) -> None:
         "header/detector_0_distance (the pyFAI calibration's is not used)",
         type=float,
     )
-    parser.add_argument(
+    pixel_pair = lambda s: tuple(float(x) for x in s.split(","))  # noqa: E731
+    beam = parser.add_mutually_exclusive_group()
+    beam.add_argument(
         "-b",
         "--beam-centre",
         help="Beam centre as FAST,SLOW in pixels. Default: the file's pyFAI "
         "calibration, else the image centre",
-        type=lambda s: tuple(float(x) for x in s.split(",")),
+        type=pixel_pair,
+    )
+    beam.add_argument(
+        "--beam-shift",
+        metavar="FAST,SLOW",
+        help="Move the beam centre by FAST,SLOW pixels from --shift-from. "
+        "Write negative values as --beam-shift=-2,3",
+        type=pixel_pair,
+    )
+    parser.add_argument(
+        "--shift-from",
+        choices=["stored", "panel"],
+        default="stored",
+        help="What --beam-shift is relative to: the stored beam centre (the "
+        "file's pyFAI calibration, else the image centre; default) or the "
+        "image centre",
     )
     parser.add_argument(
         "-w", "--wavelength", help="Known wavelength (Angstrom)", type=float
@@ -505,13 +522,26 @@ def main(argv: list[str] | None = None) -> None:
         distance_mm, distance_source = args.distance, "--distance"
     else:
         distance_mm, distance_source = header_distance, "header detector_0_distance"
+    panel_centre = (size_f / 2, size_s / 2)
+    if pyfai:
+        stored_px = (pyfai.beam_fast / pixel_mm[0], pyfai.beam_slow / pixel_mm[1])
+        stored_source = "pyFAI calibration"
+    else:
+        stored_px, stored_source = panel_centre, "image centre"
     if args.beam_centre:
         beam_px, beam_source = args.beam_centre, "--beam-centre"
-    elif pyfai:
-        beam_px = (pyfai.beam_fast / pixel_mm[0], pyfai.beam_slow / pixel_mm[1])
-        beam_source = "pyFAI calibration"
+    elif args.beam_shift:
+        if args.shift_from == "panel":
+            base_px, base_source = panel_centre, "image centre"
+        else:
+            base_px, base_source = stored_px, stored_source
+        dx, dy = args.beam_shift
+        beam_px = (base_px[0] + dx, base_px[1] + dy)
+        beam_source = (
+            f"{base_source} {base_px[0]:.1f}, {base_px[1]:.1f} {dx:+g}, {dy:+g}"
+        )
     else:
-        beam_px, beam_source = (size_f / 2, size_s / 2), "image centre"
+        beam_px, beam_source = stored_px, stored_source
     print(
         f"  pixel size  {pixel_mm[0] * 1000:.2f} x {pixel_mm[1] * 1000:.2f} µm ({pixel_source})"
     )
