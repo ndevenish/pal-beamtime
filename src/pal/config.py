@@ -101,6 +101,28 @@ class SoftwareConfig(Strict):
     pal_python: str = Field(default_factory=lambda: sys.executable)
 
 
+DEFAULT_REQUEST_MEMORY = "20000M"
+# What condor_submit accepts for request_memory: MB, or a K/M/G/T suffix
+# (optionally with B, any case) counted in 1024s. It rejects KiB/MiB/GiB.
+_MEMORY_RE = re.compile(r"^(\d+(?:\.\d+)?)\s*([KMGT]B?)?$", re.IGNORECASE)
+
+
+def _condor_memory(value: Any) -> str:
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        value = str(value)
+    if not isinstance(value, str):
+        raise ValueError(f"request_memory must be a string like 20G, not {value!r}")
+    text = value.strip()
+    match = _MEMORY_RE.match(text)
+    if not match or float(match.group(1)) <= 0:
+        raise ValueError(
+            f"request_memory {value!r} isn't something HTCondor accepts: use a number "
+            "of MB (20000) or a number with K, M, G or T (20G, 20GB). These count in "
+            "1024s, so 20G is 20 GiB; HTCondor rejects KiB/MiB/GiB."
+        )
+    return text
+
+
 class CondorConfig(Strict):
     request_cpus: dict[str, int] = {
         "characterise": 4,
@@ -108,8 +130,21 @@ class CondorConfig(Strict):
         "reduce": 40,
         "downstream": 4,
     }
-    request_memory: str = "20000M"
+    # One value for every stage, or {stage: value}; stages left out get the default
+    request_memory: str | dict[Stage, str] = DEFAULT_REQUEST_MEMORY
     extra: dict[str, str] = {}
+
+    @field_validator("request_memory", mode="before")
+    @classmethod
+    def _check_memory(cls, value: Any) -> Any:
+        if isinstance(value, dict):
+            return {stage: _condor_memory(v) for stage, v in value.items()}
+        return _condor_memory(value)
+
+    def memory_for(self, stage: Stage) -> str:
+        if isinstance(self.request_memory, str):
+            return self.request_memory
+        return self.request_memory.get(stage, DEFAULT_REQUEST_MEMORY)
 
 
 class BackendConfig(Strict):

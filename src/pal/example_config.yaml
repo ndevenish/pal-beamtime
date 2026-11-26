@@ -54,7 +54,7 @@ backend:
   local_workers: 2
   condor:
     request_cpus: {characterise: 4, integrate: 10, reduce: 40, downstream: 4}
-    request_memory: 20000M
+    request_memory: 20000M      # or per stage: {integrate: 20G, reduce: 64G, ...}; units count in 1024s
 
 features:
   beamline: pal               # ssx-live subscribes to beamlines.<beamline>.#

@@ -221,7 +221,7 @@ class CondorBackend:
             "log": "condor.log",
             "getenv": "True",
             "request_cpus": str(cpus),
-            "request_memory": self.config.request_memory,
+            "request_memory": self.config.memory_for(job["stage"]),
             "batch_name": f"pal-{job['stage']}-{re.sub(r'[^A-Za-z0-9_.-]', '_', name)}",
             **self.config.extra,
         }
