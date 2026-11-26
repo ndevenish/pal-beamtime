@@ -195,7 +195,17 @@ export default function Runs() {
           e.preventDefault();
           annotate.mutate();
         }}
-        sx={{ p: 1.5, mb: 2, display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center" }}
+        sx={{
+          p: 1.5,
+          mb: 2,
+          display: "flex",
+          gap: 1,
+          flexWrap: "wrap",
+          // Top-align so the Runs helper text doesn't push its input up; the
+          // buttons are offset to sit centred on the 56px inputs.
+          alignItems: "flex-start",
+          "& > .MuiButton-root, & > .MuiBox-root": { mt: "10px" },
+        }}
       >
         <TextField
           label="Runs"
