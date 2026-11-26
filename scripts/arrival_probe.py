@@ -680,8 +680,16 @@ def print_template_update(records: list[dict]) -> None:
 def summarise_file(path: str, records: list[dict], later_exists: bool) -> None:
     first_seen = records[0]["first_seen"]
     final_size = records[-1]["stat"]["size"]
-    # The moment the data was complete: the last size/mtime change seen
-    done_at = records[-1]["last_change"]
+    # The moment the data was complete: the poll that first saw the final size
+    # and mtime. From the records, not `last_change`, which a restarted watch
+    # resets to when it first saw the file again.
+    final = (final_size, records[-1]["stat"]["mtime"])
+    done_at = first_seen
+    for previous, record in zip(records, records[1:], strict=False):
+        before = (previous["stat"]["size"], previous["stat"]["mtime"])
+        after = (record["stat"]["size"], record["stat"]["mtime"])
+        if after != before and after == final:
+            done_at = record["t"]
     print(f"\n{path}")
     print(
         f"  seen {fmt_time(first_seen)}, final size {final_size}, "
