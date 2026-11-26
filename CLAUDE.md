@@ -1,0 +1,60 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+pal-beamtime tracks and processes serial crystallography runs at PAL-XFEL: it watches the raw data directory, decides when a run has fully arrived, waits for a person to confirm its metadata, then runs integrate → reduce → downstream jobs (HTCondor in production). README.md describes the behaviour in user terms; docs/plan.md holds the design rationale and docs/deploy.md the on-site procedure.
+
+## Commands
+
+```sh
+uv sync                                   # add --extra rabbitmq for live ssx-live updates
+uv run pytest                             # all tests (DIALS e2e test skips without env vars)
+uv run pytest tests/test_scheduler.py::test_name   # single test
+uv run ruff check src tests && uv run ruff format src tests
+uv run mypy src tests
+uv run ty check --error-on-warning src tests
+pre-commit run --all-files                # ruff, mypy, ty, uv lock check, file hygiene
+
+# Try it locally with synthetic data and no job submission
+uv run pal demo /tmp/paldemo
+uv run pal -v serve -c /tmp/paldemo/pal.yaml --backend dry-run   # http://127.0.0.1:8000
+
+# End-to-end with real DIALS (~30 s)
+PAL_TEST_DIALS_BIN=/path/to/dials/bin PAL_TEST_CUNIR=/path/to/dials_data/cunir_serial uv run pytest tests/test_dials_e2e.py
+```
+
+`ty` is pinned in `uv.lock` (pre-1.0, rules change between releases); upgrade it deliberately. `src/pal/web/static/` is vendored and excluded from pre-commit.
+
+## Architecture
+
+All code is in `src/pal/`. One process (`pal serve`, in `web/app.py`) runs FastAPI plus a background thread whose `step()` reloads the config if its mtime changed, runs `Watcher.scan()` and `Scheduler.tick()`, all under a shared `RLock`. `pal tick` does one such pass for cron use instead.
+
+**State split.** SQLite (`db.py`) holds runs, annotations (sample/chip/condition/tags), and jobs. The YAML config (`config.py`, pydantic models) holds only what people decide: samples, datasets, geometry/mask tables keyed by run ranges (`ranges.py`: `N`, `N-M`, `N-`), approaches, backend settings. A config that fails to load is ignored and the old one kept, with an error banner.
+
+**Run lifecycle** (`watcher.py`): files matched by detector globs/regexes → ready (size/mtime stable, plus h5 last-frame check for Rayonix; `role: track` files never block) → pending → confirmed by a person (`pal confirm` or the Pending page). Nothing runs with unresolved metadata.
+
+**Pipeline** (`pipeline.py`): stages are the optional `characterise` (target `run:N`, advisory: suggests a sample for unassigned runs, never stale), `integrate` (target `run:N`), `reduce` (per dataset) and `downstream` (per reduce product). `plan_*` functions build a `Plan` (approach, resolved params, rendered context) and raise `Unresolvable` when metadata is missing. Each plan's input hash covers the approach fingerprint, resolved params, input file identities and upstream job ids. A target is *current* if a done job has the current hash, otherwise *stale*. Outputs go to `proc/<stage>/<approach>/<target>-<hash>/` and are never overwritten.
+
+**Approaches** (`approaches.py` + config): a named Jinja template for a bash script plus params. Config approaches `extend` a built-in one and override `params`. Any change to an approach changes its fingerprint, which makes its results stale.
+
+**Scheduler** (`scheduler.py`): `tick()` = `poll()` finished jobs (exit code file in the workdir first, then backend poll) → `auto_create()` → `submit_queued()` (limited by `backend.max_in_flight`). Characterise (if enabled) runs once on each ready run without a sample; a queued one is cancelled if a sample is assigned first. Integrate runs automatically once on confirmation; reduce runs automatically when every confirmed member run has a current integrate; downstream runs on each current product. Anything made stale by a change waits for a person (Stale page or `pal reprocess STAGE --yes`).
+
+**Jobs** (`jobs.py`): renders scripts, prepares workdirs, and has `DryRunBackend` / `LocalBackend` / `CondorBackend` behind a `Backend` protocol; `collect_results` parses outputs (merge stats, dimple logs). Condor jobs survive server restarts; local ones are marked failed.
+
+**Code that runs inside jobs, not in pal's environment:**
+- `jobtools/*.py` (`ssx_results.py`, `characterise.py`) are copied into every job workdir and run with `dials.python`. Only the standard library and `dials`/`dxtbx`/`cctbx` may be imported.
+- `rayonix2nxs.py` is run as `python -m pal.rayonix2nxs` on condor nodes to convert Rayonix h5 to NeXus.
+
+**Config editing from the UI** (`config_edit.py`, `web/config_pages.py`): the YAML file stays the source of truth. Each edit is a function on the ruamel round-trip document (comments preserved), previewed with a diff and its effect (what goes stale, which runs it blocks), and refused on save if the file changed since the preview. Saves are atomic, back up to `.pal-config-history/`, and optionally git-commit. Samples/approaches in use can't be renamed or deleted; space group/unit cell consistency is checked with gemmi (`crystal.py`).
+
+**Optional ssx-live integration**, which processing never depends on: `dcserver.py` is a DCServer/Expeye-compatible API whose field names must match the DCServer wire format exactly (ssx-live has contract tests against `pal fixtures` output); `publish.py` sends RabbitMQ notifications in zocalo format; integrate jobs can write `pia.json`/`index.json` results files.
+
+The web UI uses server-rendered Jinja templates (`web/templates/`) with htmx.
+
+## Tests
+
+`tests/conftest.py` has a `ConfigFactory` that writes a base config to a tmp dir and creates synthetic Rayonix h5 runs (`synthetic.py`). Most tests use the `dry-run` backend and fake job completion by writing the exit-code file (`jobs.EXIT_FILE`). The `dials` marker marks tests that need a real DIALS install.
+
+## Known gaps
+
+`rayonix2nxs` and the h5 content check were written against synthetic files that mimic the 2024 layout and haven't been checked on real data. `ssx_results.py`'s still→frame mapping is verified on CBF, not yet on Rayonix `.nxs`.
