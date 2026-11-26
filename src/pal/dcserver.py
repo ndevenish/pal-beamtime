@@ -104,10 +104,12 @@ def collection_json(config: Config, db: Database, row: dict) -> dict[str, Any]:
     files = [
         f for f in db.files(run) if config.detectors[f["detector"]].role == "process"
     ]
+    process = [n for n, d in config.detectors.items() if d.role == "process"]
     image_dir = (
         Path(files[0]["path"]).parent
         if files
-        else config.visit.raw_path() / f"{run:07d}"
+        else (config.detector_path(process[0]) if process else config.visit.raw_path())
+        / f"{run:07d}"
     )
     template = None
     if files:

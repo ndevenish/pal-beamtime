@@ -31,6 +31,39 @@ export default function Overview() {
             ) : (
               <Typography>No problems found.</Typography>
             )}
+            <SectionTitle>Detectors</SectionTitle>
+            <Table>
+              <TableHead>
+                <TableRow>
+                  <TableCell>Name</TableCell>
+                  <TableCell>Directory</TableCell>
+                  <TableCell>Files</TableCell>
+                  <TableCell>Kind</TableCell>
+                  <TableCell>Role</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {c.detectors.map((d) => (
+                  <TableRow key={d.name}>
+                    <TableCell>{d.name}</TableCell>
+                    <TableCell>
+                      {d.path}
+                      {!d.exists && (
+                        <Typography component="span" color="error" sx={{ fontSize: "inherit" }}>
+                          {" "}
+                          · not found
+                        </Typography>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <code>{d.glob}</code>
+                    </TableCell>
+                    <TableCell>{d.kind}</TableCell>
+                    <TableCell>{d.role === "process" ? "processed" : "tracked only"}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
             <SectionTitle>Features</SectionTitle>
             <Table sx={{ width: "auto" }}>
               <TableBody>

@@ -75,12 +75,13 @@ class Watcher:
 
     def discover(self) -> list[tuple[Path, int, str]]:
         """All matching files as (path, run, detector)."""
-        root = self.config.visit.raw_path()
         found: list[tuple[Path, int, str]] = []
-        if not root.is_dir():
-            return found
+        # A file belongs to the first detector that matches it
         claimed: set[Path] = set()
         for name, det in self.config.detectors.items():
+            root = self.config.detector_path(name)
+            if not root.is_dir():
+                continue
             for path in sorted(root.glob(det.glob)):
                 if path in claimed or not path.is_file():
                     continue

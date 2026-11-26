@@ -5,7 +5,7 @@
 visit:
   name: ue_EXAMPLE_SFX                       # shown in ssx-live as the session
   root: /pal/data/orville/ue_EXAMPLE_SFX/00:00:00
-  raw_data: raw_data                         # relative to root
+  raw_data: raw_data                         # relative to root; detectors may override
   proc: proc                                 # all job output goes under here
   hitfind_results: processed/hitfind_results # per-image results for ssx-live; null to disable
 
@@ -24,7 +24,8 @@ detectors:
     kind: rayonix         # h5 content check + NeXus generation
     role: process         # must be ready for the run to be ready; feeds integrate
   jungfrau:               # XES: format unknown, tracked only
-    glob: "*/*jungfrau*"
+    raw_data: raw_data_jf # its own directory, same run numbers as the Rayonix
+    glob: "*/*"
     run_regex: '^(?P<run>\d+)/'
     kind: generic
     role: track

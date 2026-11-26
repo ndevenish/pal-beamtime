@@ -355,6 +355,15 @@ class SampleSummary(Model):
     pdb_code: str | None
 
 
+class DetectorOut(Model):
+    name: str
+    path: str
+    exists: bool
+    glob: str
+    kind: str
+    role: str
+
+
 class Features(Model):
     backend: str
     max_in_flight: int
@@ -367,7 +376,8 @@ class Features(Model):
 class ConfigOverview(Model):
     source: str | None
     visit_root: str
-    raw_path: str
+    data_paths: list[str]
+    detectors: list[DetectorOut]
     warnings: list[str]
     features: Features
     approaches: list[ApproachSummary]
@@ -1107,7 +1117,18 @@ def _config_routes(
         return ConfigOverview(
             source=str(cfg.source) if cfg.source else None,
             visit_root=str(cfg.visit.root),
-            raw_path=str(cfg.visit.raw_path()),
+            data_paths=[str(p) for p in cfg.data_paths()],
+            detectors=[
+                DetectorOut(
+                    name=name,
+                    path=str(cfg.detector_path(name)),
+                    exists=cfg.detector_path(name).is_dir(),
+                    glob=d.glob,
+                    kind=d.kind,
+                    role=d.role,
+                )
+                for name, d in cfg.detectors.items()
+            ],
             warnings=cfg.file_warnings(),
             features=Features(
                 backend=cfg.backend.kind,

@@ -875,11 +875,13 @@ export interface components {
       /** Approaches */
       approaches: components["schemas"]["ApproachSummary"][];
       characterise: components["schemas"]["CharacteriseInfo"];
+      /** Data Paths */
+      data_paths: string[];
+      /** Detectors */
+      detectors: components["schemas"]["DetectorOut"][];
       /** Edits */
       edits: components["schemas"]["ConfigEditOut"][];
       features: components["schemas"]["Features"];
-      /** Raw Path */
-      raw_path: string;
       /** Samples */
       samples: components["schemas"]["SampleSummary"][];
       /** Source */
@@ -1028,6 +1030,21 @@ export interface components {
       base_hash: string;
       /** Key */
       key: string;
+    };
+    /** DetectorOut */
+    DetectorOut: {
+      /** Exists */
+      exists: boolean;
+      /** Glob */
+      glob: string;
+      /** Kind */
+      kind: string;
+      /** Name */
+      name: string;
+      /** Path */
+      path: string;
+      /** Role */
+      role: string;
     };
     /** Features */
     Features: {

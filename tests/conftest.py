@@ -24,6 +24,7 @@ def base_config(root: Path) -> dict:
                 "role": "process",
             },
             "jungfrau": {
+                "raw_data": "raw_data_jf",
                 "glob": "*/*jungfrau*",
                 "run_regex": r"^(?P<run>\d+)/",
                 "role": "track",
@@ -75,7 +76,15 @@ class ConfigFactory:
         path = self.root / "visit" / "raw_data" / f"{run:07d}" / f"{run:07d}.h5"
         write_rayonix_h5(path, run, n_frames=n_frames)
         if jungfrau:
-            (path.parent / f"{run:07d}_jungfrau.h5").write_bytes(b"\0" * 100)
+            jf = (
+                self.root
+                / "visit"
+                / "raw_data_jf"
+                / f"{run:07d}"
+                / f"{run:07d}_jungfrau.h5"
+            )
+            jf.parent.mkdir(parents=True, exist_ok=True)
+            jf.write_bytes(b"\0" * 100)
         return path
 
 

@@ -271,7 +271,7 @@ export default function Runs() {
         initialState={{ pagination: { paginationModel: { pageSize: 100 } } }}
         pageSizeOptions={[25, 50, 100]}
         localeText={{
-          noRowsLabel: `No runs seen yet in ${config.data?.raw_path ?? "the raw data directory"}`,
+          noRowsLabel: `No runs seen yet in ${config.data?.data_paths.join(" or ") ?? "the data directories"}`,
         }}
         sx={{ bgcolor: "background.paper" }}
       />

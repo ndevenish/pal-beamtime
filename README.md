@@ -47,6 +47,10 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
                reduce (per dataset) ─► products (all, odd, even, ...) ─► downstream (dimple)
 ```
 
+- **Detectors.** Each detector has a glob and a `run_regex` relative to its
+  data directory: `visit.raw_data` unless it sets its own `raw_data` (at PAL,
+  Rayonix in `raw_data` and JUNGFRAU in `raw_data_jf`). Files with the same run
+  number belong to the same run, whichever directory they are in.
 - **Readiness.** A file is ready once its size and mtime have been unchanged
   for `stable_seconds` and either a later run exists or it has been quiet for
   `lone_stable_seconds`. Rayonix h5 files are then opened (without HDF5 file

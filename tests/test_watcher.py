@@ -83,3 +83,26 @@ def test_expected_frame_count(tmp_path):
     assert check.ok and check.n_frames == 4 and check.expected_frames == 4
     missing = check_rayonix_h5(path, 7, "R{run:04d}/header/not_there")
     assert not missing.ok
+
+
+def test_detectors_in_separate_directories(factory, db, clock):
+    from pal.watcher import Watcher
+
+    config = factory.load()
+    assert config.detector_path("jungfrau") == config.visit.root / "raw_data_jf"
+    assert config.detector_path("rayonix") == config.visit.raw_path()
+    factory.add_run(1)
+    # No JUNGFRAU directory yet: the Rayonix is still found, with a warning
+    found = Watcher(config, db, clock).discover()
+    assert [(run, det) for _, run, det in found] == [(1, "rayonix")]
+    assert any("jungfrau: data directory" in w for w in config.file_warnings())
+
+    factory.add_run(2, jungfrau=True)
+    found = Watcher(config, db, clock).discover()
+    assert sorted((run, det) for _, run, det in found) == [
+        (1, "rayonix"),
+        (2, "jungfrau"),
+        (2, "rayonix"),
+    ]
+    jf = next(p for p, _, det in found if det == "jungfrau")
+    assert jf.is_relative_to(config.visit.root / "raw_data_jf")

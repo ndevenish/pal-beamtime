@@ -55,9 +55,12 @@ class ServerConfig(Strict):
 
 
 class DetectorConfig(Strict):
-    # Glob relative to the raw data directory
+    # This detector's data directory, relative to visit.root (or absolute);
+    # default visit.raw_data. Detectors share run numbers across directories.
+    raw_data: Path | None = None
+    # Glob relative to the detector's data directory
     glob: str
-    # Regex applied to the path relative to raw data; must have a `run` group
+    # Regex applied to the path relative to that directory; must have a `run` group
     run_regex: str = r"^(?P<run>\d+)/"
     # rayonix: h5 content check and NeXus generation; generic: stat only
     kind: Literal["rayonix", "generic"] = "generic"
@@ -336,6 +339,15 @@ class Config(Strict):
         name = name or stage_cfg.current
         return name, stage_cfg.available[name]
 
+    def detector_path(self, name: str) -> Path:
+        """The directory a detector's glob and run_regex are relative to."""
+        det = self.detectors[name]
+        return self.visit.root / det.raw_data if det.raw_data else self.visit.raw_path()
+
+    def data_paths(self) -> list[Path]:
+        """Every detector data directory, without repeats."""
+        return list(dict.fromkeys(self.detector_path(n) for n in self.detectors))
+
     def characterise_candidates(self) -> list[str]:
         if self.characterise.samples is not None:
             return list(self.characterise.samples)
@@ -357,10 +369,10 @@ class Config(Strict):
     def file_warnings(self) -> list[str]:
         """Problems that are not fatal to loading, but should be fixed."""
         problems: list[str] = []
-        if not self.visit.raw_path().is_dir():
-            problems.append(
-                f"Raw data directory does not exist: {self.visit.raw_path()}"
-            )
+        for name in self.detectors:
+            path = self.detector_path(name)
+            if not path.is_dir():
+                problems.append(f"{name}: data directory does not exist: {path}")
         for kind, table in (("geometry", self.geometry), ("mask", self.mask)):
             for key, path in table.items():
                 if not path.is_file():
