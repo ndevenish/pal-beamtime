@@ -61,7 +61,6 @@ const columns: GridColDef<RunRow>[] = [
   },
   { field: "sample", headerName: "Sample", width: 100 },
   { field: "chip", headerName: "Chip", width: 90 },
-  { field: "condition", headerName: "Condition", width: 120 },
   {
     field: "tags",
     headerName: "Tags",
@@ -126,7 +125,7 @@ const columns: GridColDef<RunRow>[] = [
   },
 ];
 
-const EMPTY = { sample: "", chip: "", condition: "", notes: "" };
+const EMPTY = { sample: "", chip: "", notes: "" };
 
 function selectedRuns(model: GridRowSelectionModel, rows: RunRow[]): number[] {
   const ids = [...model.ids].map(Number);
@@ -164,7 +163,6 @@ export default function Runs() {
             runs: runsText,
             sample: fields.sample || null,
             chip: fields.chip || null,
-            condition: fields.condition || null,
             notes: fields.notes || null,
             add_tags: tags.filter((t) => !isRemoval(t)),
             remove_tags: tags.filter(isRemoval).map(bare),
@@ -239,12 +237,6 @@ export default function Runs() {
           ))}
         </TextField>
         <TextField label="Chip" value={fields.chip} onChange={set("chip")} sx={{ width: 100 }} />
-        <TextField
-          label="Condition"
-          value={fields.condition}
-          onChange={set("condition")}
-          sx={{ width: 150 }}
-        />
         <TagsInput
           value={tags}
           onChange={setTags}

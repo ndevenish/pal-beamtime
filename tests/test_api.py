@@ -55,7 +55,6 @@ def test_annotate_and_confirm(app_client):
         json={
             "runs": "1-2",
             "sample": "cld",
-            "condition": "A",
             "tags": ["x", " "],
             "who": "tester",
         },
@@ -70,8 +69,8 @@ def test_annotate_and_confirm(app_client):
     assert r["confirmed"] == [1, 2]
     assert engine.db.run(1)["confirmed_by"] == "tester"
 
-    client.post("/api/annotate", json={"runs": "1", "clear": ["tags", "condition"]})
-    assert engine.db.run(1)["tags"] == [] and engine.db.run(1)["condition"] is None
+    client.post("/api/annotate", json={"runs": "1", "clear": ["tags", "chip"]})
+    assert engine.db.run(1)["tags"] == [] and engine.db.run(1)["chip"] is None
     client.post("/api/unconfirm", json={"runs": "2"})
     assert engine.db.run(2)["confirmed_at"] is None
     client.post("/api/bad", json={"runs": "2", "bad": True})
@@ -115,9 +114,7 @@ def test_annotate_errors(app_client):
 
 def test_full_cycle(app_client):
     client, engine = app_client
-    client.post(
-        "/api/annotate", json={"runs": "1-2", "sample": "cld", "condition": "A"}
-    )
+    client.post("/api/annotate", json={"runs": "1-2", "sample": "cld", "tags": ["A"]})
     client.post("/api/confirm", json={"runs": [1, 2]})
     for _ in range(5):
         engine.scheduler.tick()
@@ -154,9 +151,7 @@ def test_full_cycle(app_client):
 
 def test_stale_and_reprocess(app_client):
     client, engine = app_client
-    client.post(
-        "/api/annotate", json={"runs": "1-2", "sample": "cld", "condition": "A"}
-    )
+    client.post("/api/annotate", json={"runs": "1-2", "sample": "cld", "tags": ["A"]})
     client.post("/api/confirm", json={"runs": [1, 2]})
     for _ in range(5):
         engine.scheduler.tick()
@@ -262,10 +257,10 @@ def test_sample_in_use_cannot_be_deleted_or_renamed(app_client):
 
 def test_dataset_match_and_preview(app_client):
     client, engine = app_client
-    engine.db.annotate([1, 2], {"sample": "cld", "condition": "B"})
+    engine.db.annotate([1, 2], {"sample": "cld", "tags": ["B"]})
     engine.db.confirm([1], "t")
     m = client.post(
-        "/api/config/datasets/match", json={"sample": "cld", "condition": "B"}
+        "/api/config/datasets/match", json={"sample": "cld", "tags": "B"}
     ).json()
     assert m["match"] == {"n": 2, "n_confirmed": 1, "runs": "1-2", "unconfirmed": "2"}
     assert client.post("/api/config/datasets/match", json={}).json()["everything"]
@@ -277,13 +272,13 @@ def test_dataset_match_and_preview(app_client):
             "base_hash": _base(engine),
             "name": "cld_b2",
             "sample": "cld",
-            "condition": "B",
+            "tags": "B",
             "runs": "1-",
         },
     ).json()
     assert preview["impact"]["added"]["reduce"] == ["dataset:cld_b2"]
     page = client.get("/api/config/datasets").json()
-    assert page["known"]["conditions"] == ["B"]
+    assert page["known"]["tags"] == ["B"]
     delete = client.post(
         "/api/config/datasets/delete/preview",
         json={"base_hash": _base(engine), "key": "cld_a"},

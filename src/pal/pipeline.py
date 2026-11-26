@@ -401,7 +401,7 @@ def dataset_members(config: Config, db: Database, rule: DatasetRule) -> list[int
     for row in db.runs():
         if row["bad"] or row["confirmed_at"] is None:
             continue
-        ann = {k: row.get(k) for k in ("sample", "chip", "condition", "tags")}
+        ann = {k: row.get(k) for k in ("sample", "chip", "tags")}
         if rule.matches(row["run"], ann):
             out.append(row["run"])
     return out

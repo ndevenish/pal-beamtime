@@ -35,7 +35,7 @@ PAL_TEST_DIALS_BIN=/path/to/dials/bin PAL_TEST_CUNIR=/path/to/dials_data/cunir_s
 
 Python code is in `src/pal/`, the web UI in `frontend/`. One process (`pal serve`, in `web/app.py`) runs FastAPI plus a background thread whose `step()` reloads the config if its mtime changed, runs `Watcher.scan()` and `Scheduler.tick()`, all under a shared `RLock`. `pal tick` does one such pass for cron use instead.
 
-**State split.** SQLite (`db.py`) holds runs, annotations (sample/chip/condition/tags), and jobs. The YAML config (`config.py`, pydantic models) holds only what people decide: samples, datasets, geometry/mask tables keyed by run ranges (`ranges.py`: `N`, `N-M`, `N-`), approaches, backend settings. A config that fails to load is ignored and the old one kept, with an error banner.
+**State split.** SQLite (`db.py`) holds runs, annotations (sample/chip/tags), and jobs. The YAML config (`config.py`, pydantic models) holds only what people decide: samples, datasets, geometry/mask tables keyed by run ranges (`ranges.py`: `N`, `N-M`, `N-`), approaches, backend settings. A config that fails to load is ignored and the old one kept, with an error banner.
 
 **Run lifecycle** (`watcher.py`): files matched by detector globs/regexes, each relative to the detector's own directory (`Config.detector_path`: its `raw_data`, else `visit.raw_data`; runs are joined across directories by number) → ready (size/mtime stable, plus h5 last-frame check for Rayonix; `role: track` files never block) → pending → confirmed by a person (`pal confirm` or the Pending page). Nothing runs with unresolved metadata.
 

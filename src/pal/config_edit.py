@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 
 KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]*$")
 SAMPLE_FIELDS = ("name", "space_group", "unit_cell", "pdb", "mtz", "pdb_code")
-DATASET_FIELDS = ("sample", "condition", "chips", "runs", "tags", "approach")
+DATASET_FIELDS = ("sample", "chips", "runs", "tags", "approach")
 APPROACH_FIELDS = (
     "extends",
     "script",
@@ -221,9 +221,7 @@ def set_dataset(name: str, values: dict[str, Any], original: str | None = None) 
         except ValueError as e:
             raise EditError(str(e)) from None
     if not any(values.get(f) for f in DATASET_FIELDS if f != "approach"):
-        raise EditError(
-            "A dataset needs at least one of sample, condition, chips, runs or tags"
-        )
+        raise EditError("A dataset needs at least one of sample, chips, runs or tags")
 
     def edit(doc: CommentedMap) -> None:
         datasets = _section(doc, "datasets")

@@ -60,7 +60,7 @@ def test_confirmed_run_integrates_once(factory, db, clock):
 def test_reduce_waits_for_every_member(factory, db, clock):
     backend = FakeBackend(fail_targets={"run:2"})
     config, scheduler, backend = setup(factory, db, clock, [1, 2], backend=backend)
-    db.annotate([1, 2], {"sample": "cld", "condition": "A"})
+    db.annotate([1, 2], {"sample": "cld", "tags": ["A"]})
     db.confirm([1, 2], "test")
     run_until_idle(scheduler)
     status = dataset_status(config, db, "cld_a")
@@ -82,7 +82,7 @@ def test_reduce_waits_for_every_member(factory, db, clock):
 
 def test_new_member_triggers_rereduce(factory, db, clock):
     config, scheduler, backend = setup(factory, db, clock, [1, 2, 3])
-    db.annotate([1, 2, 3], {"sample": "cld", "condition": "A"})
+    db.annotate([1, 2, 3], {"sample": "cld", "tags": ["A"]})
     db.confirm([1, 2], "test")
     run_until_idle(scheduler)
     assert len(db.jobs(stage="reduce")) == 1
@@ -96,7 +96,7 @@ def test_new_member_triggers_rereduce(factory, db, clock):
 
 def test_series_repeat_products(factory, db, clock):
     config, scheduler, backend = setup(factory, db, clock, [1])
-    db.annotate([1], {"sample": "cld", "condition": "B"})
+    db.annotate([1], {"sample": "cld", "tags": ["B"]})
     db.confirm([1], "test")
     run_until_idle(scheduler)
     reduce_job = db.jobs(stage="reduce", target="dataset:cld_split")[0]
@@ -114,7 +114,7 @@ def test_series_repeat_products(factory, db, clock):
 
 def test_approach_change_makes_stale_but_never_auto_runs(factory, db, clock):
     config, scheduler, backend = setup(factory, db, clock, [1, 2])
-    db.annotate([1, 2], {"sample": "cld", "condition": "A"})
+    db.annotate([1, 2], {"sample": "cld", "tags": ["A"]})
     db.confirm([1, 2], "test")
     run_until_idle(scheduler)
     n_before = len(backend.submitted)

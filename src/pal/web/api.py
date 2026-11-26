@@ -122,7 +122,6 @@ class Run(Row):
     bad: bool = False
     sample: str | None = None
     chip: str | None = None
-    condition: str | None = None
     tags: list[str] = []
     notes: str | None = None
 
@@ -314,7 +313,6 @@ class AnnotateBody(WhoBody):
     runs: str = Field(description="Run ranges, e.g. '2362-2387, 2400'")
     sample: str | None = None
     chip: str | None = None
-    condition: str | None = None
     tags: list[str] | None = Field(
         default=None, description="Replaces the runs' tags (unless empty)"
     )
@@ -323,7 +321,7 @@ class AnnotateBody(WhoBody):
         default=[], description="Removed from each run's tags"
     )
     notes: str | None = None
-    clear: list[Literal["sample", "chip", "condition", "tags", "notes"]] = []
+    clear: list[Literal["sample", "chip", "tags", "notes"]] = []
 
 
 class ConfirmBody(WhoBody):
@@ -478,7 +476,6 @@ class DeleteBody(Model):
 
 class RuleFields(Model):
     sample: str = ""
-    condition: str = ""
     chips: str = ""
     runs: str = ""
     tags: str = ""
@@ -511,7 +508,6 @@ class DatasetRow(Model):
 
 
 class KnownValues(Model):
-    conditions: list[str]
     chips: list[str]
     tags: list[str]
 
@@ -867,7 +863,7 @@ def build_router(engine: Engine) -> APIRouter:
         """Set annotation fields on runs. Empty fields are left unchanged."""
         run_list = _ranges(body.runs)
         changes: dict[str, Any] = {}
-        for field in ("sample", "chip", "condition", "notes"):
+        for field in ("sample", "chip", "notes"):
             value = (getattr(body, field) or "").strip()
             if value:
                 changes[field] = value
@@ -1354,7 +1350,7 @@ def _config_routes(
         for row in engine.db.runs():
             if row["bad"]:
                 continue
-            ann = {k: row.get(k) for k in ("sample", "chip", "condition", "tags")}
+            ann = {k: row.get(k) for k in ("sample", "chip", "tags")}
             if rule.matches(row["run"], ann):
                 matched.append(row["run"])
                 if row["confirmed_at"] is not None:
@@ -1369,7 +1365,6 @@ def _config_routes(
     def rule_values(body: RuleFields) -> dict[str, Any]:
         return {
             "sample": body.sample or None,
-            "condition": body.condition.strip() or None,
             "chips": split_list(body.chips) or None,
             "runs": body.runs.strip() or None,
             "tags": split_list(body.tags) or None,
@@ -1391,7 +1386,6 @@ def _config_routes(
                 for name, rule in cfg.datasets.items()
             ],
             known=KnownValues(
-                conditions=sorted({a["condition"] for a in anns if a.get("condition")}),
                 chips=sorted({a["chip"] for a in anns if a.get("chip")}),
                 tags=sorted({t for a in anns for t in (a.get("tags") or [])}),
             ),

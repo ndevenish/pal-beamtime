@@ -46,10 +46,10 @@ def base_config(root: Path) -> dict:
             },
         },
         "datasets": {
-            "cld_a": {"sample": "cld", "condition": "A"},
+            "cld_a": {"sample": "cld", "tags": ["A"]},
             "cld_split": {
                 "sample": "cld",
-                "condition": "B",
+                "tags": ["B"],
                 "approach": "split-odd-even-v1",
             },
         },

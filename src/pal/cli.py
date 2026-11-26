@@ -320,25 +320,21 @@ def render(config_path: Path, stage: str, target: str) -> None:
 @click.argument("runs")
 @click.option("--sample")
 @click.option("--chip")
-@click.option("--condition")
 @click.option("--tags", help="Comma-separated; replaces existing tags.")
 @click.option("--notes")
 @click.option(
     "--clear",
     multiple=True,
-    type=click.Choice(["sample", "chip", "condition", "tags", "notes"]),
+    type=click.Choice(["sample", "chip", "tags", "notes"]),
 )
 @click.option("--who", default=None)
-def annotate(
-    config_path, runs, sample, chip, condition, tags, notes, clear, who
-) -> None:
-    """Set sample, chip, condition, tags or notes on RUNS (e.g. 2362-2387,2400)."""
+def annotate(config_path, runs, sample, chip, tags, notes, clear, who) -> None:
+    """Set sample, chip, tags or notes on RUNS (e.g. 2362-2387,2400)."""
     config, db = _load(config_path)
     changes: dict = {}
     for field, value in (
         ("sample", sample),
         ("chip", chip),
-        ("condition", condition),
         ("notes", notes),
     ):
         if value is not None:

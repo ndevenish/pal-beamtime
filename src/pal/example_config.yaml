@@ -136,5 +136,5 @@ approaches:
 datasets: {}
 #  cld_nascn:
 #    sample: cld
-#    condition: 500mM_NaSCN_16ms
+#    tags: [NaSCN, 500mM, 16ms]   # runs carrying all of these tags
 #    approach: split-odd-even-v1   # optional: overrides the current reduce approach

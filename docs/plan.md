@@ -73,7 +73,7 @@ People edit YAML for configuration; the service owns everything it discovers in 
 |---|---|---|---|
 | `config.yaml` (git) | Samples (name, space group, cell, reference pdb/mtz), geometry and mask by run range | People | A few times per experiment |
 | SQLite (local disk, WAL mode) | Runs, files, size history, readiness; jobs with stage, approach, input hash and state; datasets and members; products and summary statistics | `pal` server only | Continuously |
-| SQLite `annotations` + audit log | Per-run sample, chip, condition, tags, notes, bad-run flag | Ops UI or CLI | Every few minutes |
+| SQLite `annotations` + audit log | Per-run sample, chip, tags, notes, bad-run flag | Ops UI or CLI | Every few minutes |
 | Google Sheet (deferred) | Scientists' run log, free text | Scientists | Read-only to `pal` |
 
 - Range keys (`N`, `N-M`, `N-`) stay in the YAML. Overlapping ranges are a validation error, so file order never matters.
@@ -143,10 +143,10 @@ Reduce gathers many integrated runs, and one reduce job can emit several product
 
 ### Datasets
 
-- A dataset is a named rule over run annotations, for example sample `cld` and condition `500mM_NaSCN_16ms`, or an explicit list of chips.
+- A dataset is a named rule over run annotations, for example sample `cld` with tags `NaSCN`, `500mM` and `16ms` (a run must carry every listed tag), or an explicit list of chips.
 - Membership is recomputed when annotations change. Each reduce result records exactly which integrate results it used.
 - Datasets may overlap: per chip and whole condition, as 2024's `do_split_chip.sh` did.
-- In 2024 the condition existed only as an argument to the reduce script. It now has to be an annotation from Phase 1.
+- In 2024 the condition was recorded as tags in `experiment.db` (`[NaSCN, 500mM, 16ms]`), but the reduce scripts never read them: the chips for each condition were listed by hand in `.htc` files, and the condition name only labelled the output. Now the dataset rule selects runs by those tags.
 
 ### Series repeats
 
@@ -181,7 +181,7 @@ How concepts map:
 
 - session = PAL visit (`ue_…_SFX`)
 - dcid = run number
-- data collection group = chip or condition
+- data collection group = chip or condition (a set of tags)
 - `numberOfImages` = from the h5 header
 - experiment type = a serial type, so `is_serial_experiment_type` passes
 - proteins = YAML samples
@@ -233,7 +233,7 @@ Phase 1 alone beats 2024. Each later phase is optional and builds on the one bef
 - Fix `rayonix2nxs` in place against this beamtime's files
 - `pal process ``integrate ``RUN`, a pending page for ready runs (resolved metadata summary + confirm button), submission to condor on confirmation, and job-state polling
 - Ops board: run, arrived, ready, pending/confirm, `.nxs`, job state, log link, resubmit
-- Annotations (sample, chip, condition, tags) by CLI and in the UI
+- Annotations (sample, chip, tags) by CLI and in the UI
 - Day 1: find out how JUNGFRAU XES data is saved, how it maps to run numbers, and who analyses it
 - Approaches in YAML, and an input hash stored on every job from the first one
 

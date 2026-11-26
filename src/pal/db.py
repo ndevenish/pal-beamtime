@@ -44,7 +44,6 @@ CREATE TABLE IF NOT EXISTS annotations (
     run INTEGER PRIMARY KEY,
     sample TEXT,
     chip TEXT,
-    condition TEXT,
     tags TEXT NOT NULL DEFAULT '[]',
     notes TEXT,
     updated_at REAL
@@ -111,7 +110,7 @@ CREATE TABLE IF NOT EXISTS meta (
 ACTIVE_STATES = ("queued", "submitted", "running", "held")
 FINAL_STATES = ("done", "failed", "cancelled")
 
-ANNOTATION_FIELDS = ("sample", "chip", "condition", "tags", "notes")
+ANNOTATION_FIELDS = ("sample", "chip", "tags", "notes")
 
 
 @overload
@@ -133,6 +132,24 @@ def _decode(row: sqlite3.Row | None, json_fields: tuple[str, ...] = ()) -> dict 
     return out
 
 
+def _drop_condition(conn: sqlite3.Connection) -> None:
+    """Older databases had a `condition` annotation: fold it into the tags."""
+    columns = {r[1] for r in conn.execute("PRAGMA table_info(annotations)")}
+    if "condition" not in columns:
+        return
+    rows = conn.execute(
+        "SELECT run, condition, tags FROM annotations WHERE condition IS NOT NULL"
+    ).fetchall()
+    for run, condition, tags in rows:
+        merged = json.loads(tags or "[]")
+        if condition not in merged:
+            merged.append(condition)
+        conn.execute(
+            "UPDATE annotations SET tags = ? WHERE run = ?", (json.dumps(merged), run)
+        )
+    conn.execute("ALTER TABLE annotations DROP COLUMN condition")
+
+
 class Database:
     def __init__(self, path: Path | str):
         self.path = str(path)
@@ -140,6 +157,7 @@ class Database:
         with self.connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
+            _drop_condition(conn)
 
     @contextmanager
     def connect(self) -> Generator[sqlite3.Connection]:
@@ -267,7 +285,7 @@ class Database:
     def runs(self) -> list[dict]:
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT r.*, a.sample, a.chip, a.condition, a.tags, a.notes "
+                "SELECT r.*, a.sample, a.chip, a.tags, a.notes "
                 "FROM runs r LEFT JOIN annotations a ON a.run = r.run ORDER BY r.run"
             ).fetchall()
             return [_decode(r, ("tags",)) for r in rows]
@@ -275,7 +293,7 @@ class Database:
     def run(self, run: int) -> dict | None:
         with self.connect() as conn:
             row = conn.execute(
-                "SELECT r.*, a.sample, a.chip, a.condition, a.tags, a.notes "
+                "SELECT r.*, a.sample, a.chip, a.tags, a.notes "
                 "FROM runs r LEFT JOIN annotations a ON a.run = r.run WHERE r.run=?",
                 (run,),
             ).fetchone()

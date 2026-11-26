@@ -1,5 +1,9 @@
+import json
+import sqlite3
+
 import pytest
 
+from pal.db import Database
 from pal.jobs import render_script
 from pal.pipeline import Unresolvable, plan_integrate, target_state
 from pal.watcher import Watcher
@@ -96,3 +100,30 @@ def test_target_state_never(factory, db, clock):
     config = ready_runs(factory, db, clock, [1])
     db.annotate([1], {"sample": "cld"})
     assert target_state(config, db, "integrate", "run:1").status == "never"
+
+
+def test_condition_annotation_becomes_a_tag(tmp_path):
+    # Databases from before `condition` was dropped: its value joins the tags
+    path = tmp_path / "old.sqlite"
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE annotations (run INTEGER PRIMARY KEY, sample TEXT, chip TEXT,"
+        " condition TEXT, tags TEXT NOT NULL DEFAULT '[]', notes TEXT,"
+        " updated_at REAL)"
+    )
+    conn.executemany(
+        "INSERT INTO annotations (run, condition, tags) VALUES (?, ?, ?)",
+        [(1, "16ms", json.dumps(["NaSCN"])), (2, None, "[]"), (3, "x", '["x"]')],
+    )
+    conn.commit()
+    conn.close()
+    db = Database(path)
+    with db.connect() as c:
+        columns = {r[1] for r in c.execute("PRAGMA table_info(annotations)")}
+        tags = dict(c.execute("SELECT run, tags FROM annotations").fetchall())
+    assert "condition" not in columns
+    assert {k: json.loads(v) for k, v in tags.items()} == {
+        1: ["NaSCN", "16ms"],
+        2: [],
+        3: ["x"],
+    }

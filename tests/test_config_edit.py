@@ -123,7 +123,7 @@ def processed(factory, clock, runs=(1, 2)):
     watcher.scan()
     clock.advance(200)
     watcher.scan()
-    db.annotate(list(runs), {"sample": "cld", "condition": "A"})
+    db.annotate(list(runs), {"sample": "cld", "tags": ["A"]})
     db.confirm(list(runs), "test")
     scheduler = Scheduler(config, db, FakeBackend())
     for _ in range(6):

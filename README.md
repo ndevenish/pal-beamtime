@@ -98,7 +98,7 @@ with a banner until fixed.
 
 The Config pages edit `pal.yaml` itself: samples, datasets, the geometry and
 mask tables, approaches, and the raw file. Run annotations (sample, chip,
-condition, tags) are edited on the Runs page and live in the database.
+tags) are edited on the Runs page and live in the database.
 
 Every config edit is checked before saving. The preview shows the diff and its
 effect: which results would need redoing (and roughly how many job-hours),
@@ -135,7 +135,7 @@ All can be switched off; processing never depends on them.
 | `pal check` | Validate config, list missing files |
 | `pal status` | Runs and integrate state |
 | `pal resolve RUN` | Resolved parameters for a run, or what's missing |
-| `pal annotate RUNS --sample ... --chip ... --condition ... --tags ...` | Set metadata |
+| `pal annotate RUNS --sample ... --chip ... --tags ...` | Set metadata |
 | `pal confirm RUNS` | Approve runs for processing |
 | `pal render STAGE TARGET` | Print the job script, e.g. `pal render integrate run:2362` |
 | `pal nexus RUNS [--force]` | Make ready runs' .nxs files where (and as) integrate would, for jobs to reuse |

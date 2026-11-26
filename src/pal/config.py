@@ -296,7 +296,6 @@ class StageApproaches(Strict):
 
 class DatasetRule(Strict):
     sample: str | None = None
-    condition: str | None = None
     chips: list[str] | None = None
     runs: str | None = None
     tags: list[str] | None = None
@@ -312,8 +311,6 @@ class DatasetRule(Strict):
 
     def matches(self, run: int, ann: dict[str, Any]) -> bool:
         if self.sample is not None and ann.get("sample") != self.sample:
-            return False
-        if self.condition is not None and ann.get("condition") != self.condition:
             return False
         if self.chips is not None and ann.get("chip") not in self.chips:
             return False

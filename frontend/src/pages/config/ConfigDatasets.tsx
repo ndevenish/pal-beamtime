@@ -23,9 +23,9 @@ import { useDebounced } from "../../useDebounced";
 
 type Page = Schemas["DatasetsPage"];
 type Row = Schemas["DatasetRow"];
-const BLANK = { name: "", sample: "", condition: "", chips: "", runs: "", tags: "", approach: "" };
+const BLANK = { name: "", sample: "", chips: "", runs: "", tags: "", approach: "" };
 type Values = typeof BLANK;
-const RULE_FIELDS = ["sample", "condition", "chips", "runs", "tags"] as const;
+const RULE_FIELDS = ["sample", "chips", "runs", "tags"] as const;
 
 function valuesOf(row: Row): Values {
   const r = row.rule as Record<string, string | string[] | undefined>;
@@ -33,7 +33,6 @@ function valuesOf(row: Row): Values {
   return {
     name: row.name,
     sample: text(r.sample),
-    condition: text(r.condition),
     chips: text(r.chips),
     runs: text(r.runs),
     tags: text(r.tags),
@@ -45,7 +44,6 @@ function valuesOf(row: Row): Values {
 function MatchPreview({ values }: { values: Values }) {
   const rule = useDebounced({
     sample: values.sample,
-    condition: values.condition,
     chips: values.chips,
     runs: values.runs,
     tags: values.tags,
@@ -119,17 +117,6 @@ function DatasetForm({
             </MenuItem>
           ))}
         </TextField>
-        <TextField
-          label="Condition"
-          value={v.condition}
-          onChange={set("condition")}
-          slotProps={{ htmlInput: { list: listId("conditions") } }}
-        />
-        <datalist id={listId("conditions")}>
-          {page.known.conditions.map((c) => (
-            <option key={c} value={c} />
-          ))}
-        </datalist>
         <TextField
           label="Chips"
           placeholder="comma-separated"

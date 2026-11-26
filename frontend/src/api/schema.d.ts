@@ -728,9 +728,7 @@ export interface components {
        * Clear
        * @default []
        */
-      clear?: ("sample" | "chip" | "condition" | "tags" | "notes")[];
-      /** Condition */
-      condition?: string | null;
+      clear?: ("sample" | "chip" | "tags" | "notes")[];
       /** Notes */
       notes?: string | null;
       /**
@@ -1002,11 +1000,6 @@ export interface components {
        * @default
        */
       chips?: string;
-      /**
-       * Condition
-       * @default
-       */
-      condition?: string;
       /** Name */
       name: string;
       /** Original */
@@ -1227,8 +1220,6 @@ export interface components {
     KnownValues: {
       /** Chips */
       chips: string[];
-      /** Conditions */
-      conditions: string[];
       /** Tags */
       tags: string[];
     };
@@ -1422,11 +1413,6 @@ export interface components {
        */
       chips?: string;
       /**
-       * Condition
-       * @default
-       */
-      condition?: string;
-      /**
        * Runs
        * @default
        */
@@ -1451,8 +1437,6 @@ export interface components {
       bad: boolean;
       /** Chip */
       chip: string | null;
-      /** Condition */
-      condition: string | null;
       /** Confirmed At */
       confirmed_at: number | null;
       /** Confirmed By */
@@ -1509,8 +1493,6 @@ export interface components {
       bad: boolean;
       /** Chip */
       chip: string | null;
-      /** Condition */
-      condition: string | null;
       /** Confirmed At */
       confirmed_at: number | null;
       /** Confirmed By */

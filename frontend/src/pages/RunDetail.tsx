@@ -69,8 +69,8 @@ export default function RunDetail() {
                 <Muted>{d.integrate.detail}</Muted>
               </Box>
               <Typography sx={{ mb: 1 }}>
-                Sample <b>{r.sample ?? "—"}</b> · chip <b>{r.chip ?? "—"}</b> · condition{" "}
-                <b>{r.condition ?? "—"}</b> · tags <TagChips tags={r.tags} />
+                Sample <b>{r.sample ?? "—"}</b> · chip <b>{r.chip ?? "—"}</b> · tags{" "}
+                <TagChips tags={r.tags} />
                 {r.notes && ` · ${r.notes}`}
               </Typography>
               {d.problems.length > 0 && (
