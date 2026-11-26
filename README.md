@@ -135,6 +135,8 @@ All can be switched off; processing never depends on them.
 | `pal annotate RUNS --sample ... --chip ... --condition ... --tags ...` | Set metadata |
 | `pal confirm RUNS` | Approve runs for processing |
 | `pal render STAGE TARGET` | Print the job script, e.g. `pal render integrate run:2362` |
+| `pal nexus RUNS [--force]` | Make ready runs' .nxs files where (and as) integrate would, for jobs to reuse |
+| `pal rayonix2nxs FILE.h5 [-o OUT] [-d MM] ...` | Convert any Rayonix h5 to NeXus |
 | `pal reprocess STAGE [--yes]` | Show (then queue) stale targets |
 | `pal tick` | One watcher + scheduler pass, for cron instead of `serve` |
 | `pal fixtures OUT` | JSON fixtures for ssx-live's contract tests |

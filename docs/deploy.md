@@ -9,12 +9,14 @@
 2. Run `pal check` and fix every warning.
 3. Copy one real h5 somewhere private and test conversion and processing:
    ```sh
-   uv run python -m pal.rayonix2nxs 0000001.h5 -o 0000001.nxs
+   uv run pal rayonix2nxs 0000001.h5 -o 0000001.nxs
    dials.import 0000001.nxs && dials.image_viewer imported.expt
    ```
    The converter prints the pixel size, distance and beam centre it used.
    The file's distance is not trusted: set the measured one in
-   `nexus.distance` (mm, by run range), which pal passes as `-d`.
+   `nexus.distance` (mm, by run range; the web UI's Config → Distance page),
+   which pal passes as `-d`. `pal nexus RUNS` then makes a run's .nxs exactly
+   as its integrate job would, to check before confirming anything.
    To try another beam centre, `-b FAST,SLOW` sets it in pixels and
    `--beam-shift=DF,DS` moves it from the stored one (`--shift-from panel`
    to move it from the image centre instead).

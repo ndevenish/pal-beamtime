@@ -8,6 +8,7 @@ from pal.cli import main
 from pal.jobs import parse_dimple_log
 from pal.rayonix2nxs import main as rayonix2nxs
 from pal.synthetic import write_rayonix_h5
+from pal.watcher import Watcher
 
 
 def test_rayonix2nxs_links_data(tmp_path):
@@ -127,3 +128,43 @@ def test_rayonix2nxs_geometry(tmp_path, capsys):
             )
     with pytest.raises(SystemExit):
         rayonix2nxs([str(source), "-o", str(out), "-b", "1,1", "--beam-shift", "1,1"])
+
+def test_nexus_command(factory, db, clock):
+    factory.write(nexus={"distance": {"1": 147.5}})
+    runner = CliRunner()
+    cfg = str(factory.path)
+    for run in (1, 2, 3):
+        factory.add_run(run)
+    watcher = Watcher(factory.load(), db, clock=clock)
+    watcher.scan()
+    result = runner.invoke(main, ["nexus", "-c", cfg, "1"])
+    assert result.exit_code == 1 and "data not ready" in result.output
+    clock.advance(20)
+    watcher.scan()
+
+    # No sample or confirmation needed; run 2 has no distance
+    result = runner.invoke(main, ["nexus", "-c", cfg, "1-2"])
+    assert result.exit_code == 1
+    assert "run 2: no nexus distance covers this run" in result.output
+    (nxs,) = factory.root.rglob("*_147.5mm.nxs")
+    assert not list(factory.root.rglob(".*.partial.nxs"))
+    with h5py.File(nxs, "r") as f:
+        assert f["entry/instrument/detector/distance"][()] == pytest.approx(147.5)
+
+    result = runner.invoke(main, ["nexus", "-c", cfg, "1"])
+    assert result.exit_code == 0 and "exists" in result.output
+
+    # The same name and distance the integrate job would use
+    result = runner.invoke(main, ["annotate", "-c", cfg, "1", "--sample", "cld"])
+    plan = json.loads(runner.invoke(main, ["resolve", "-c", cfg, "1"]).output)
+    assert plan["nxs_file"] == str(nxs)
+
+
+def test_rayonix2nxs_command(tmp_path):
+    source = write_rayonix_h5(tmp_path / "0000005.h5", 5, n_frames=2, shape=(32, 48))
+    out = tmp_path / "x.nxs"
+    result = CliRunner().invoke(
+        main, ["rayonix2nxs", str(source), "-o", str(out), "-d", "120"]
+    )
+    assert result.exit_code == 0, result.output
+    assert out.exists()

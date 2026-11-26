@@ -241,6 +241,67 @@ def resolve(config_path: Path, run: int) -> None:
 
 @main.command()
 @_config_option
+@click.argument("runs")
+@click.option("--force", is_flag=True, help="Remake files that already exist.")
+@click.option("-n", "--dry-run", is_flag=True, help="Only say what would be made.")
+def nexus(config_path: Path, runs: str, force: bool, dry_run: bool) -> None:
+    """Make the .nxs files for RUNS (e.g. 2362-2387,2400) from their Rayonix h5.
+
+    Each file goes where the integrate job would make it, with the distance
+    from nexus.distance, so the job then uses it rather than making its own.
+    Needs only the run's files, not a sample or confirmation.
+    """
+    from . import rayonix2nxs
+    from .pipeline import Unresolvable, nexus_target
+
+    config, db = _load(config_path)
+    failed = 0
+    for run in _runs(runs):
+        try:
+            target = nexus_target(config, db, run)
+        except Unresolvable as e:
+            click.secho(f"run {run}: {e}", fg="red", err=True)
+            failed += 1
+            continue
+        if target.nxs.exists() and not force:
+            click.echo(f"run {run}: {target.nxs} exists")
+            continue
+        distance = f"{target.distance:g} mm" if target.distance else "from the file"
+        click.echo(f"run {run}: {target.raw} -> {target.nxs} (distance {distance})")
+        if dry_run:
+            continue
+        # Written under another name and renamed, so a job never picks up a
+        # half-written file
+        partial = target.nxs.with_name(f".{target.nxs.stem}.partial.nxs")
+        argv = [str(target.raw), "-o", str(partial)]
+        if target.distance:
+            argv += ["-d", str(target.distance)]
+        try:
+            target.nxs.parent.mkdir(parents=True, exist_ok=True)
+            rayonix2nxs.main(argv)
+            partial.replace(target.nxs)
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            partial.unlink(missing_ok=True)
+            click.secho(f"run {run}: failed: {e}", fg="red", err=True)
+            failed += 1
+    if failed:
+        sys.exit(1)
+
+
+@main.command(
+    context_settings={"ignore_unknown_options": True, "help_option_names": []},
+    add_help_option=False,
+)
+@click.argument("args", nargs=-1, type=click.UNPROCESSED)
+def rayonix2nxs(args: tuple[str, ...]) -> None:
+    """Convert any Rayonix h5 file to NeXus (`pal rayonix2nxs --help`)."""
+    from . import rayonix2nxs as converter
+
+    converter.main(list(args))
+
+
+@main.command()
+@_config_option
 @click.argument(
     "stage", type=click.Choice(["characterise", "integrate", "reduce", "downstream"])
 )

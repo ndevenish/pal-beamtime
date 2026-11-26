@@ -172,6 +172,64 @@ class RunData:
     hash_inputs: dict[str, Any]
 
 
+@dataclass
+class NexusTarget:
+    """The .nxs an integrate job makes from a run's Rayonix h5, and how."""
+
+    raw: Path
+    nxs: Path
+    distance: float | None  # mm, for rayonix2nxs -d; None: the file's own
+
+
+def _rayonix_files(config: Config, files: list[dict[str, Any]]) -> list[dict]:
+    return [f for f in files if config.detectors[f["detector"]].kind == "rayonix"]
+
+
+def _nexus_target(
+    config: Config, run: int, files: list[dict[str, Any]], problems: list[str]
+) -> NexusTarget | None:
+    rayonix = _rayonix_files(config, files)
+    if len(rayonix) != 1:
+        problems.append(
+            f"{len(rayonix)} Rayonix files; expected one"
+            if rayonix
+            else "no Rayonix file"
+        )
+        return None
+    raw = Path(rayonix[0]["path"])
+    distance = config.nexus_distance_for(run)
+    if config.nexus.distance and distance is None:
+        problems.append("no nexus distance covers this run")
+        return None
+    # The .nxs is written once and reused, so a different distance needs
+    # a different file
+    name = raw.stem + (f"_{distance:g}mm" if distance else "") + ".nxs"
+    if config.nexus.location == "beside_raw":
+        nxs = raw.with_name(name)
+    else:
+        nxs = config.visit.proc_path() / "nexus" / f"{run:07d}" / name
+    return NexusTarget(raw, nxs, distance)
+
+
+def nexus_target(config: Config, db: Database, run: int) -> NexusTarget:
+    """Where and how the integrate job would make this run's .nxs. Needs only
+    the run's files and nexus.distance, not its sample or confirmation."""
+    row = db.run(run)
+    if row is None:
+        raise Unresolvable([f"run {run} has not been seen"])
+    if row["ready_at"] is None:
+        # Its h5 may still be being written
+        raise Unresolvable(["data not ready"])
+    problems: list[str] = []
+    files = [
+        f for f in db.files(run) if config.detectors[f["detector"]].role == "process"
+    ]
+    target = _nexus_target(config, run, files, problems)
+    if target is None:
+        raise Unresolvable(problems)
+    return target
+
+
 def _run_data(
     config: Config, db: Database, run: int, problems: list[str]
 ) -> RunData | None:
@@ -195,25 +253,13 @@ def _run_data(
     make_nxs = False
     raw_file = nxs_file = None
     nxs_distance: float | None = None
-    rayonix = [f for f in files if config.detectors[f["detector"]].kind == "rayonix"]
-    if rayonix and config.nexus.enabled:
-        if len(rayonix) > 1:
-            problems.append(f"{len(rayonix)} Rayonix files; expected one")
+    if _rayonix_files(config, files) and config.nexus.enabled:
+        target = _nexus_target(config, run, files, problems)
+        if target is None:
             return None
-        raw = Path(rayonix[0]["path"])
-        nxs_distance = config.nexus_distance_for(run)
-        if config.nexus.distance and nxs_distance is None:
-            problems.append("no nexus distance covers this run")
-            return None
-        # The .nxs is written once and reused, so a different distance needs
-        # a different file
-        name = raw.stem + (f"_{nxs_distance:g}mm" if nxs_distance else "") + ".nxs"
-        if config.nexus.location == "beside_raw":
-            nxs = raw.with_name(name)
-        else:
-            nxs = config.visit.proc_path() / "nexus" / f"{run:07d}" / name
-        make_nxs, raw_file, nxs_file = True, str(raw), str(nxs)
-        images = [str(nxs)]
+        nxs_distance = target.distance
+        make_nxs, raw_file, nxs_file = True, str(target.raw), str(target.nxs)
+        images = [nxs_file]
     else:
         images = sorted(f["path"] for f in files)
 
