@@ -15,27 +15,64 @@ const BOTTOM_SLACK = 40;
 type Status = "connecting" | "following" | "reconnecting" | "finished";
 type JobState = { state: string; exit_code: number | null };
 
-function trim(text: string): string {
-  if (text.length <= MAX_CHARS) return text;
-  const cut = text.indexOf("\n", text.length - MAX_CHARS);
-  return "[... earlier output not shown ...]\n" + text.slice(cut + 1);
+// A piece of the log and when it arrived (null: already there when the page
+// connected). Each piece starts at the beginning of a line.
+type Chunk = { at: Date | null; text: string };
+
+function trim(chunks: Chunk[]): Chunk[] {
+  let total = 0;
+  for (const c of chunks) total += c.text.length;
+  if (total <= MAX_CHARS) return chunks;
+  const out = [...chunks];
+  while (out.length > 1 && total - out[0].text.length > MAX_CHARS) {
+    total -= out.shift()!.text.length;
+  }
+  const first = out[0];
+  if (total > MAX_CHARS) {
+    const cut = first.text.indexOf("\n", total - MAX_CHARS);
+    out[0] = { ...first, text: cut < 0 ? "" : first.text.slice(cut + 1) };
+  }
+  out.unshift({ at: null, text: "[... earlier output not shown ...]\n" });
+  return out;
 }
+
+/** Add new output, continuing an unfinished last line in its own chunk. */
+function append(chunks: Chunk[], more: string, at: Date): Chunk[] {
+  const out = [...chunks];
+  const last = out[out.length - 1];
+  if (last && last.text && !last.text.endsWith("\n")) {
+    const nl = more.indexOf("\n");
+    const head = nl < 0 ? more : more.slice(0, nl + 1);
+    out[out.length - 1] = { ...last, text: last.text + head };
+    more = more.slice(head.length);
+  }
+  if (more) out.push({ at, text: more });
+  return trim(out);
+}
+
+const timeFormat = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
 
 /** Follow a job's log over server-sent events. */
 function useLogStream(jobId: number) {
-  const [text, setText] = useState("");
+  const [chunks, setChunks] = useState<Chunk[]>([]);
   const [state, setState] = useState<JobState | null>(null);
   const [status, setStatus] = useState<Status>("connecting");
   useEffect(() => {
     const source = new EventSource(logStreamUrl(jobId));
     const data = (e: Event) => JSON.parse((e as MessageEvent<string>).data) as unknown;
     source.addEventListener("reset", (e) => {
-      setText(trim(data(e) as string));
+      setChunks(trim([{ at: null, text: data(e) as string }]));
       setStatus("following");
     });
     source.addEventListener("append", (e) => {
       const more = data(e) as string;
-      setText((t) => trim(t + more));
+      const at = new Date();
+      setChunks((c) => append(c, more, at));
     });
     source.addEventListener("state", (e) => {
       setState(data(e) as JobState);
@@ -51,7 +88,7 @@ function useLogStream(jobId: number) {
       setStatus(source.readyState === EventSource.CLOSED ? "finished" : "reconnecting");
     return () => source.close();
   }, [jobId]);
-  return { text, state, status };
+  return { chunks, state, status };
 }
 
 export default function JobLog() {
@@ -60,14 +97,14 @@ export default function JobLog() {
     queryKey: ["job", jobId],
     queryFn: () => call(client.GET("/api/jobs/{job_id}", { params: { path: { job_id: jobId } } })),
   });
-  const { text, state, status } = useLogStream(jobId);
+  const { chunks, state, status } = useLogStream(jobId);
   const pre = useRef<HTMLPreElement>(null);
   const [follow, setFollow] = useState(true);
 
   // Stay at the bottom as output arrives, unless scrolled up to read
   useLayoutEffect(() => {
     if (follow && pre.current) pre.current.scrollTop = pre.current.scrollHeight;
-  }, [text, follow]);
+  }, [chunks, follow]);
 
   const j = job.data;
   const shown = state?.state ?? j?.state;
@@ -133,7 +170,28 @@ export default function JobLog() {
           minHeight: 240,
         }}
       >
-        {text || (status === "connecting" ? "" : "(no log yet)")}
+        {chunks.some((c) => c.text)
+          ? chunks.map((c, i) => (
+              <Box key={i} sx={{ display: "flex" }}>
+                <Box
+                  component="span"
+                  title={c.at ? `arrived ${c.at.toLocaleString()}` : undefined}
+                  sx={{
+                    flex: "0 0 9ch",
+                    color: "text.disabled",
+                    userSelect: "none",
+                  }}
+                >
+                  {c.at && timeFormat.format(c.at)}
+                </Box>
+                <Box component="span" sx={{ flex: 1, minWidth: 0 }}>
+                  {c.text}
+                </Box>
+              </Box>
+            ))
+          : status === "connecting"
+            ? ""
+            : "(no log yet)"}
       </Box>
     </>
   );
