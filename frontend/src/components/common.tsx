@@ -7,18 +7,19 @@ import Typography from "@mui/material/Typography";
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Link as RouterLink } from "react-router";
-import { errorMessages, logUrl } from "../api/client";
+import { errorMessages } from "../api/client";
 
 /** An in-app link styled like MUI's. */
 export function Link({ to, ...props }: { to: string } & Omit<MuiLinkProps, "href">) {
   return <MuiLink component={RouterLink} to={to} {...props} />;
 }
 
+/** The job's log page, which follows the log live while the job runs. */
 export function LogLink({ jobId }: { jobId: number }) {
   return (
-    <MuiLink href={logUrl(jobId)} target="_blank" rel="noreferrer">
+    <Link to={`/jobs/${jobId}/log`} target="_blank" rel="noreferrer">
       log
-    </MuiLink>
+    </Link>
   );
 }
 

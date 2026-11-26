@@ -1,6 +1,7 @@
 import { Route, Routes } from "react-router";
 import Layout from "./components/Layout";
 import Datasets from "./pages/Datasets";
+import JobLog from "./pages/JobLog";
 import Jobs from "./pages/Jobs";
 import NotFound from "./pages/NotFound";
 import Pending from "./pages/Pending";
@@ -26,6 +27,7 @@ export default function App() {
         <Route path="datasets" element={<Datasets />} />
         <Route path="stale" element={<Stale />} />
         <Route path="jobs" element={<Jobs />} />
+        <Route path="jobs/:id/log" element={<JobLog />} />
         <Route path="config" element={<ConfigLayout />}>
           <Route index element={<Overview />} />
           <Route path="samples" element={<Samples />} />

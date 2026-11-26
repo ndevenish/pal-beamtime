@@ -55,6 +55,12 @@ export function errorMessages(error: unknown): string[] {
   return error ? [String(error)] : [];
 }
 
+/** The plain-text log (its last lines). */
 export function logUrl(jobId: number): string {
   return `/api/jobs/${jobId}/log`;
+}
+
+/** The log as server-sent events: see `GET /api/jobs/{job_id}/log/stream`. */
+export function logStreamUrl(jobId: number): string {
+  return `/api/jobs/${jobId}/log/stream`;
 }

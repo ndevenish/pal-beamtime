@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import json
 import logging
 import re
@@ -386,12 +387,82 @@ def collect_results(config: Config, db: Database, job: dict) -> tuple[bool, str 
     return False, f"unknown stage {stage}"
 
 
+LOG_FILE = "job.log"
+# Most read from the end of a log for its last lines, so a huge log is cheap
+TAIL_BYTES = 512 * 1024
+
+
+def _tail(path: Path, lines: int) -> tuple[str, int]:
+    """The last `lines` lines of a file, and the offset read up to."""
+    with path.open("rb") as f:
+        size = f.seek(0, 2)
+        start = max(0, size - TAIL_BYTES)
+        f.seek(start)
+        data = f.read(size - start)
+    text = data.decode(errors="replace")
+    if start:
+        text = text.split("\n", 1)[-1]  # drop the partial first line
+    kept = text.splitlines(keepends=True)[-lines:]
+    return "".join(kept), size
+
+
 def log_tail(job: dict, lines: int = 200) -> str:
-    log = Path(job["workdir"]) / "job.log"
+    log = Path(job["workdir"]) / LOG_FILE
     if not log.is_file():
         return "(no log yet)"
-    content = log.read_text(errors="replace").splitlines()
-    return "\n".join(content[-lines:])
+    return _tail(log, lines)[0]
+
+
+class LogFollower:
+    """Follows a job log as it grows, like `tail -f`.
+
+    Each `poll()` returns ("reset", text) the first time the log is seen or
+    after it was truncated or replaced, then ("append", text) for new output.
+    """
+
+    MAX_CHUNK = 1024 * 1024
+
+    def __init__(self, workdir: Path | str, lines: int = 400):
+        self.path = Path(workdir) / LOG_FILE
+        self.lines = lines
+        self.offset: int | None = None
+        self.inode: int | None = None
+        self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+
+    def poll(self) -> list[tuple[str, str]]:
+        try:
+            st = self.path.stat()
+        except FileNotFoundError:
+            return []
+        if self.offset is None or st.st_size < self.offset or st.st_ino != self.inode:
+            text, self.offset = _tail(self.path, self.lines)
+            self.inode = st.st_ino
+            self.decoder.reset()
+            return [("reset", text)]
+        if st.st_size == self.offset:
+            return []
+        events = []
+        with self.path.open("rb") as f:
+            if st.st_size - self.offset > self.MAX_CHUNK:
+                skipped = st.st_size - self.MAX_CHUNK - self.offset
+                events.append(("append", f"\n[... {skipped} bytes skipped ...]\n"))
+                self.offset = st.st_size - self.MAX_CHUNK
+                self.decoder.reset()
+            f.seek(self.offset)
+            data = f.read(st.st_size - self.offset)
+        self.offset += len(data)
+        text = self.decoder.decode(data)
+        if text:
+            events.append(("append", text))
+        return events
+
+    @property
+    def caught_up(self) -> bool:
+        """Everything in the file has been read (or there is no file)."""
+        try:
+            return self.path.stat().st_size == self.offset
+        except FileNotFoundError:
+            return True
 
 
 def shell_quote(value: str) -> str:

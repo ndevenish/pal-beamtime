@@ -444,6 +444,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/jobs/{job_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Job */
+    get: operations["job_api_jobs__job_id__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/jobs/{job_id}/cancel": {
     parameters: {
       query?: never;
@@ -470,6 +487,31 @@ export interface paths {
     };
     /** Job Log */
     get: operations["job_log_api_jobs__job_id__log_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/jobs/{job_id}/log/stream": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Job Log Stream
+     * @description The log as server-sent events, following it while the job runs.
+     *
+     *     Events: `state` ({"state", "exit_code"}) whenever the job's state
+     *     changes; `reset` (text) with the last `lines` lines, at the start or if
+     *     the log is replaced; `append` (text) with new output; `end` once the
+     *     job has finished and the whole log has been sent. Data is JSON.
+     */
+    get: operations["job_log_stream_api_jobs__job_id__log_stream_get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -2478,6 +2520,37 @@ export interface operations {
       };
     };
   };
+  job_api_jobs__job_id__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Job"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   cancel_api_jobs__job_id__cancel_post: {
     parameters: {
       query?: never;
@@ -2529,6 +2602,39 @@ export interface operations {
         };
         content: {
           "text/plain": string;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  job_log_stream_api_jobs__job_id__log_stream_get: {
+    parameters: {
+      query?: {
+        lines?: number;
+      };
+      header?: never;
+      path: {
+        job_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "text/event-stream": unknown;
         };
       };
       /** @description Validation Error */

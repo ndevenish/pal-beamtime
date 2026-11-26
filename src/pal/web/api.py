@@ -12,7 +12,9 @@ against), and `/api/config/commit` writes it if the file hasn't changed since.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import json
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -20,8 +22,9 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from ..approaches import BUILTIN_APPROACHES
 from ..config import STAGES, DatasetRule
@@ -47,7 +50,7 @@ from ..config_edit import (
 )
 from ..crystal import check_symmetry
 from ..db import ACTIVE_STATES
-from ..jobs import log_tail
+from ..jobs import LogFollower, log_tail
 from ..pipeline import (
     Suggestion,
     TargetState,
@@ -68,6 +71,8 @@ if TYPE_CHECKING:
 
 JOB_STAGES = ("characterise", "integrate", "reduce", "downstream")
 STALE_STAGES = ("integrate", "reduce", "downstream")
+# How often a streamed job log is checked for new output
+LOG_POLL_SECONDS = 1.0
 
 
 # Models
@@ -1081,12 +1086,67 @@ def build_router(engine: Engine) -> APIRouter:
             for j in engine.db.jobs(states=states, stage=stage, limit=limit)
         ]
 
+    @api.get("/jobs/{job_id}")
+    def job(job_id: int) -> Job:
+        job = engine.db.job(job_id)
+        if job is None:
+            raise HTTPException(404, f"No job {job_id}")
+        return Job.model_validate(job)
+
     @api.get("/jobs/{job_id}/log", response_class=PlainTextResponse)
     def job_log(job_id: int, lines: int = 400) -> str:
         job = engine.db.job(job_id)
         if job is None:
             raise HTTPException(404, f"No job {job_id}")
         return log_tail(job, lines)
+
+    @api.get(
+        "/jobs/{job_id}/log/stream",
+        response_class=StreamingResponse,
+        responses={200: {"content": {"text/event-stream": {}}}},
+    )
+    async def job_log_stream(
+        job_id: int, request: Request, lines: int = 400
+    ) -> StreamingResponse:
+        """The log as server-sent events, following it while the job runs.
+
+        Events: `state` ({"state", "exit_code"}) whenever the job's state
+        changes; `reset` (text) with the last `lines` lines, at the start or if
+        the log is replaced; `append` (text) with new output; `end` once the
+        job has finished and the whole log has been sent. Data is JSON.
+        """
+        job = await run_in_threadpool(engine.db.job, job_id)
+        if job is None:
+            raise HTTPException(404, f"No job {job_id}")
+        follower = LogFollower(job["workdir"], lines)
+
+        def sse(event: str, data: Any) -> str:
+            return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+        async def events():
+            last_state = None
+            while not await request.is_disconnected():
+                # The state first: once a finished job's log has been read
+                # after seeing it finished, nothing more will be written
+                row = await run_in_threadpool(engine.db.job, job_id)
+                state = row["state"] if row else "deleted"
+                for event, text in await run_in_threadpool(follower.poll):
+                    yield sse(event, text)
+                if state != last_state:
+                    exit_code = row["exit_code"] if row else None
+                    yield sse("state", {"state": state, "exit_code": exit_code})
+                    last_state = state
+                if state not in ACTIVE_STATES and follower.caught_up:
+                    yield sse("end", None)
+                    return
+                await asyncio.sleep(LOG_POLL_SECONDS)
+
+        return StreamingResponse(
+            events(),
+            media_type="text/event-stream",
+            # No caching or proxy buffering: each event should arrive as sent
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     @api.post("/jobs/{job_id}/cancel")
     def cancel(job_id: int) -> Job:
