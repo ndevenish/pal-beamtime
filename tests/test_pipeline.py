@@ -48,8 +48,10 @@ def test_nexus_distance(factory, db, clock):
     factory.write(nexus={"distance": {"5-": 147.5}})
     config = ready_runs(factory, db, clock, [1, 5])
     db.annotate([1, 5], {"sample": "cld"})
-    with pytest.raises(Unresolvable, match="nexus distance"):
-        plan_integrate(config, db, 1)
+    # Not covered: the file's own distance
+    uncovered = plan_integrate(config, db, 1)
+    assert uncovered.context["images"][0].endswith("0000001.nxs")
+    assert " -d " not in render_script(config, uncovered)
     plan = plan_integrate(config, db, 5)
     # Its own .nxs, so a changed distance is never served a stale file
     assert plan.context["images"][0].endswith("0000005_147.5mm.nxs")

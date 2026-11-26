@@ -201,10 +201,8 @@ def _run_data(
             problems.append(f"{len(rayonix)} Rayonix files; expected one")
             return None
         raw = Path(rayonix[0]["path"])
+        # None: rayonix2nxs uses the file's detector_0_distance
         nxs_distance = config.nexus_distance_for(run)
-        if config.nexus.distance and nxs_distance is None:
-            problems.append("no nexus distance covers this run")
-            return None
         # The .nxs is written once and reused, so a different distance needs
         # a different file
         name = raw.stem + (f"_{nxs_distance:g}mm" if nxs_distance else "") + ".nxs"

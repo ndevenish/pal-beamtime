@@ -100,8 +100,8 @@ class NexusConfig(Strict):
     # beside_raw: write next to the h5 (relative link); proc: under proc/nexus
     location: Literal["beside_raw", "proc"] = "beside_raw"
     # Measured sample-detector distance in mm, by run range. Written into the
-    # .nxs in place of the file's own value. Once set, a run no range covers
-    # can't be processed. A refined reference geometry still overrides it.
+    # .nxs in place of the file's own value, which is used for runs no range
+    # covers. A refined reference geometry still overrides it.
     distance: dict[str, float] = {}
 
     @field_validator("distance", mode="before")
