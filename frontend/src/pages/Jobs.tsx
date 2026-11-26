@@ -90,6 +90,9 @@ export default function Jobs() {
       width: 150,
       sortable: false,
       filterable: false,
+      // Kept in view when the table scrolls sideways (see `sx` below)
+      cellClassName: "pal-actions",
+      headerClassName: "pal-actions",
       renderCell: ({ row }) => (
         <Box sx={{ display: "flex", gap: 1, alignItems: "center", height: "100%" }}>
           <LogLink jobId={row.id} />
@@ -150,7 +153,20 @@ export default function Jobs() {
         initialState={{ pagination: { paginationModel: { pageSize: 100 } } }}
         pageSizeOptions={[25, 50, 100]}
         localeText={{ noRowsLabel: "No jobs." }}
-        sx={{ bgcolor: "background.paper" }}
+        // Render every column, so the sticky actions column is never dropped
+        columnBufferPx={10_000}
+        sx={{
+          bgcolor: "background.paper",
+          // Column pinning is a Pro feature: stick the actions to the right edge
+          "& .pal-actions": {
+            position: "sticky",
+            right: 0,
+            zIndex: 1,
+            bgcolor: "background.paper",
+            borderLeft: 1,
+            borderLeftColor: "divider",
+          },
+        }}
       />
       {dialog}
     </>
