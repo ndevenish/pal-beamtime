@@ -1,0 +1,298 @@
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Collapse from "@mui/material/Collapse";
+import MenuItem from "@mui/material/MenuItem";
+import Paper from "@mui/material/Paper";
+import Table from "@mui/material/Table";
+import TableBody from "@mui/material/TableBody";
+import TableCell from "@mui/material/TableCell";
+import TableHead from "@mui/material/TableHead";
+import TableRow from "@mui/material/TableRow";
+import TextField from "@mui/material/TextField";
+import Typography from "@mui/material/Typography";
+import { useQuery } from "@tanstack/react-query";
+import { Fragment, useState } from "react";
+import { call, client, type Schemas } from "../../api/client";
+import { useConfigOverview } from "../../api/queries";
+import { ErrorAlert, Loaded, Muted, PageTitle, SectionTitle } from "../../components/common";
+import { CheckButton, useConfigEdit } from "../../components/configEdit";
+import { FormGrid } from "../../components/FormGrid";
+import { useDebounced } from "../../useDebounced";
+
+type Page = Schemas["DatasetsPage"];
+type Row = Schemas["DatasetRow"];
+const BLANK = { name: "", sample: "", condition: "", chips: "", runs: "", tags: "", approach: "" };
+type Values = typeof BLANK;
+const RULE_FIELDS = ["sample", "condition", "chips", "runs", "tags"] as const;
+
+function valuesOf(row: Row): Values {
+  const r = row.rule as Record<string, string | string[] | undefined>;
+  const text = (v: string | string[] | undefined) => (Array.isArray(v) ? v.join(", ") : (v ?? ""));
+  return {
+    name: row.name,
+    sample: text(r.sample),
+    condition: text(r.condition),
+    chips: text(r.chips),
+    runs: text(r.runs),
+    tags: text(r.tags),
+    approach: text(r.approach),
+  };
+}
+
+/** Which runs the rule being typed would match, updated as you type. */
+function MatchPreview({ values }: { values: Values }) {
+  const rule = useDebounced({
+    sample: values.sample,
+    condition: values.condition,
+    chips: values.chips,
+    runs: values.runs,
+    tags: values.tags,
+  });
+  const match = useQuery({
+    queryKey: ["config", "dataset-match", rule],
+    queryFn: () => call(client.POST("/api/config/datasets/match", { body: rule })),
+    placeholderData: (previous) => previous,
+  });
+  const m = match.data;
+  if (!m) return null;
+  if (m.error) return <Typography color="error">{m.error}</Typography>;
+  if (m.everything) return <Muted>Matches every run: add a rule.</Muted>;
+  if (!m.match) return null;
+  return (
+    <Muted>
+      {m.match.n} runs match ({m.match.n_confirmed} confirmed)
+      {m.match.runs && `: ${m.match.runs}`}
+    </Muted>
+  );
+}
+
+function DatasetForm({
+  page,
+  original,
+  initial,
+  onSaved,
+}: {
+  page: Page;
+  original?: string;
+  initial: Values;
+  onSaved?: () => void;
+}) {
+  const [v, setV] = useState(initial);
+  const config = useConfigOverview();
+  const edit = useConfigEdit(() => {
+    if (!original) setV(BLANK);
+    onSaved?.();
+  });
+  const set = (key: keyof Values) => (e: { target: { value: string } }) =>
+    setV({ ...v, [key]: e.target.value });
+  const listId = (name: string) => `${name}-${original ?? "new"}`;
+  return (
+    <>
+      <FormGrid
+        onSubmit={() =>
+          edit.check(() =>
+            call(
+              client.POST("/api/config/datasets/preview", {
+                body: { ...v, original: original ?? null, base_hash: page.base_hash },
+              }),
+            ),
+          )
+        }
+      >
+        <ErrorAlert error={edit.error} title="Not saved." />
+        <TextField
+          label="Name"
+          required
+          placeholder="cld_nascn"
+          value={v.name}
+          onChange={set("name")}
+        />
+        <TextField select label="Sample" value={v.sample} onChange={set("sample")}>
+          <MenuItem value="">
+            <em>(any)</em>
+          </MenuItem>
+          {config.data?.samples.map((s) => (
+            <MenuItem key={s.key} value={s.key}>
+              {s.key} · {s.name}
+            </MenuItem>
+          ))}
+        </TextField>
+        <TextField
+          label="Condition"
+          value={v.condition}
+          onChange={set("condition")}
+          slotProps={{ htmlInput: { list: listId("conditions") } }}
+        />
+        <datalist id={listId("conditions")}>
+          {page.known.conditions.map((c) => (
+            <option key={c} value={c} />
+          ))}
+        </datalist>
+        <TextField
+          label="Chips"
+          placeholder="comma-separated"
+          value={v.chips}
+          onChange={set("chips")}
+          slotProps={{ htmlInput: { list: listId("chips") } }}
+        />
+        <datalist id={listId("chips")}>
+          {page.known.chips.map((c) => (
+            <option key={c} value={c} />
+          ))}
+        </datalist>
+        <TextField
+          label="Runs"
+          placeholder="e.g. 2362-2387, 2400-"
+          value={v.runs}
+          onChange={set("runs")}
+        />
+        <TextField
+          label="Tags"
+          placeholder="all of these, comma-separated"
+          value={v.tags}
+          onChange={set("tags")}
+          helperText={page.known.tags.length ? `In use: ${page.known.tags.join(", ")}` : undefined}
+        />
+        <TextField select label="Reduce approach" value={v.approach} onChange={set("approach")}>
+          <MenuItem value="">
+            <em>(current: {page.current_reduce})</em>
+          </MenuItem>
+          {page.reduce_approaches.map((a) => (
+            <MenuItem key={a} value={a}>
+              {a}
+            </MenuItem>
+          ))}
+        </TextField>
+        <MatchPreview values={v} />
+        <Box>
+          <CheckButton disabled={edit.checking} />
+        </Box>
+      </FormGrid>
+      {edit.dialog}
+    </>
+  );
+}
+
+function DeleteDataset({ baseHash, name }: { baseHash: string; name: string }) {
+  const edit = useConfigEdit();
+  return (
+    <Box sx={{ mt: 2 }}>
+      <ErrorAlert error={edit.error} />
+      <Button
+        color="error"
+        variant="outlined"
+        onClick={() =>
+          edit.check(() =>
+            call(
+              client.POST("/api/config/datasets/delete/preview", {
+                body: { key: name, base_hash: baseHash },
+              }),
+            ),
+          )
+        }
+      >
+        Delete {name}…
+      </Button>
+      {edit.dialog}
+    </Box>
+  );
+}
+
+function DatasetRows({ row, page }: { row: Row; page: Page }) {
+  const [open, setOpen] = useState(false);
+  const rule = row.rule as Record<string, unknown>;
+  return (
+    <Fragment>
+      <TableRow>
+        <TableCell>
+          <b>{row.name}</b>
+          {typeof rule.approach === "string" && (
+            <Typography variant="body2" color="text.secondary">
+              reduce: {rule.approach}
+            </Typography>
+          )}
+        </TableCell>
+        <TableCell>
+          {RULE_FIELDS.filter((f) => rule[f] != null).map((f) => (
+            <div key={f}>
+              <Muted>{f}</Muted>{" "}
+              {Array.isArray(rule[f]) ? (rule[f] as string[]).join(", ") : String(rule[f])}
+            </div>
+          ))}
+        </TableCell>
+        <TableCell>
+          {row.match.n_confirmed} confirmed{row.match.runs && `: ${row.match.runs}`}
+          {row.match.unconfirmed && (
+            <Typography variant="body2" color="text.secondary">
+              not confirmed: {row.match.unconfirmed}
+            </Typography>
+          )}
+        </TableCell>
+        <TableCell>
+          <Button onClick={() => setOpen(!open)}>{open ? "Close" : "Edit"}</Button>
+        </TableCell>
+      </TableRow>
+      <TableRow>
+        <TableCell colSpan={4} sx={{ py: 0, borderBottom: open ? undefined : "none" }}>
+          <Collapse in={open} unmountOnExit>
+            <Box sx={{ py: 2 }}>
+              <DatasetForm
+                page={page}
+                original={row.name}
+                initial={valuesOf(row)}
+                onSaved={() => setOpen(false)}
+              />
+              <DeleteDataset baseHash={page.base_hash} name={row.name} />
+            </Box>
+          </Collapse>
+        </TableCell>
+      </TableRow>
+    </Fragment>
+  );
+}
+
+export default function ConfigDatasets() {
+  const page = useQuery({
+    queryKey: ["config", "datasets"],
+    queryFn: () => call(client.GET("/api/config/datasets")),
+  });
+  return (
+    <>
+      <PageTitle sub="A dataset is a rule over run annotations: every confirmed run matching all of its fields is reduced together, once they are all integrated. Leave a field empty to not filter on it.">
+        Datasets
+      </PageTitle>
+      <Loaded query={page}>
+        {(p) => (
+          <>
+            <Table>
+              <TableHead>
+                <TableRow>
+                  <TableCell>Name</TableCell>
+                  <TableCell>Rule</TableCell>
+                  <TableCell>Matches</TableCell>
+                  <TableCell />
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {p.rows.map((row) => (
+                  <DatasetRows key={row.name} row={row} page={p} />
+                ))}
+                {!p.rows.length && (
+                  <TableRow>
+                    <TableCell colSpan={4}>
+                      <Muted>No datasets yet.</Muted>
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+            <SectionTitle>Add a dataset</SectionTitle>
+            <Paper variant="outlined" sx={{ p: 2 }}>
+              <DatasetForm page={p} initial={BLANK} />
+            </Paper>
+          </>
+        )}
+      </Loaded>
+    </>
+  );
+}

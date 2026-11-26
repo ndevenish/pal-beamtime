@@ -153,16 +153,19 @@ def test_pending_page_suggests_and_applies(factory, clock):
     engine.watcher.scan()
     with TestClient(app) as client:
         run_until_idle(engine.scheduler)
-        page = client.get("/pending").text
-        assert "Use cld" in page
-        assert "Use the suggested sample for 1 run" in page
-        assert "Characterise" in client.get("/runs/1").text
+        items = client.get("/api/pending").json()["items"]
+        suggestion = items[0]["suggestion"]
+        assert suggestion["verdict"] == "suggested" and suggestion["sample"] == "cld"
+        assert suggestion["rates"][0] == {"sample": "cld", "fraction": 0.6}
+        run = client.get("/api/runs/1").json()
+        assert run["characterise_enabled"] and run["suggestion"]["sample"] == "cld"
 
-        response = client.post("/pending/apply-suggestions", data={"who": "tester"})
-        assert response.status_code == 200
+        response = client.post("/api/pending/apply-suggestions", json={"who": "tester"})
+        assert response.json()["applied"] == {"cld": [1]}
         assert (engine.db.run(1) or {}).get("sample") == "cld"
-        assert "Use cld" not in client.get("/pending").text
-        assert client.get("/jobs?stage=characterise").status_code == 200
+        assert engine.db.annotation_log(1)[0]["who"] == "tester"
+        jobs = client.get("/api/jobs?stage=characterise").json()
+        assert jobs and all(j["stage"] == "characterise" for j in jobs)
 
 
 def _load_jobtool():

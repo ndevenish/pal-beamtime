@@ -1,6 +1,6 @@
 # Plan: React frontend
 
-2026-11-25 · Status: proposed, blocked on step 0
+2026-11-25 · Status: done 2026-11-26 (see "Outcome" at the end)
 
 ## Why
 
@@ -113,3 +113,22 @@ Each step is shippable on its own; the Jinja UI keeps working until step 7.
 - Is CI available for option B (GitHub Actions on this repo)?
 - Is the `dcserver.py` API affected? No: it stays as is for ssx-live; the new
   `/api` is separate.
+
+## Outcome (2026-11-26)
+
+- Step 0: Node and npm registry access are available on the analysis
+  machine, so the build happens on site (option A). Recorded in `deploy.md`.
+- Steps 2-7 were done together on one branch: the Jinja templates, htmx,
+  `config_pages.py` and the HTML routes are gone, and `/` serves the React app.
+  With no build present, `pal serve` shows a page saying how to build it
+  instead of falling back to Jinja.
+- The build goes to `src/pal/web/dist/` (gitignored) rather than
+  `frontend/dist/`, so a wheel could include it later (option C).
+- Plain MUI tables for the short lists (pending, stale, config); DataGrid only
+  for runs and jobs. MIT DataGrid caps pages at 100 rows.
+- Config edits open the server's preview (impact + diff) in a dialog; the
+  form keeps what was typed when the server refuses it.
+- `openapi-fetch` gives typed requests from the generated `paths` type.
+  TypeScript is held at 5.9 for openapi-typescript and typescript-eslint.
+- Not done: frontend tests, SSE (polling is 5-15 s), code splitting (one
+  ~1.2 MB / 350 kB gzipped bundle, fine on the local network).

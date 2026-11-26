@@ -8,12 +8,18 @@ pal-beamtime tracks and processes serial crystallography runs at PAL-XFEL: it wa
 
 ```sh
 uv sync                                   # add --extra rabbitmq for live ssx-live updates
+(cd frontend && npm ci && npm run build)  # web UI into src/pal/web/dist/ (gitignored)
 uv run pytest                             # all tests (DIALS e2e test skips without env vars)
 uv run pytest tests/test_scheduler.py::test_name   # single test
 uv run ruff check src tests && uv run ruff format src tests
 uv run mypy src tests
 uv run ty check --error-on-warning src tests
 pre-commit run --all-files                # ruff, mypy, ty, uv lock check, file hygiene
+
+# Frontend (in frontend/)
+npm run dev          # Vite on :5173, proxies /api to pal serve on :8000
+npm run gen:api      # regenerate src/api/schema.d.ts after changing web/api.py
+npm run lint && npm run typecheck && npm run format:check
 
 # Try it locally with synthetic data and no job submission
 uv run pal demo /tmp/paldemo
@@ -23,11 +29,11 @@ uv run pal -v serve -c /tmp/paldemo/pal.yaml --backend dry-run   # http://127.0.
 PAL_TEST_DIALS_BIN=/path/to/dials/bin PAL_TEST_CUNIR=/path/to/dials_data/cunir_serial uv run pytest tests/test_dials_e2e.py
 ```
 
-`ty` is pinned in `uv.lock` (pre-1.0, rules change between releases); upgrade it deliberately. `src/pal/web/static/` is vendored and excluded from pre-commit.
+`ty` is pinned in `uv.lock` (pre-1.0, rules change between releases); upgrade it deliberately. TypeScript is held at 5.9 because openapi-typescript and typescript-eslint don't support newer yet. The frontend pre-commit hooks need `npm ci` in `frontend/` first.
 
 ## Architecture
 
-All code is in `src/pal/`. One process (`pal serve`, in `web/app.py`) runs FastAPI plus a background thread whose `step()` reloads the config if its mtime changed, runs `Watcher.scan()` and `Scheduler.tick()`, all under a shared `RLock`. `pal tick` does one such pass for cron use instead.
+Python code is in `src/pal/`, the web UI in `frontend/`. One process (`pal serve`, in `web/app.py`) runs FastAPI plus a background thread whose `step()` reloads the config if its mtime changed, runs `Watcher.scan()` and `Scheduler.tick()`, all under a shared `RLock`. `pal tick` does one such pass for cron use instead.
 
 **State split.** SQLite (`db.py`) holds runs, annotations (sample/chip/condition/tags), and jobs. The YAML config (`config.py`, pydantic models) holds only what people decide: samples, datasets, geometry/mask tables keyed by run ranges (`ranges.py`: `N`, `N-M`, `N-`), approaches, backend settings. A config that fails to load is ignored and the old one kept, with an error banner.
 
@@ -45,15 +51,15 @@ All code is in `src/pal/`. One process (`pal serve`, in `web/app.py`) runs FastA
 - `jobtools/*.py` (`ssx_results.py`, `characterise.py`) are copied into every job workdir and run with `dials.python`. Only the standard library and `dials`/`dxtbx`/`cctbx` may be imported.
 - `rayonix2nxs.py` is run as `python -m pal.rayonix2nxs` on condor nodes to convert Rayonix h5 to NeXus.
 
-**Config editing from the UI** (`config_edit.py`, `web/config_pages.py`): the YAML file stays the source of truth. Each edit is a function on the ruamel round-trip document (comments preserved), previewed with a diff and its effect (what goes stale, which runs it blocks), and refused on save if the file changed since the preview. Saves are atomic, back up to `.pal-config-history/`, and optionally git-commit. Samples/approaches in use can't be renamed or deleted; space group/unit cell consistency is checked with gemmi (`crystal.py`).
+**Config editing from the UI** (`config_edit.py`, `web/api.py`): the YAML file stays the source of truth. Each edit is a function on the ruamel round-trip document (comments preserved), previewed with a diff and its effect (what goes stale, which runs it blocks), and refused on save if the file changed since the preview. Over the API each edit is a `.../preview` endpoint returning the new text, diff, impact and base hash, then a shared `/api/config/commit` (409 if the file changed). Saves are atomic, back up to `.pal-config-history/`, and optionally git-commit. Samples/approaches in use can't be renamed or deleted; space group/unit cell consistency is checked with gemmi (`crystal.py`).
 
 **Optional ssx-live integration**, which processing never depends on: `dcserver.py` is a DCServer/Expeye-compatible API whose field names must match the DCServer wire format exactly (ssx-live has contract tests against `pal fixtures` output); `publish.py` sends RabbitMQ notifications in zocalo format; integrate jobs can write `pia.json`/`index.json` results files.
 
-The web UI uses server-rendered Jinja templates (`web/templates/`) with htmx.
+**Web UI**: `web/api.py` is the JSON API under `/api`; every response is a pydantic model so the OpenAPI schema is complete (`json_schema_serialization_defaults_required` makes defaulted response fields required). `python -m pal.web.openapi` prints it; `frontend/src/api/schema.d.ts` is generated from it with openapi-typescript and checked in (a pre-commit hook regenerates it). The frontend (`frontend/`: Vite, React, TypeScript, MUI with DataGrid, TanStack Query polling every few seconds, React Router, openapi-fetch) builds into `src/pal/web/dist/`; `app.py` serves those files and `index.html` for any other non-API path, or a "not built" page if the build is missing. Handlers record `who` from the request body (the name field in the header, kept in localStorage).
 
 ## Tests
 
-`tests/conftest.py` has a `ConfigFactory` that writes a base config to a tmp dir and creates synthetic Rayonix h5 runs (`synthetic.py`). Most tests use the `dry-run` backend and fake job completion by writing the exit-code file (`jobs.EXIT_FILE`). The `dials` marker marks tests that need a real DIALS install.
+`tests/conftest.py` has a `ConfigFactory` that writes a base config to a tmp dir and creates synthetic Rayonix h5 runs (`synthetic.py`). Web tests go through `/api` with FastAPI's `TestClient` (`tests/test_api.py`); there are no frontend tests yet. Most tests use the `dry-run` backend and fake job completion by writing the exit-code file (`jobs.EXIT_FILE`). The `dials` marker marks tests that need a real DIALS install.
 
 ## Known gaps
 

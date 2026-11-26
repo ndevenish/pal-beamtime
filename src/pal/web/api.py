@@ -70,10 +70,17 @@ STALE_STAGES = ("integrate", "reduce", "downstream")
 # Models
 
 
-class Row(BaseModel):
+class Model(BaseModel):
+    # Fields with defaults are always present in responses: say so in the schema
+    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
+
+
+class Row(Model):
     """Built from a database row: unknown columns are ignored."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(
+        extra="ignore", json_schema_serialization_defaults_required=True
+    )
 
 
 class Job(Row):
@@ -136,14 +143,19 @@ class LogEntry(Row):
     new: str | None = None
 
 
-class SuggestionOut(BaseModel):
+class Rate(Model):
+    sample: str
+    fraction: float = Field(description="Indexed fraction of hits")
+
+
+class SuggestionOut(Model):
     sample: str | None
     verdict: Literal["suggested", "mixed", "none", "no_hits"]
     summary: str
-    rates: list[tuple[str, float]]
+    rates: list[Rate]
 
 
-class TargetStateOut(BaseModel):
+class TargetStateOut(Model):
     stage: str
     target: str
     status: Literal["current", "stale", "running", "failed", "never", "unresolvable"]
@@ -151,14 +163,14 @@ class TargetStateOut(BaseModel):
     latest_job: Job | None
 
 
-class SampleRef(BaseModel):
+class SampleRef(Model):
     key: str
     name: str
     space_group: str
     unit_cell: list[float]
 
 
-class PlanSummary(BaseModel):
+class PlanSummary(Model):
     """What a run would be integrated with."""
 
     approach: str
@@ -169,13 +181,14 @@ class PlanSummary(BaseModel):
     make_nxs: bool
 
 
-class Status(BaseModel):
+class Status(Model):
     visit: str
     backend: str
     max_in_flight: int
     runs: int
     ready: int
     confirmed: int
+    pending: int
     active_jobs: int
     last_scan: float | None
     last_tick: float | None
@@ -184,7 +197,7 @@ class Status(BaseModel):
     now: float
 
 
-class RunDetail(BaseModel):
+class RunDetail(Model):
     run: Run
     integrate: TargetStateOut
     plan: PlanSummary | None
@@ -199,14 +212,14 @@ class RunDetail(BaseModel):
     log: list[LogEntry]
 
 
-class CharacteriseInfo(BaseModel):
+class CharacteriseInfo(Model):
     enabled: bool
     max_images: int
     candidates: list[str]
     index_without_cell: bool
 
 
-class PendingItem(BaseModel):
+class PendingItem(Model):
     run: Run
     characterise_job: Job | None
     suggestion: SuggestionOut | None
@@ -214,20 +227,20 @@ class PendingItem(BaseModel):
     problems: list[str]
 
 
-class Pending(BaseModel):
+class Pending(Model):
     items: list[PendingItem]
     arriving: list[int]
     characterise: CharacteriseInfo
 
 
-class ProductRow(BaseModel):
+class ProductRow(Model):
     label: str
     path: str
     stats: dict[str, Any]
     downstream: TargetStateOut
 
 
-class DatasetOut(BaseModel):
+class DatasetOut(Model):
     name: str
     rule: dict[str, Any]
     members: list[int]
@@ -239,40 +252,40 @@ class DatasetOut(BaseModel):
     products: list[ProductRow]
 
 
-class CurrentApproach(BaseModel):
+class CurrentApproach(Model):
     stage: str
     current: str
     fingerprint: str
 
 
-class Stale(BaseModel):
+class Stale(Model):
     approaches: list[CurrentApproach]
     max_in_flight: int
     stages: dict[str, list[TargetStateOut]]
 
 
-class Outcome(BaseModel):
+class Outcome(Model):
     stage: str
     outcome: dict[str, str]
 
 
-class Annotated(BaseModel):
+class Annotated(Model):
     runs: list[int]
 
 
-class Confirmed(BaseModel):
+class Confirmed(Model):
     confirmed: list[int]
     refused: list[int]
 
 
-class Applied(BaseModel):
+class Applied(Model):
     applied: dict[str, list[int]]
 
 
 # Requests
 
 
-class WhoBody(BaseModel):
+class WhoBody(Model):
     who: str = ""
 
 
@@ -291,7 +304,7 @@ class ConfirmBody(WhoBody):
     range: str | None = None
 
 
-class RunsBody(BaseModel):
+class RunsBody(Model):
     runs: str
 
 
@@ -315,14 +328,14 @@ class ConfigEditOut(Row):
     diff: str | None = None
 
 
-class ApproachSummary(BaseModel):
+class ApproachSummary(Model):
     stage: str
     name: str
     fingerprint: str
     current: bool
 
 
-class SampleSummary(BaseModel):
+class SampleSummary(Model):
     key: str
     name: str
     space_group: str
@@ -332,7 +345,7 @@ class SampleSummary(BaseModel):
     pdb_code: str | None
 
 
-class Features(BaseModel):
+class Features(Model):
     backend: str
     max_in_flight: int
     dcserver_api: bool
@@ -341,7 +354,7 @@ class Features(BaseModel):
     nexus: str | None
 
 
-class ConfigOverview(BaseModel):
+class ConfigOverview(Model):
     source: str | None
     visit_root: str
     raw_path: str
@@ -353,7 +366,7 @@ class ConfigOverview(BaseModel):
     edits: list[ConfigEditOut]
 
 
-class ChangeOut(BaseModel):
+class ChangeOut(Model):
     stage: str
     target: str
     before: str
@@ -361,7 +374,7 @@ class ChangeOut(BaseModel):
     detail: str
 
 
-class ImpactOut(BaseModel):
+class ImpactOut(Model):
     empty: bool
     rerun: dict[str, list[ChangeOut]]
     restored: dict[str, list[ChangeOut]]
@@ -375,7 +388,7 @@ class ImpactOut(BaseModel):
     warnings_removed: list[str]
 
 
-class Preview(BaseModel):
+class Preview(Model):
     message: str
     base_hash: str
     new_text: str
@@ -390,11 +403,11 @@ class CommitBody(WhoBody):
     message: str = ""
 
 
-class Committed(BaseModel):
+class Committed(Model):
     new_hash: str
 
 
-class SampleUsage(BaseModel):
+class SampleUsage(Model):
     runs: list[int]
     datasets: list[str]
 
@@ -404,12 +417,12 @@ class SampleRow(SampleSummary):
     problems: list[str]
 
 
-class SamplesPage(BaseModel):
+class SamplesPage(Model):
     base_hash: str
     rows: list[SampleRow]
 
 
-class SampleBody(BaseModel):
+class SampleBody(Model):
     base_hash: str
     original: str | None = None
     key: str
@@ -421,12 +434,12 @@ class SampleBody(BaseModel):
     pdb_code: str = ""
 
 
-class DeleteBody(BaseModel):
+class DeleteBody(Model):
     base_hash: str
     key: str
 
 
-class RuleFields(BaseModel):
+class RuleFields(Model):
     sample: str = ""
     condition: str = ""
     chips: str = ""
@@ -441,32 +454,32 @@ class DatasetBody(RuleFields):
     name: str
 
 
-class Match(BaseModel):
+class Match(Model):
     n: int
     n_confirmed: int
     runs: str
     unconfirmed: str
 
 
-class MatchResult(BaseModel):
+class MatchResult(Model):
     error: str | None = None
     everything: bool = False
     match: Match | None = None
 
 
-class DatasetRow(BaseModel):
+class DatasetRow(Model):
     name: str
     rule: dict[str, Any]
     match: Match
 
 
-class KnownValues(BaseModel):
+class KnownValues(Model):
     conditions: list[str]
     chips: list[str]
     tags: list[str]
 
 
-class DatasetsPage(BaseModel):
+class DatasetsPage(Model):
     base_hash: str
     rows: list[DatasetRow]
     known: KnownValues
@@ -474,14 +487,14 @@ class DatasetsPage(BaseModel):
     current_reduce: str
 
 
-class RangeRow(BaseModel):
+class RangeRow(Model):
     range: str
     path: str
     exists: bool
     covered: int
 
 
-class RangesPage(BaseModel):
+class RangesPage(Model):
     base_hash: str
     kind: Literal["geometry", "mask"]
     rows: list[RangeRow]
@@ -490,25 +503,25 @@ class RangesPage(BaseModel):
     last_run: int | None
 
 
-class RangesBody(BaseModel):
+class RangesBody(Model):
     base_hash: str
     rows: list[tuple[str, str]]
 
 
-class SplitBody(BaseModel):
+class SplitBody(Model):
     base_hash: str
     start: int
     end: int | None = None
     path: str
 
 
-class ApproachUsage(BaseModel):
+class ApproachUsage(Model):
     current: bool
     datasets: list[str]
     jobs: int
 
 
-class ApproachRow(BaseModel):
+class ApproachRow(Model):
     name: str
     fingerprint: str
     extends: str | None
@@ -523,24 +536,24 @@ class ApproachRow(BaseModel):
     usage: ApproachUsage
 
 
-class StageApproachesOut(BaseModel):
+class StageApproachesOut(Model):
     stage: str
     current: str
     items: list[ApproachRow]
 
 
-class ApproachesPage(BaseModel):
+class ApproachesPage(Model):
     base_hash: str
     stages: list[StageApproachesOut]
 
 
-class CurrentApproachBody(BaseModel):
+class CurrentApproachBody(Model):
     base_hash: str
     stage: str
     name: str
 
 
-class ApproachBody(BaseModel):
+class ApproachBody(Model):
     base_hash: str
     stage: str
     original: str | None = None
@@ -554,19 +567,19 @@ class ApproachBody(BaseModel):
     make_current: bool = False
 
 
-class DeleteApproachBody(BaseModel):
+class DeleteApproachBody(Model):
     base_hash: str
     stage: str
     name: str
 
 
-class RawConfig(BaseModel):
+class RawConfig(Model):
     source: str | None
     text: str
     base_hash: str
 
 
-class RawBody(BaseModel):
+class RawBody(Model):
     base_hash: str
     text: str
     message: str = ""
@@ -587,7 +600,7 @@ def _suggestion(s: Suggestion | None) -> SuggestionOut | None:
             "sample": s.sample,
             "verdict": s.verdict,
             "summary": s.summary,
-            "rates": s.rates,
+            "rates": [{"sample": k, "fraction": f} for k, f in s.rates],
         }
     )
 
@@ -704,11 +717,18 @@ def build_router(engine: Engine) -> APIRouter:
         runs = engine.db.runs()
         return Status(
             visit=engine.config.visit.name,
-            backend=engine.config.backend.kind,
+            backend=getattr(
+                engine.scheduler.backend, "name", engine.config.backend.kind
+            ),
             max_in_flight=engine.config.backend.max_in_flight,
             runs=len(runs),
             ready=sum(1 for r in runs if r["ready_at"]),
             confirmed=sum(1 for r in runs if r["confirmed_at"]),
+            pending=sum(
+                1
+                for r in runs
+                if r["ready_at"] and not r["confirmed_at"] and not r["bad"]
+            ),
             active_jobs=engine.db.count_active(),
             last_scan=engine.last_scan,
             last_tick=engine.last_tick,

@@ -1,0 +1,110 @@
+import AppBar from "@mui/material/AppBar";
+import Alert from "@mui/material/Alert";
+import Badge from "@mui/material/Badge";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import TextField from "@mui/material/TextField";
+import Toolbar from "@mui/material/Toolbar";
+import Typography from "@mui/material/Typography";
+import { useEffect } from "react";
+import { NavLink, Outlet } from "react-router";
+import { useStatus } from "../api/queries";
+import { ago } from "../format";
+import { useWho } from "../who";
+
+const NAV = [
+  { to: "/", label: "Runs", end: true },
+  { to: "/pending", label: "Pending" },
+  { to: "/datasets", label: "Datasets" },
+  { to: "/stale", label: "Stale" },
+  { to: "/jobs", label: "Jobs" },
+  { to: "/config", label: "Config" },
+];
+
+function WhoField() {
+  const { who, setWho } = useWho();
+  // Uncontrolled, so typing doesn't save on every key; remounted when the name changes elsewhere
+  return (
+    <TextField
+      key={who}
+      label="Your name"
+      defaultValue={who}
+      onBlur={(e) => setWho(e.target.value)}
+      onKeyDown={(e) => e.key === "Enter" && setWho((e.target as HTMLInputElement).value)}
+      placeholder="recorded with changes"
+      title="Recorded with every change you make"
+      sx={{ width: 180 }}
+      slotProps={{ inputLabel: { shrink: true } }}
+    />
+  );
+}
+
+export default function Layout() {
+  const status = useStatus();
+  const s = status.data;
+  useEffect(() => {
+    document.title = s ? `pal · ${s.visit}` : "pal";
+  }, [s]);
+  return (
+    <>
+      <AppBar
+        position="sticky"
+        color="default"
+        elevation={0}
+        sx={{ borderBottom: 1, borderColor: "divider" }}
+      >
+        <Toolbar variant="dense" sx={{ gap: 2, flexWrap: "wrap", py: 1 }}>
+          <Typography sx={{ fontWeight: 600 }}>pal · {s?.visit ?? "…"}</Typography>
+          <Box component="nav" sx={{ display: "flex", gap: 0.5, flexWrap: "wrap" }}>
+            {NAV.map((item) => (
+              <Button
+                key={item.to}
+                component={NavLink}
+                to={item.to}
+                end={item.end}
+                color="inherit"
+                sx={{
+                  color: "text.secondary",
+                  "&.active": { color: "text.primary", bgcolor: "action.selected" },
+                }}
+              >
+                {item.label === "Pending" && s?.pending ? (
+                  <Badge
+                    badgeContent={s.pending}
+                    color="warning"
+                    sx={{ mr: 1.5, "& .MuiBadge-badge": { right: -12 } }}
+                  >
+                    Pending
+                  </Badge>
+                ) : (
+                  item.label
+                )}
+              </Button>
+            ))}
+          </Box>
+          <Box sx={{ flexGrow: 1 }} />
+          {s && (
+            <Typography variant="body2" color="text.secondary">
+              backend: {s.backend} · {s.active_jobs} active · scan{" "}
+              {ago(s.last_scan, s.now) || "not yet"}
+            </Typography>
+          )}
+          <WhoField />
+        </Toolbar>
+      </AppBar>
+      <Box component="main" sx={{ p: 2, pb: 8, maxWidth: 1600 }}>
+        {status.isError && (
+          <Alert severity="error" sx={{ mb: 2 }}>
+            Can't reach the pal server: {String(status.error)}
+          </Alert>
+        )}
+        {[s?.config_error, s?.loop_error].filter(Boolean).map((msg) => (
+          <Alert key={msg} severity="error" sx={{ mb: 2 }}>
+            {msg}
+          </Alert>
+        ))}
+        <Outlet />
+      </Box>
+    </>
+  );
+}

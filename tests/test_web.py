@@ -23,61 +23,29 @@ def app_client(factory, clock):
         yield client, engine
 
 
-def test_pages_render(app_client):
-    client, engine = app_client
-    for page in [
-        "/",
-        "/partials/runs",
-        "/pending",
-        "/datasets",
-        "/stale",
-        "/jobs",
-        "/config",
-        "/runs/1",
-    ]:
-        response = client.get(page)
-        assert response.status_code == 200, page
-    assert "jungfrau" in client.get("/").text
-    assert client.get("/api/status").json()["ready"] == 2
-
-
-def test_pending_blocks_missing_metadata(app_client):
-    client, engine = app_client
-    text = client.get("/pending").text
-    assert "no sample assigned" in text
-
-    # Confirming without a sample is refused
-    client.post("/confirm", data={"run": ["1", "2"]})
-    assert engine.db.run(1)["confirmed_at"] is None
-
-    client.post(
-        "/annotate",
-        data={"runs": "1-2", "sample": "cld", "condition": "A", "who": "tester"},
+def test_frontend_served(factory, tmp_path):
+    dist = tmp_path / "dist"
+    app = create_app(
+        factory.path, backend=FakeBackend(), background=False, frontend_dist=dist
     )
-    assert engine.db.run(1)["sample"] == "cld"
-    assert engine.db.annotation_log(1)[0]["who"] == "tester"
-    client.post("/confirm", data={"run": ["1", "2"]})
-    assert engine.db.run(1)["confirmed_at"] is not None
+    with TestClient(app) as client:
+        # Not built yet: say how to build it, while the API keeps working
+        r = client.get("/")
+        assert r.status_code == 503 and "npm run build" in r.text
+        assert client.get("/api/status").status_code == 200
 
-
-def test_unknown_sample_rejected(app_client):
-    client, _ = app_client
-    assert (
-        client.post("/annotate", data={"runs": "1", "sample": "zzz"}).status_code == 400
-    )
-
-
-def test_full_cycle_through_ui(app_client):
-    client, engine = app_client
-    client.post("/annotate", data={"runs": "1-2", "sample": "cld", "condition": "A"})
-    client.post("/confirm", data={"range": "1-2"})
-    for _ in range(5):
-        engine.scheduler.tick()
-    text = client.get("/datasets").text
-    assert "complete" in text and "0.2412" in text
-    assert client.get("/jobs").status_code == 200
-    job = engine.db.jobs(stage="integrate")[0]
-    assert client.get(f"/jobs/{job['id']}/log").status_code == 200
+        (dist / "assets").mkdir(parents=True)
+        (dist / "index.html").write_text("<div id=root></div>")
+        (dist / "assets" / "app-123.js").write_text("console.log(1)")
+        (tmp_path / "secret").write_text("no")
+        for route in ["/", "/runs/12", "/config/samples"]:
+            r = client.get(route)
+            assert r.status_code == 200 and "root" in r.text, route
+        r = client.get("/assets/app-123.js")
+        assert "immutable" in r.headers["cache-control"]
+        assert "root" in client.get("/..%2Fsecret").text
+        assert client.get("/api/nope").status_code == 404
+        assert client.get("/dcserver/nope").status_code == 404
 
 
 def test_dcserver_shapes(app_client):
@@ -125,7 +93,7 @@ def test_dcserver_can_be_disabled(factory):
     app = create_app(factory.path, backend=FakeBackend(), background=False)
     with TestClient(app) as client:
         assert client.get("/dcserver/visit/current").status_code == 404
-        assert client.get("/").status_code == 200
+        assert client.get("/api/status").status_code == 200
 
 
 def test_config_reload_keeps_old_on_error(app_client, factory):
@@ -138,7 +106,7 @@ def test_config_reload_keeps_old_on_error(app_client, factory):
     engine.maybe_reload()
     assert engine.config_error
     assert engine.config.visit.name == "ue_test_SFX"
-    assert "Config not reloaded" in client.get("/").text
+    assert "Config not reloaded" in client.get("/api/status").json()["config_error"]
 
 
 def test_publisher_messages(factory, db, tmp_path):

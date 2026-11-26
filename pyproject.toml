@@ -15,7 +15,6 @@ dependencies = [
     "numpy>=1.26",
     "pint>=0.24",
     "python-dateutil>=2.9",
-    "python-multipart>=0.0.9",
     "ruamel-yaml>=0.18",
     "gemmi>=0.6",
 ]

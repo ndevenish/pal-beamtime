@@ -207,7 +207,7 @@ Stack:
 
 | Concern | Choice |
 |---|---|
-| Web | FastAPI, Jinja templates, htmx, server-sent events; no JS build step |
+| Web | FastAPI JSON API + React/MUI frontend (see `frontend-plan.md`; originally Jinja + htmx) |
 | Storage | SQLite (standard library `sqlite3` or SQLModel), WAL mode |
 | HTCondor | `htcondor` Python bindings; fall back to `condor_submit` / `condor_q -json` |
 | Messaging | `aio-pika`, publish only, to `amq.topic` |

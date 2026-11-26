@@ -1,0 +1,163 @@
+import Alert from "@mui/material/Alert";
+import Box from "@mui/material/Box";
+import Chip, { type ChipProps } from "@mui/material/Chip";
+import CircularProgress from "@mui/material/CircularProgress";
+import MuiLink, { type LinkProps as MuiLinkProps } from "@mui/material/Link";
+import Typography from "@mui/material/Typography";
+import type { UseQueryResult } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { Link as RouterLink } from "react-router";
+import { errorMessages, logUrl } from "../api/client";
+
+/** An in-app link styled like MUI's. */
+export function Link({ to, ...props }: { to: string } & Omit<MuiLinkProps, "href">) {
+  return <MuiLink component={RouterLink} to={to} {...props} />;
+}
+
+export function LogLink({ jobId }: { jobId: number }) {
+  return (
+    <MuiLink href={logUrl(jobId)} target="_blank" rel="noreferrer">
+      log
+    </MuiLink>
+  );
+}
+
+/** A target such as `run:12`, linked to the run page when it is a run. */
+export function TargetLink({ target }: { target: string }) {
+  return target.startsWith("run:") ? (
+    <Link to={`/runs/${target.slice(4)}`}>{target}</Link>
+  ) : (
+    <>{target}</>
+  );
+}
+
+const COLOURS: Record<string, ChipProps["color"]> = {
+  done: "success",
+  current: "success",
+  ready: "success",
+  suggested: "success",
+  confirmed: "success",
+  complete: "success",
+  failed: "error",
+  unresolvable: "error",
+  bad: "error",
+  blocked: "error",
+  none: "error",
+  stale: "warning",
+  held: "warning",
+  arriving: "warning",
+  mixed: "warning",
+  incomplete: "warning",
+  running: "info",
+  submitted: "info",
+  queued: "info",
+};
+
+/** A job/target state as a coloured chip; `label` defaults to the state. */
+export function StateChip({
+  state,
+  label,
+  title,
+}: {
+  state: string;
+  label?: ReactNode;
+  title?: string;
+}) {
+  return (
+    <Chip
+      color={COLOURS[state] ?? "default"}
+      label={label ?? state}
+      title={title}
+      sx={{ verticalAlign: "baseline" }}
+    />
+  );
+}
+
+export function PageTitle({ children, sub }: { children: ReactNode; sub?: ReactNode }) {
+  return (
+    <Box sx={{ mb: 2 }}>
+      <Typography variant="h1" sx={{ mb: sub ? 0.5 : 0 }}>
+        {children}
+      </Typography>
+      {sub && (
+        <Typography color="text.secondary" sx={{ maxWidth: "80ch" }}>
+          {sub}
+        </Typography>
+      )}
+    </Box>
+  );
+}
+
+export function SectionTitle({ children }: { children: ReactNode }) {
+  return (
+    <Typography variant="h2" sx={{ mt: 3, mb: 1 }}>
+      {children}
+    </Typography>
+  );
+}
+
+export function Muted({ children }: { children: ReactNode }) {
+  return (
+    <Typography component="span" color="text.secondary" sx={{ fontSize: "inherit" }}>
+      {children}
+    </Typography>
+  );
+}
+
+export function ErrorAlert({ error, title }: { error: unknown; title?: string }) {
+  const messages = errorMessages(error);
+  if (!messages.length) return null;
+  return (
+    <Alert severity="error" sx={{ mb: 2 }}>
+      {title && <b>{title} </b>}
+      {messages.length === 1 ? (
+        messages[0]
+      ) : (
+        <Box component="ul" sx={{ m: 0, pl: 2 }}>
+          {messages.map((m) => (
+            <li key={m}>{m}</li>
+          ))}
+        </Box>
+      )}
+    </Alert>
+  );
+}
+
+/** Render a query's data, or its loading/error state. */
+export function Loaded<T>({
+  query,
+  children,
+}: {
+  query: UseQueryResult<T>;
+  children: (data: T) => ReactNode;
+}) {
+  if (query.data !== undefined) {
+    return (
+      <>
+        {query.isError && <ErrorAlert error={query.error} title="Not refreshed:" />}
+        {children(query.data)}
+      </>
+    );
+  }
+  if (query.isError) return <ErrorAlert error={query.error} />;
+  return <CircularProgress size={24} />;
+}
+
+export function Mono({ children }: { children: ReactNode }) {
+  return (
+    <Box
+      component="pre"
+      sx={{
+        fontFamily: "monospace",
+        fontSize: 12,
+        bgcolor: "action.hover",
+        p: 1.25,
+        borderRadius: 1,
+        overflowX: "auto",
+        m: 0,
+      }}
+    >
+      {children}
+    </Box>
+  );
+}

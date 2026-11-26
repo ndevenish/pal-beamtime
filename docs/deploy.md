@@ -24,7 +24,14 @@ inside jobs:
 ```sh
 git clone <repo> /pal/data/orville/SOFTWARE/pal-beamtime
 cd /pal/data/orville/SOFTWARE/pal-beamtime && uv sync --extra rabbitmq
+cd frontend && npm ci && npm run build      # the web UI, into src/pal/web/dist/
 ```
+
+The web UI needs Node 20+ and npm registry access to build (both checked on
+the analysis machine, 2026-11). Rebuild after each `git pull` that touches
+`frontend/`; the server picks up a new build without a restart. If a build
+isn't possible on site, build it elsewhere and copy `src/pal/web/dist/` across:
+nothing at runtime needs Node.
 
 Keep `pal.yaml` in git and the SQLite database on local disk (not NFS/GPFS).
 Run the server in tmux or under supervisord:

@@ -1,0 +1,42 @@
+import { Route, Routes } from "react-router";
+import Layout from "./components/Layout";
+import Datasets from "./pages/Datasets";
+import Jobs from "./pages/Jobs";
+import NotFound from "./pages/NotFound";
+import Pending from "./pages/Pending";
+import RunDetail from "./pages/RunDetail";
+import Runs from "./pages/Runs";
+import Stale from "./pages/Stale";
+import Approaches from "./pages/config/Approaches";
+import ConfigDatasets from "./pages/config/ConfigDatasets";
+import ConfigLayout from "./pages/config/ConfigLayout";
+import History from "./pages/config/History";
+import Overview from "./pages/config/Overview";
+import Ranges from "./pages/config/Ranges";
+import Raw from "./pages/config/Raw";
+import Samples from "./pages/config/Samples";
+
+export default function App() {
+  return (
+    <Routes>
+      <Route element={<Layout />}>
+        <Route index element={<Runs />} />
+        <Route path="runs/:run" element={<RunDetail />} />
+        <Route path="pending" element={<Pending />} />
+        <Route path="datasets" element={<Datasets />} />
+        <Route path="stale" element={<Stale />} />
+        <Route path="jobs" element={<Jobs />} />
+        <Route path="config" element={<ConfigLayout />}>
+          <Route index element={<Overview />} />
+          <Route path="samples" element={<Samples />} />
+          <Route path="datasets" element={<ConfigDatasets />} />
+          <Route path="ranges/:kind" element={<Ranges />} />
+          <Route path="approaches" element={<Approaches />} />
+          <Route path="raw" element={<Raw />} />
+          <Route path="history" element={<History />} />
+        </Route>
+        <Route path="*" element={<NotFound />} />
+      </Route>
+    </Routes>
+  );
+}

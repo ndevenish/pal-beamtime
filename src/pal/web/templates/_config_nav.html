@@ -1,5 +1,0 @@
-<nav class="subnav">
-  {% for href, label in [("/config", "Overview"), ("/config/samples", "Samples"), ("/config/datasets", "Datasets"), ("/config/ranges/geometry", "Geometry"), ("/config/ranges/mask", "Mask"), ("/config/approaches", "Approaches"), ("/config/raw", "Raw YAML"), ("/config/history", "History")] %}
-  <a href="{{ href }}" class="{{ 'here' if here == href else '' }}">{{ label }}</a>
-  {% endfor %}
-</nav>

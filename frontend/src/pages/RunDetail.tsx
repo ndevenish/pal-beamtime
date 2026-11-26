@@ -1,0 +1,213 @@
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Paper from "@mui/material/Paper";
+import Table from "@mui/material/Table";
+import TableBody from "@mui/material/TableBody";
+import TableCell from "@mui/material/TableCell";
+import TableHead from "@mui/material/TableHead";
+import TableRow from "@mui/material/TableRow";
+import Typography from "@mui/material/Typography";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useParams } from "react-router";
+import { call, client } from "../api/client";
+import {
+  ErrorAlert,
+  Loaded,
+  Mono,
+  Muted,
+  PageTitle,
+  SectionTitle,
+  StateChip,
+} from "../components/common";
+import { JobTable } from "../components/JobTable";
+import { SuggestionChip } from "../components/Suggestion";
+import { useQueue } from "../components/useQueue";
+import { fmtTime } from "../format";
+import { useWho } from "../who";
+
+export default function RunDetail() {
+  const run = Number(useParams().run);
+  const detail = useQuery({
+    queryKey: ["run", run],
+    queryFn: () => call(client.GET("/api/runs/{run}", { params: { path: { run } } })),
+    refetchInterval: 5000,
+  });
+  const { queue, error, dialog } = useQueue();
+  const { who } = useWho();
+  const queryClient = useQueryClient();
+  const assign = useMutation({
+    mutationFn: (sample: string) =>
+      call(client.POST("/api/annotate", { body: { runs: String(run), sample, who } })),
+    onSuccess: () => queryClient.invalidateQueries(),
+  });
+
+  return (
+    <Loaded query={detail}>
+      {(d) => {
+        const r = d.run;
+        const target = `run:${r.run}`;
+        const latestChar = d.characterise_jobs[0];
+        return (
+          <>
+            <PageTitle>Run {r.run}</PageTitle>
+            <ErrorAlert error={error ?? assign.error} />
+            <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
+              <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center", mb: 1 }}>
+                {r.ready_at ? (
+                  <StateChip state="ready" label={`ready ${fmtTime(r.ready_at)}`} />
+                ) : (
+                  <StateChip state="arriving" />
+                )}
+                {r.confirmed_at && (
+                  <StateChip
+                    state="confirmed"
+                    label={`confirmed ${fmtTime(r.confirmed_at)} by ${r.confirmed_by ?? "?"}`}
+                  />
+                )}
+                {r.bad && <StateChip state="bad" label="marked bad" />}
+                <StateChip state={d.integrate.status} label={`integrate: ${d.integrate.status}`} />
+                <Muted>{d.integrate.detail}</Muted>
+              </Box>
+              <Typography sx={{ mb: 1 }}>
+                Sample <b>{r.sample ?? "—"}</b> · chip <b>{r.chip ?? "—"}</b> · condition{" "}
+                <b>{r.condition ?? "—"}</b> · tags {r.tags.join(", ") || "—"}
+                {r.notes && ` · ${r.notes}`}
+              </Typography>
+              {d.problems.length > 0 && (
+                <Typography sx={{ mb: 1 }}>
+                  <StateChip state="failed" label="cannot process" /> {d.problems.join("; ")}
+                </Typography>
+              )}
+              {d.plan && (
+                <Button
+                  variant="outlined"
+                  onClick={() => queue({ kind: "resubmit", stage: "integrate", targets: [target] })}
+                >
+                  Queue integrate with current inputs
+                </Button>
+              )}
+            </Paper>
+
+            {(d.characterise_jobs.length > 0 || (d.characterise_enabled && !r.sample)) && (
+              <>
+                <SectionTitle>Characterise</SectionTitle>
+                <Box
+                  sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap", mb: 1 }}
+                >
+                  {d.suggestion ? (
+                    <>
+                      <SuggestionChip suggestion={d.suggestion} />
+                      <Muted>{d.suggestion.summary}</Muted>
+                    </>
+                  ) : latestChar ? (
+                    <>
+                      <StateChip state={latestChar.state} />
+                      <Muted>{latestChar.message ?? ""}</Muted>
+                    </>
+                  ) : (
+                    <Muted>Not characterised yet.</Muted>
+                  )}
+                  {d.suggestion?.sample && !r.sample && (
+                    <Button variant="outlined" onClick={() => assign.mutate(d.suggestion!.sample!)}>
+                      Use {d.suggestion.sample}
+                    </Button>
+                  )}
+                  {d.can_characterise && (
+                    <Button
+                      variant="outlined"
+                      onClick={() =>
+                        queue({ kind: "resubmit", stage: "characterise", targets: [target] })
+                      }
+                    >
+                      Queue characterise
+                    </Button>
+                  )}
+                </Box>
+                <JobTable jobs={d.characterise_jobs} />
+              </>
+            )}
+
+            <SectionTitle>Files</SectionTitle>
+            <Box sx={{ overflowX: "auto" }}>
+              <Table>
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Path</TableCell>
+                    <TableCell>Detector</TableCell>
+                    <TableCell align="right">Size</TableCell>
+                    <TableCell>Last change</TableCell>
+                    <TableCell>Ready</TableCell>
+                    <TableCell align="right">Frames</TableCell>
+                    <TableCell>Check</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {d.files.map((f) => (
+                    <TableRow key={f.path}>
+                      <TableCell>{f.path}</TableCell>
+                      <TableCell>{f.detector}</TableCell>
+                      <TableCell align="right">{f.size.toLocaleString()}</TableCell>
+                      <TableCell>{fmtTime(f.last_change)}</TableCell>
+                      <TableCell>{fmtTime(f.ready_at)}</TableCell>
+                      <TableCell align="right">
+                        {f.n_frames ?? ""}
+                        {f.expected_frames ? ` / ${f.expected_frames}` : ""}
+                      </TableCell>
+                      <TableCell>
+                        <Muted>{f.check_error ?? ""}</Muted>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </Box>
+
+            {d.context && (
+              <>
+                <SectionTitle>Resolved parameters</SectionTitle>
+                <Mono>{JSON.stringify(d.context, null, 2)}</Mono>
+              </>
+            )}
+
+            <SectionTitle>Integrate jobs</SectionTitle>
+            <JobTable jobs={d.jobs} showStats />
+
+            <SectionTitle>Annotation history</SectionTitle>
+            <Table>
+              <TableHead>
+                <TableRow>
+                  <TableCell>When</TableCell>
+                  <TableCell>Who</TableCell>
+                  <TableCell>Field</TableCell>
+                  <TableCell>Old</TableCell>
+                  <TableCell>New</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {d.log.map((l, i) => (
+                  <TableRow key={i}>
+                    <TableCell>{fmtTime(l.at)}</TableCell>
+                    <TableCell>{l.who ?? ""}</TableCell>
+                    <TableCell>{l.field}</TableCell>
+                    <TableCell>
+                      <Muted>{l.old ?? ""}</Muted>
+                    </TableCell>
+                    <TableCell>{l.new ?? ""}</TableCell>
+                  </TableRow>
+                ))}
+                {!d.log.length && (
+                  <TableRow>
+                    <TableCell colSpan={5}>
+                      <Muted>None</Muted>
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+            {dialog}
+          </>
+        );
+      }}
+    </Loaded>
+  );
+}
