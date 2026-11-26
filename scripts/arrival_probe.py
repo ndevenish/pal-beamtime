@@ -1,4 +1,10 @@
-#!/usr/bin/env python
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["h5py>=3.10", "numpy>=1.26"]
+# [tool.uv]
+# no-build = true  # older wheels rather than source builds on old-glibc hosts
+# ///
 """Watch for new data files and compare ways of telling when they're complete.
 
 pal currently calls a file complete when its size and mtime haven't changed for
@@ -45,12 +51,17 @@ Commands:
                       writer appending frames) to test the probes. h5write
                       uses h5py, so its layout differs from the real writer.
 
-Needs only the standard library, numpy and h5py. On the PAL host:
+Needs only the standard library, numpy and h5py, declared inline (PEP 723),
+so it runs standalone with:
 
-  PY=/pal/data/dls/ue_261126_SFX/software/pixi/envs/pal-python/bin/python
-  $PY scripts/arrival_probe.py watch /pal/data/dls/ue_261126_SFX/raw_data \\
+  uv run scripts/arrival_probe.py watch /pal/data/dls/ue_261126_SFX/raw_data \\
       --log arrival.jsonl
-  $PY scripts/arrival_probe.py summarise arrival.jsonl
+  uv run scripts/arrival_probe.py summarise arrival.jsonl
+
+`no-build` makes uv choose wheels only, so on an old-glibc host (the PAL
+machine, CentOS 7) it picks older numpy/h5py releases instead of trying to
+compile. That host's `env` is too old for the `-S` shebang, so use
+`uv run scripts/arrival_probe.py` rather than running the file directly.
 
 Files are opened read-only, without HDF5 file locking.
 """
