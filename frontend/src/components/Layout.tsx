@@ -85,13 +85,13 @@ export default function Layout() {
             ))}
           </Box>
           <Box sx={{ flexGrow: 1 }} />
+          <WhoField />
           {s && (
             <Typography variant="body2" color="text.secondary">
               backend: {s.backend} · {s.active_jobs} active · scan{" "}
               {ago(v?.last_scan, v?.now) || "not yet"}
             </Typography>
           )}
-          <WhoField />
         </Toolbar>
       </AppBar>
       <Box component="main" sx={{ p: 2, pb: 8, maxWidth: 1600 }}>
