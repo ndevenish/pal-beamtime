@@ -16,6 +16,10 @@ from .db import Database
 DEFAULT_CONFIG = "pal.yaml"
 
 
+# Vite's default dev server port, for `pal serve --dev`
+DEFAULT_VITE_URL = "http://127.0.0.1:5173"
+
+
 def _config_option(f):
     return click.option(
         "-c",
@@ -89,18 +93,35 @@ def check(config_path: Path) -> None:
     help="Restart when pal's Python code changes (development; local jobs are "
     "marked failed on each restart).",
 )
+@click.option(
+    "--dev",
+    is_flag=True,
+    help="Pass the web interface through from the Vite dev server (`npm run dev` "
+    "in frontend/) instead of serving the build, hot reload included.",
+)
+@click.option(
+    "--vite-url",
+    envvar="PAL_VITE_URL",
+    default=DEFAULT_VITE_URL,
+    show_default=True,
+    help="Where the Vite dev server is, for --dev.",
+)
 def serve(
     config_path: Path,
     host: str | None,
     port: int | None,
     backend: str | None,
     reload: bool,
+    dev: bool,
+    vite_url: str,
 ) -> None:
     """Run the web UI with the watcher and scheduler in the background."""
     import uvicorn
 
     from .jobs import make_backend
     from .web.app import RELOAD_ENV, create_app
+
+    vite = vite_url if dev else None
 
     config, _ = _load(config_path)
     host = host or config.server.host
@@ -112,6 +133,7 @@ def serve(
                 "config": str(Path(config_path).resolve()),
                 "backend": backend,
                 "log_level": logging.getLogger().level,
+                "vite_url": vite,
             }
         )
         uvicorn.run(
@@ -127,7 +149,7 @@ def serve(
     if backend:
         config.backend.kind = backend  # type: ignore[assignment]
         be = make_backend(config)
-    app = create_app(config_path, backend=be)
+    app = create_app(config_path, backend=be, vite_url=vite)
     uvicorn.run(app, host=host, port=port)
 
 

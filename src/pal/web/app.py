@@ -12,7 +12,8 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+import httpx
+from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse
 
 from .. import dcserver
@@ -25,6 +26,7 @@ from ..publish import Publisher
 from ..scheduler import Scheduler
 from ..watcher import Watcher
 from . import api
+from .devproxy import ViteProxy
 
 logger = logging.getLogger(__name__)
 HERE = Path(__file__).parent
@@ -218,7 +220,9 @@ def app_from_env() -> FastAPI:
         config = load_config(Path(options["config"]))
         config.backend.kind = options["backend"]  # type: ignore[assignment]
         backend = make_backend(config)
-    return create_app(Path(options["config"]), backend=backend)
+    return create_app(
+        Path(options["config"]), backend=backend, vite_url=options.get("vite_url")
+    )
 
 
 def create_app(
@@ -226,16 +230,25 @@ def create_app(
     backend: Backend | None = None,
     background: bool = True,
     frontend_dist: Path | None = None,
+    vite_url: str | None = None,
+    vite_transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
+    """With `vite_url` (`pal serve --dev`), the frontend comes from the Vite dev
+    server instead of the build in `frontend_dist`."""
     engine = Engine(config_path, backend, background)
     dist = (frontend_dist or FRONTEND_DIST).resolve()
-    engine.frontend_dist = dist
+    vite = ViteProxy(vite_url, vite_transport) if vite_url else None
+    if not vite:
+        # Dev pages have no build id, so only report one for the build
+        engine.frontend_dist = dist
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         engine.start()
         yield
         engine.stop()
+        if vite:
+            await vite.aclose()
 
     app = FastAPI(title="pal", lifespan=lifespan)
     app.state.engine = engine
@@ -248,6 +261,26 @@ def create_app(
             dcserver.build_expeye_router(lambda: engine.config), prefix="/expeye"
         )
     app.include_router(api.build_router(engine))
+
+    if vite:
+        proxy = vite
+
+        @app.api_route(
+            "/{path:path}",
+            methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            include_in_schema=False,
+        )
+        async def frontend_dev(path: str, request: Request):
+            if path.startswith(SERVER_PREFIXES):
+                raise HTTPException(404)
+            return await proxy.http(request, path)
+
+        # Vite's hot-reload channel
+        @app.websocket("/{path:path}")
+        async def frontend_dev_ws(websocket: WebSocket, path: str):
+            await proxy.websocket(websocket, path)
+
+        return app
 
     # The frontend: built files, and index.html for every client-side route.
     # Looked up per request, so a build while the server runs is picked up.

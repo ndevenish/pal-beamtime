@@ -17,6 +17,8 @@ dependencies = [
     "python-dateutil>=2.9",
     "ruamel-yaml>=0.18",
     "gemmi>=0.6",
+    "httpx>=0.27",
+    "websockets>=13",
 ]
 
 [project.optional-dependencies]
@@ -28,7 +30,6 @@ pal = "pal.cli:main"
 [dependency-groups]
 dev = [
     "pytest>=8",
-    "httpx>=0.27",
     "ruff>=0.6",
     "mypy>=1.11",
     "types-PyYAML",

@@ -23,12 +23,13 @@ served by `pal serve`. Without a build, `pal serve` still runs (and the CLI and
 To work on the UI, run both halves with reloading:
 
 ```sh
-uv run pal -v serve --reload -c /tmp/paldemo/pal.yaml --backend dry-run   # restarts on Python changes
-cd frontend && npm run dev                                                 # http://127.0.0.1:9401
+uv run pal -v serve --reload --dev -c /tmp/paldemo/pal.yaml --backend dry-run   # http://127.0.0.1:8000
+cd frontend && npm run dev                                                       # Vite on :5173, behind pal
 ```
 
-Vite updates the page as you edit `frontend/src/` and proxies `/api` to port
-8000. When the Python side restarts, open pages refetch their data. After
+With `--dev`, `pal serve` passes the pages through from Vite instead of serving
+the build, so you use the same address as in production, and Vite updates the
+page as you edit `frontend/src/` (its hot-reload WebSocket is relayed too). When the Python side restarts, open pages refetch their data. After
 changing `src/pal/web/api.py`, run `npm run gen:api` to update the TypeScript
 types.
 
