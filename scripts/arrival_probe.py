@@ -42,7 +42,8 @@ Commands:
   summarise LOG       per-file report from a watch log
   simulate SRC DEST   write DEST from an existing SRC the way a transfer might
                       (copy, preallocated copy, write-then-rename, or HDF5
-                      writer appending frames) to test the probes
+                      writer appending frames) to test the probes. h5write
+                      uses h5py, so its layout differs from the real writer.
 
 Needs only the standard library, numpy and h5py. On the PAL host:
 
