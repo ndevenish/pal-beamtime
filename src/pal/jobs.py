@@ -219,7 +219,11 @@ class CondorBackend:
             "output": "job.log",
             "error": "job.log",
             "log": "condor.log",
-            "getenv": "True",
+            # Not the server's environment: it is whatever shell started pal,
+            # with its own modules loaded (and SHELL), which then makes
+            # `module load` in software.setup a no-op or the wrong init.
+            # The job sets up everything it needs via software.setup.
+            "getenv": "False",
             "request_cpus": str(cpus),
             "request_memory": self.config.memory_for(job["stage"]),
             "batch_name": f"pal-{job['stage']}-{re.sub(r'[^A-Za-z0-9_.-]', '_', name)}",

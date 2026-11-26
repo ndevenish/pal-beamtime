@@ -62,4 +62,20 @@ def test_submit_writes_stage_memory(factory, tmp_path, monkeypatch):
         workdir = tmp_path / stage
         workdir.mkdir()
         backend.submit({"stage": stage, "target": "run:1"}, workdir)
-        assert f"request_memory = {expected}\n" in (workdir / "job.sub").read_text()
+        sub = (workdir / "job.sub").read_text()
+        assert f"request_memory = {expected}\n" in sub
+        # Jobs don't inherit the server's shell environment
+        assert "getenv = False\n" in sub
+
+
+def test_extra_overrides_getenv(factory, tmp_path, monkeypatch):
+    _with_condor(factory, extra={"getenv": "True"})
+    backend = CondorBackend(factory.load())
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda args, **kw: subprocess.CompletedProcess(args, 0, stdout="7.0\n"),
+    )
+    backend.submit({"stage": "integrate", "target": "run:1"}, tmp_path)
+    sub = (tmp_path / "job.sub").read_text()
+    assert "getenv = True\n" in sub and "getenv = False" not in sub
