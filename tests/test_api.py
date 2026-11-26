@@ -1,0 +1,366 @@
+"""The JSON API the frontend uses."""
+
+import pytest
+from conftest import FakeBackend
+from fastapi.testclient import TestClient
+
+from pal.web.app import create_app
+
+
+@pytest.fixture
+def app_client(factory, clock):
+    factory.add_run(1, jungfrau=True)
+    factory.add_run(2)
+    factory.add_run(3)
+    app = create_app(factory.path, backend=FakeBackend(), background=False)
+    engine = app.state.engine
+    engine.watcher.clock = clock
+    engine.watcher.scan()
+    clock.advance(20)
+    engine.watcher.scan()
+    with TestClient(app) as client:
+        yield client, engine
+
+
+def _base(engine) -> str:
+    return engine.editor.read()[1]
+
+
+def test_status_and_runs(app_client):
+    client, _ = app_client
+    status = client.get("/api/status").json()
+    assert status["ready"] == 2 and status["visit"] == "ue_test_SFX"
+    runs = client.get("/api/runs").json()
+    assert [r["run"] for r in runs] == [3, 2, 1]
+    first = runs[-1]
+    assert first["detectors"] == {"rayonix": 1, "jungfrau": 1}
+    assert first["tags"] == [] and first["bad"] is False and first["job"] is None
+
+
+def test_annotate_and_confirm(app_client):
+    client, engine = app_client
+    pending = client.get("/api/pending").json()
+    assert [i["run"]["run"] for i in pending["items"]] == [1, 2]
+    assert "no sample assigned" in pending["items"][0]["problems"][0]
+    assert pending["arriving"] == [3]
+
+    # Confirming without a sample is refused
+    r = client.post("/api/confirm", json={"runs": [1, 2]}).json()
+    assert r == {"confirmed": [], "refused": [1, 2]}
+
+    r = client.post(
+        "/api/annotate",
+        json={
+            "runs": "1-2",
+            "sample": "cld",
+            "condition": "A",
+            "tags": ["x", " "],
+            "who": "tester",
+        },
+    )
+    assert r.json() == {"runs": [1, 2]}
+    assert engine.db.run(1)["tags"] == ["x"]
+    assert engine.db.annotation_log(1)[0]["who"] == "tester"
+    item = client.get("/api/pending").json()["items"][0]
+    assert item["plan"]["sample"]["key"] == "cld" and item["plan"]["n_images"] == 1
+
+    r = client.post("/api/confirm", json={"range": "1-2", "who": "tester"}).json()
+    assert r["confirmed"] == [1, 2]
+    assert engine.db.run(1)["confirmed_by"] == "tester"
+
+    client.post("/api/annotate", json={"runs": "1", "clear": ["tags", "condition"]})
+    assert engine.db.run(1)["tags"] == [] and engine.db.run(1)["condition"] is None
+    client.post("/api/unconfirm", json={"runs": "2"})
+    assert engine.db.run(2)["confirmed_at"] is None
+    client.post("/api/bad", json={"runs": "2", "bad": True})
+    assert engine.db.run(2)["bad"]
+    assert client.get("/api/pending").json()["items"] == []
+
+
+def test_annotate_errors(app_client):
+    client, _ = app_client
+    r = client.post("/api/annotate", json={"runs": "1", "sample": "zzz"})
+    assert r.status_code == 400 and "Unknown sample" in r.json()["detail"][0]
+    assert (
+        client.post("/api/annotate", json={"runs": "x", "chip": "a"}).status_code == 400
+    )
+    assert client.post("/api/annotate", json={"runs": "1"}).status_code == 400
+
+
+def test_full_cycle(app_client):
+    client, engine = app_client
+    client.post(
+        "/api/annotate", json={"runs": "1-2", "sample": "cld", "condition": "A"}
+    )
+    client.post("/api/confirm", json={"runs": [1, 2]})
+    for _ in range(5):
+        engine.scheduler.tick()
+
+    run = client.get("/api/runs/1").json()
+    assert run["integrate"]["status"] == "current"
+    assert run["plan"]["approach"] and run["context"]["sample"]["key"] == "cld"
+    assert run["jobs"][0]["state"] == "done" and run["files"]
+    assert client.get("/api/runs/99").status_code == 404
+
+    datasets = {d["name"]: d for d in client.get("/api/datasets").json()}
+    cld_a = datasets["cld_a"]
+    assert cld_a["complete"] and cld_a["members"] == [1, 2]
+    downstream = cld_a["products"][0]["downstream"]
+    assert downstream["status"] == "current"
+    assert downstream["latest_job"]["stats"]["r_free"] == pytest.approx(0.2412)
+
+    jobs = client.get("/api/jobs").json()
+    assert {j["stage"] for j in jobs} >= {"integrate", "reduce"}
+    assert client.get("/api/jobs?state=active").json() == []
+    assert client.get("/api/jobs?stage=reduce").json()[0]["stage"] == "reduce"
+    job_id = jobs[-1]["id"]
+    log = client.get(f"/api/jobs/{job_id}/log")
+    assert log.status_code == 200 and log.headers["content-type"].startswith("text/")
+
+    # Already current: resubmit and reduce do nothing new
+    out = client.post(
+        "/api/resubmit", json={"stage": "integrate", "targets": ["run:1"]}
+    ).json()
+    assert out["stage"] == "integrate" and "run:1" in out["outcome"]
+    assert client.post("/api/datasets/cld_a/reduce", json={}).status_code == 200
+    assert client.post("/api/datasets/nope/reduce", json={}).status_code == 404
+
+
+def test_stale_and_reprocess(app_client):
+    client, engine = app_client
+    client.post(
+        "/api/annotate", json={"runs": "1-2", "sample": "cld", "condition": "A"}
+    )
+    client.post("/api/confirm", json={"runs": [1, 2]})
+    for _ in range(5):
+        engine.scheduler.tick()
+    assert client.get("/api/stale").json()["stages"]["integrate"] == []
+
+    client.post("/api/annotate", json={"runs": "1-2", "chip": "c2"})
+    engine.db.annotate([1, 2], {"sample": "ctxm"})
+    engine.invalidate()
+    stale = client.get("/api/stale").json()
+    assert [s["target"] for s in stale["stages"]["integrate"]] == ["run:1", "run:2"]
+    assert stale["approaches"][0]["current"]
+
+    r = client.post("/api/reprocess", json={"stage": "integrate", "targets": []})
+    assert r.json()["outcome"] == {}
+    r = client.post(
+        "/api/reprocess", json={"stage": "integrate", "targets": ["run:1"], "who": "t"}
+    )
+    assert list(r.json()["outcome"]) == ["run:1"]
+    queued = client.get("/api/jobs?state=active").json()
+    assert [j["target"] for j in queued] == ["run:1"]
+    assert queued[0]["requested_by"] == "t"
+    cancelled = client.post(f"/api/jobs/{queued[0]['id']}/cancel").json()
+    assert cancelled["state"] == "cancelled"
+    assert client.post("/api/reprocess", json={"stage": "bogus"}).status_code == 400
+
+
+def test_config_overview_and_pages(app_client):
+    client, _ = app_client
+    overview = client.get("/api/config").json()
+    assert {s["key"] for s in overview["samples"]} == {"cld", "ctxm"}
+    assert overview["features"]["backend"] == "dry-run"
+    assert any(a["current"] for a in overview["approaches"])
+    for page in [
+        "/api/config/samples",
+        "/api/config/datasets",
+        "/api/config/ranges/geometry",
+        "/api/config/ranges/mask",
+        "/api/config/approaches",
+        "/api/config/raw",
+        "/api/config/history",
+    ]:
+        assert client.get(page).status_code == 200, page
+    assert client.get("/api/config/ranges/other").status_code == 422
+
+
+def test_add_sample_preview_and_commit(app_client):
+    client, engine = app_client
+    body = {
+        "base_hash": _base(engine),
+        "key": "lyso",
+        "name": "Lysozyme",
+        "space_group": "P43212",
+        "unit_cell": "79.1 79.1 38.0 90 90 90",
+    }
+    preview = client.post("/api/config/samples/preview", json=body).json()
+    assert preview["message"] == "Add sample lyso"
+    assert any(line.startswith("+  lyso:") for line in preview["diff"])
+    assert preview["impact"]["empty"]
+    assert "lyso" not in engine.config.samples  # previewing writes nothing
+
+    r = client.post(
+        "/api/config/commit",
+        json={
+            "new_text": preview["new_text"],
+            "base_hash": preview["base_hash"],
+            "message": preview["message"],
+            "who": "alice",
+        },
+    )
+    assert r.status_code == 200 and r.json()["new_hash"] == _base(engine)
+    assert "lyso" in engine.config.samples
+    history = client.get("/api/config/history").json()
+    assert history[0]["who"] == "alice" and history[0]["message"] == "Add sample lyso"
+
+    bad = client.post(
+        "/api/config/samples/preview",
+        json={**body, "base_hash": _base(engine), "key": "l2", "unit_cell": "79 80 38"},
+    )
+    assert bad.status_code == 400 and "needs a = b" in " ".join(bad.json()["detail"])
+
+
+def test_sample_in_use_cannot_be_deleted_or_renamed(app_client):
+    client, engine = app_client
+    engine.db.annotate([1], {"sample": "ctxm"})
+    r = client.post(
+        "/api/config/samples/delete/preview",
+        json={"base_hash": _base(engine), "key": "ctxm"},
+    )
+    assert r.status_code == 400 and "in use" in r.json()["detail"][0]
+    r = client.post(
+        "/api/config/samples/preview",
+        json={
+            "base_hash": _base(engine),
+            "original": "ctxm",
+            "key": "ctxm2",
+            "name": "x",
+            "space_group": "P212121",
+            "unit_cell": "44.9 45.4 117.6",
+        },
+    )
+    assert r.status_code == 400 and "be renamed" in r.json()["detail"][0]
+
+
+def test_dataset_match_and_preview(app_client):
+    client, engine = app_client
+    engine.db.annotate([1, 2], {"sample": "cld", "condition": "B"})
+    engine.db.confirm([1], "t")
+    m = client.post(
+        "/api/config/datasets/match", json={"sample": "cld", "condition": "B"}
+    ).json()
+    assert m["match"] == {"n": 2, "n_confirmed": 1, "runs": "1-2", "unconfirmed": "2"}
+    assert client.post("/api/config/datasets/match", json={}).json()["everything"]
+    assert client.post("/api/config/datasets/match", json={"runs": "x"}).json()["error"]
+
+    preview = client.post(
+        "/api/config/datasets/preview",
+        json={
+            "base_hash": _base(engine),
+            "name": "cld_b2",
+            "sample": "cld",
+            "condition": "B",
+            "runs": "1-",
+        },
+    ).json()
+    assert preview["impact"]["added"]["reduce"] == ["dataset:cld_b2"]
+    page = client.get("/api/config/datasets").json()
+    assert page["known"]["conditions"] == ["B"]
+    delete = client.post(
+        "/api/config/datasets/delete/preview",
+        json={"base_hash": _base(engine), "key": "cld_a"},
+    ).json()
+    assert delete["impact"]["removed"]["reduce"] == ["dataset:cld_a"]
+
+
+def test_geometry_split_and_conflict(app_client, factory):
+    client, engine = app_client
+    geom = factory.root / "g.expt"
+    geom.write_text("{}")
+    preview = client.post(
+        "/api/config/ranges/geometry/split/preview",
+        json={"base_hash": _base(engine), "start": 1, "path": str(geom)},
+    ).json()
+    assert any(line.startswith("+") and "1-:" in line for line in preview["diff"])
+    # Someone edits the file by hand before the save
+    factory.path.write_text(factory.path.read_text() + "\n")
+    r = client.post(
+        "/api/config/commit",
+        json={"new_text": preview["new_text"], "base_hash": preview["base_hash"]},
+    )
+    assert r.status_code == 409 and "changed since the preview" in r.json()["detail"][0]
+    assert engine.config.geometry == {}
+    # A stale base hash is refused when previewing too
+    r = client.post(
+        "/api/config/ranges/geometry/preview",
+        json={"base_hash": preview["base_hash"], "rows": [["1-", str(geom)]]},
+    )
+    assert r.status_code == 409
+    r = client.post(
+        "/api/config/ranges/geometry/preview",
+        json={"base_hash": _base(engine), "rows": [["1-", str(geom)], ["", ""]]},
+    )
+    assert r.status_code == 200
+    page = client.get("/api/config/ranges/geometry").json()
+    assert page["last_run"] == 3 and page["rows"] == []
+
+
+def test_approach_new_and_current(app_client):
+    client, engine = app_client
+    preview = client.post(
+        "/api/config/approaches/preview",
+        json={
+            "base_hash": _base(engine),
+            "stage": "integrate",
+            "name": "tuned-v2",
+            "extends": "default-v1",
+            "params": "extra_args: [min_spot_size=3]",
+            "make_current": True,
+        },
+    ).json()
+    client.post(
+        "/api/config/commit",
+        json={"new_text": preview["new_text"], "base_hash": preview["base_hash"]},
+    )
+    assert engine.config.approaches["integrate"].current == "tuned-v2"
+    stages = {
+        s["stage"]: s for s in client.get("/api/config/approaches").json()["stages"]
+    }
+    tuned = next(i for i in stages["integrate"]["items"] if i["name"] == "tuned-v2")
+    assert tuned["in_file"] and tuned["extends"] == "default-v1"
+
+    bad = client.post(
+        "/api/config/approaches/preview",
+        json={
+            "base_hash": _base(engine),
+            "stage": "integrate",
+            "name": "x",
+            "extends": "default-v1",
+            "params": "- a",
+        },
+    )
+    assert bad.status_code == 400 and "mapping" in bad.json()["detail"][0]
+    r = client.post(
+        "/api/config/approaches/current/preview",
+        json={"base_hash": _base(engine), "stage": "integrate", "name": "default-v1"},
+    )
+    assert r.status_code == 200
+    r = client.post(
+        "/api/config/approaches/delete/preview",
+        json={"base_hash": _base(engine), "stage": "integrate", "name": "tuned-v2"},
+    )
+    assert r.status_code == 400 and "current" in r.json()["detail"][0]
+
+
+def test_raw_editor(app_client):
+    client, engine = app_client
+    raw = client.get("/api/config/raw").json()
+    bad = client.post(
+        "/api/config/raw/preview",
+        json={
+            "base_hash": raw["base_hash"],
+            "text": raw["text"].replace("ue_test_SFX", ""),
+        },
+    )
+    assert bad.status_code == 400
+    preview = client.post(
+        "/api/config/raw/preview",
+        json={
+            "base_hash": raw["base_hash"],
+            "text": raw["text"] + "# note\n",
+            "message": "note",
+        },
+    ).json()
+    assert preview["impact"]["empty"] and not preview["unchanged"]

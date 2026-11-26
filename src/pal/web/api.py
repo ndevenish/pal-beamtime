@@ -1,0 +1,1462 @@
+"""The JSON API that the React frontend uses.
+
+Every response has a pydantic model so the OpenAPI schema (and the TypeScript
+types generated from it in `frontend/src/api/schema.d.ts`) describes it.
+Handlers only read state and call the same database, scheduler and config
+editor functions as the CLI; nothing here decides anything about processing.
+
+Config edits are two requests: a `.../preview` endpoint builds the change and
+returns a `Preview` (diff, effect on results, and the base hash it was built
+against), and `/api/config/commit` writes it if the file hasn't changed since.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, Literal
+
+import yaml
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from ..approaches import BUILTIN_APPROACHES
+from ..config import STAGES, DatasetRule
+from ..config_edit import (
+    ConflictError,
+    Edit,
+    EditError,
+    Impact,
+    Proposal,
+    approach_usage,
+    delete_approach,
+    delete_entry,
+    load_doc,
+    sample_usage,
+    set_approach,
+    set_current_approach,
+    set_dataset,
+    set_range_table,
+    set_sample,
+    split_list,
+    split_ranges,
+)
+from ..crystal import check_symmetry
+from ..db import ACTIVE_STATES
+from ..jobs import log_tail
+from ..pipeline import (
+    Suggestion,
+    TargetState,
+    Unresolvable,
+    dataset_status,
+    dataset_target,
+    plan_characterise,
+    plan_integrate,
+    plan_reduce,
+    product_target,
+    suggest_sample,
+    target_state,
+)
+from ..ranges import RangeMap, compress_runs, expand_closed
+
+if TYPE_CHECKING:
+    from .app import Engine
+
+JOB_STAGES = ("characterise", "integrate", "reduce", "downstream")
+STALE_STAGES = ("integrate", "reduce", "downstream")
+
+
+# Models
+
+
+class Row(BaseModel):
+    """Built from a database row: unknown columns are ignored."""
+
+    model_config = ConfigDict(extra="ignore")
+
+
+class Job(Row):
+    id: int
+    stage: str
+    target: str
+    approach: str
+    fingerprint: str
+    input_hash: str
+    workdir: str
+    state: str
+    backend: str | None = None
+    backend_id: str | None = None
+    created_at: float
+    submitted_at: float | None = None
+    finished_at: float | None = None
+    exit_code: int | None = None
+    message: str | None = None
+    stats: dict[str, Any] | None = None
+    inputs: dict[str, Any] = {}
+    requested_by: str | None = None
+
+
+class Run(Row):
+    run: int
+    first_seen: float
+    ready_at: float | None = None
+    n_frames: int | None = None
+    confirmed_at: float | None = None
+    confirmed_by: str | None = None
+    bad: bool = False
+    sample: str | None = None
+    chip: str | None = None
+    condition: str | None = None
+    tags: list[str] = []
+    notes: str | None = None
+
+
+class RunSummary(Run):
+    job: Job | None = None
+    detectors: dict[str, int] = {}
+
+
+class FileInfo(Row):
+    path: str
+    detector: str
+    size: int
+    last_change: float
+    ready_at: float | None = None
+    n_frames: int | None = None
+    expected_frames: int | None = None
+    check_error: str | None = None
+
+
+class LogEntry(Row):
+    at: float
+    who: str | None = None
+    field: str
+    old: str | None = None
+    new: str | None = None
+
+
+class SuggestionOut(BaseModel):
+    sample: str | None
+    verdict: Literal["suggested", "mixed", "none", "no_hits"]
+    summary: str
+    rates: list[tuple[str, float]]
+
+
+class TargetStateOut(BaseModel):
+    stage: str
+    target: str
+    status: Literal["current", "stale", "running", "failed", "never", "unresolvable"]
+    detail: str
+    latest_job: Job | None
+
+
+class SampleRef(BaseModel):
+    key: str
+    name: str
+    space_group: str
+    unit_cell: list[float]
+
+
+class PlanSummary(BaseModel):
+    """What a run would be integrated with."""
+
+    approach: str
+    sample: SampleRef
+    geometry: str | None
+    mask: str | None
+    n_images: int
+    make_nxs: bool
+
+
+class Status(BaseModel):
+    visit: str
+    backend: str
+    max_in_flight: int
+    runs: int
+    ready: int
+    confirmed: int
+    active_jobs: int
+    last_scan: float | None
+    last_tick: float | None
+    config_error: str | None
+    loop_error: str | None
+    now: float
+
+
+class RunDetail(BaseModel):
+    run: Run
+    integrate: TargetStateOut
+    plan: PlanSummary | None
+    context: dict[str, Any] | None
+    problems: list[str]
+    files: list[FileInfo]
+    jobs: list[Job]
+    characterise_enabled: bool
+    characterise_jobs: list[Job]
+    suggestion: SuggestionOut | None
+    can_characterise: bool
+    log: list[LogEntry]
+
+
+class CharacteriseInfo(BaseModel):
+    enabled: bool
+    max_images: int
+    candidates: list[str]
+    index_without_cell: bool
+
+
+class PendingItem(BaseModel):
+    run: Run
+    characterise_job: Job | None
+    suggestion: SuggestionOut | None
+    plan: PlanSummary | None
+    problems: list[str]
+
+
+class Pending(BaseModel):
+    items: list[PendingItem]
+    arriving: list[int]
+    characterise: CharacteriseInfo
+
+
+class ProductRow(BaseModel):
+    label: str
+    path: str
+    stats: dict[str, Any]
+    downstream: TargetStateOut
+
+
+class DatasetOut(BaseModel):
+    name: str
+    rule: dict[str, Any]
+    members: list[int]
+    complete: bool
+    missing: dict[int, str]
+    reduce: TargetStateOut
+    reduce_jobs: list[Job]
+    latest_done: Job | None
+    products: list[ProductRow]
+
+
+class CurrentApproach(BaseModel):
+    stage: str
+    current: str
+    fingerprint: str
+
+
+class Stale(BaseModel):
+    approaches: list[CurrentApproach]
+    max_in_flight: int
+    stages: dict[str, list[TargetStateOut]]
+
+
+class Outcome(BaseModel):
+    stage: str
+    outcome: dict[str, str]
+
+
+class Annotated(BaseModel):
+    runs: list[int]
+
+
+class Confirmed(BaseModel):
+    confirmed: list[int]
+    refused: list[int]
+
+
+class Applied(BaseModel):
+    applied: dict[str, list[int]]
+
+
+# Requests
+
+
+class WhoBody(BaseModel):
+    who: str = ""
+
+
+class AnnotateBody(WhoBody):
+    runs: str = Field(description="Run ranges, e.g. '2362-2387, 2400'")
+    sample: str | None = None
+    chip: str | None = None
+    condition: str | None = None
+    tags: list[str] | None = None
+    notes: str | None = None
+    clear: list[Literal["sample", "chip", "condition", "tags", "notes"]] = []
+
+
+class ConfirmBody(WhoBody):
+    runs: list[int] = []
+    range: str | None = None
+
+
+class RunsBody(BaseModel):
+    runs: str
+
+
+class BadBody(RunsBody):
+    bad: bool = True
+
+
+class TargetsBody(WhoBody):
+    stage: str
+    targets: list[str] | None = None
+
+
+# Config models
+
+
+class ConfigEditOut(Row):
+    id: int
+    at: float
+    who: str | None = None
+    message: str | None = None
+    diff: str | None = None
+
+
+class ApproachSummary(BaseModel):
+    stage: str
+    name: str
+    fingerprint: str
+    current: bool
+
+
+class SampleSummary(BaseModel):
+    key: str
+    name: str
+    space_group: str
+    unit_cell: list[float]
+    pdb: str | None
+    mtz: str | None
+    pdb_code: str | None
+
+
+class Features(BaseModel):
+    backend: str
+    max_in_flight: int
+    dcserver_api: bool
+    rabbitmq: bool
+    hitfind_results: str | None
+    nexus: str | None
+
+
+class ConfigOverview(BaseModel):
+    source: str | None
+    visit_root: str
+    raw_path: str
+    warnings: list[str]
+    features: Features
+    approaches: list[ApproachSummary]
+    samples: list[SampleSummary]
+    characterise: CharacteriseInfo
+    edits: list[ConfigEditOut]
+
+
+class ChangeOut(BaseModel):
+    stage: str
+    target: str
+    before: str
+    after: str
+    detail: str
+
+
+class ImpactOut(BaseModel):
+    empty: bool
+    rerun: dict[str, list[ChangeOut]]
+    restored: dict[str, list[ChangeOut]]
+    blocked: list[ChangeOut]
+    added: dict[str, list[str]]
+    removed: dict[str, list[str]]
+    pending_blocked: list[int]
+    pending_unblocked: list[int]
+    job_hours: dict[str, float]
+    warnings_added: list[str]
+    warnings_removed: list[str]
+
+
+class Preview(BaseModel):
+    message: str
+    base_hash: str
+    new_text: str
+    unchanged: bool
+    diff: list[str]
+    impact: ImpactOut
+
+
+class CommitBody(WhoBody):
+    new_text: str
+    base_hash: str
+    message: str = ""
+
+
+class Committed(BaseModel):
+    new_hash: str
+
+
+class SampleUsage(BaseModel):
+    runs: list[int]
+    datasets: list[str]
+
+
+class SampleRow(SampleSummary):
+    usage: SampleUsage
+    problems: list[str]
+
+
+class SamplesPage(BaseModel):
+    base_hash: str
+    rows: list[SampleRow]
+
+
+class SampleBody(BaseModel):
+    base_hash: str
+    original: str | None = None
+    key: str
+    name: str = ""
+    space_group: str = ""
+    unit_cell: str = ""
+    pdb: str = ""
+    mtz: str = ""
+    pdb_code: str = ""
+
+
+class DeleteBody(BaseModel):
+    base_hash: str
+    key: str
+
+
+class RuleFields(BaseModel):
+    sample: str = ""
+    condition: str = ""
+    chips: str = ""
+    runs: str = ""
+    tags: str = ""
+    approach: str = ""
+
+
+class DatasetBody(RuleFields):
+    base_hash: str
+    original: str | None = None
+    name: str
+
+
+class Match(BaseModel):
+    n: int
+    n_confirmed: int
+    runs: str
+    unconfirmed: str
+
+
+class MatchResult(BaseModel):
+    error: str | None = None
+    everything: bool = False
+    match: Match | None = None
+
+
+class DatasetRow(BaseModel):
+    name: str
+    rule: dict[str, Any]
+    match: Match
+
+
+class KnownValues(BaseModel):
+    conditions: list[str]
+    chips: list[str]
+    tags: list[str]
+
+
+class DatasetsPage(BaseModel):
+    base_hash: str
+    rows: list[DatasetRow]
+    known: KnownValues
+    reduce_approaches: list[str]
+    current_reduce: str
+
+
+class RangeRow(BaseModel):
+    range: str
+    path: str
+    exists: bool
+    covered: int
+
+
+class RangesPage(BaseModel):
+    base_hash: str
+    kind: Literal["geometry", "mask"]
+    rows: list[RangeRow]
+    uncovered: str
+    n_uncovered: int
+    last_run: int | None
+
+
+class RangesBody(BaseModel):
+    base_hash: str
+    rows: list[tuple[str, str]]
+
+
+class SplitBody(BaseModel):
+    base_hash: str
+    start: int
+    end: int | None = None
+    path: str
+
+
+class ApproachUsage(BaseModel):
+    current: bool
+    datasets: list[str]
+    jobs: int
+
+
+class ApproachRow(BaseModel):
+    name: str
+    fingerprint: str
+    extends: str | None
+    script: str | None
+    series_repeat: int | None
+    group_labels: list[str] | None
+    requires_pdb: bool
+    params_yaml: str
+    in_file: bool
+    builtin: bool
+    own_script: bool
+    usage: ApproachUsage
+
+
+class StageApproachesOut(BaseModel):
+    stage: str
+    current: str
+    items: list[ApproachRow]
+
+
+class ApproachesPage(BaseModel):
+    base_hash: str
+    stages: list[StageApproachesOut]
+
+
+class CurrentApproachBody(BaseModel):
+    base_hash: str
+    stage: str
+    name: str
+
+
+class ApproachBody(BaseModel):
+    base_hash: str
+    stage: str
+    original: str | None = None
+    name: str
+    extends: str | None = Field(
+        default=None, description="Omit to keep an existing approach's base"
+    )
+    params: str = ""
+    series_repeat: str = ""
+    group_labels: str = ""
+    make_current: bool = False
+
+
+class DeleteApproachBody(BaseModel):
+    base_hash: str
+    stage: str
+    name: str
+
+
+class RawConfig(BaseModel):
+    source: str | None
+    text: str
+    base_hash: str
+
+
+class RawBody(BaseModel):
+    base_hash: str
+    text: str
+    message: str = ""
+
+
+# Conversions
+
+
+def _job(row: dict | None) -> Job | None:
+    return Job.model_validate(row) if row else None
+
+
+def _suggestion(s: Suggestion | None) -> SuggestionOut | None:
+    if s is None:
+        return None
+    return SuggestionOut.model_validate(
+        {
+            "sample": s.sample,
+            "verdict": s.verdict,
+            "summary": s.summary,
+            "rates": s.rates,
+        }
+    )
+
+
+def _state(s: TargetState) -> TargetStateOut:
+    return TargetStateOut.model_validate(
+        {
+            "stage": s.stage,
+            "target": s.target,
+            "status": s.status,
+            "detail": s.detail,
+            "latest_job": s.latest_job,
+        }
+    )
+
+
+def _plan_summary(plan: Any, root: str) -> PlanSummary:
+    ctx = plan.context
+    sample = ctx["sample"]
+
+    def short(path: Any) -> str | None:
+        return str(path).removeprefix(root + "/") if path else None
+
+    return PlanSummary(
+        approach=plan.approach_name,
+        sample=SampleRef(
+            key=sample["key"],
+            name=sample["name"],
+            space_group=sample["space_group"],
+            unit_cell=list(sample["unit_cell"]),
+        ),
+        geometry=short(ctx.get("geometry")),
+        mask=short(ctx.get("mask")),
+        n_images=len(ctx.get("images") or []),
+        make_nxs=bool(ctx.get("make_nxs")),
+    )
+
+
+def _impact(impact: Impact) -> ImpactOut:
+    def changes(items: list) -> list[ChangeOut]:
+        return [
+            ChangeOut(
+                stage=c.stage,
+                target=c.target,
+                before=c.before,
+                after=c.after,
+                detail=c.detail,
+            )
+            for c in items
+        ]
+
+    hours = {}
+    for stage in impact.rerun:
+        h = impact.job_hours(stage)
+        if h:
+            hours[stage] = h
+    return ImpactOut(
+        empty=impact.empty,
+        rerun={k: changes(v) for k, v in impact.rerun.items()},
+        restored={k: changes(v) for k, v in impact.restored.items()},
+        blocked=changes(impact.blocked),
+        added=impact.added,
+        removed=impact.removed,
+        pending_blocked=impact.pending_blocked,
+        pending_unblocked=impact.pending_unblocked,
+        job_hours=hours,
+        warnings_added=impact.warnings_added,
+        warnings_removed=impact.warnings_removed,
+    )
+
+
+def _preview(proposal: Proposal) -> Preview:
+    return Preview(
+        message=proposal.message,
+        base_hash=proposal.base_hash,
+        new_text=proposal.new_text,
+        unchanged=proposal.unchanged,
+        diff=proposal.diff(),
+        impact=_impact(proposal.impact),
+    )
+
+
+def _usage_text(usage: dict[str, list]) -> str:
+    parts = []
+    if usage["runs"]:
+        parts.append(f"runs {compress_runs(usage['runs'])}")
+    if usage["datasets"]:
+        parts.append(f"datasets {', '.join(usage['datasets'])}")
+    return "; ".join(parts)
+
+
+def _invalid(problems: str | list[str]) -> HTTPException:
+    """A 400 whose detail is always a list of messages."""
+    return HTTPException(400, [problems] if isinstance(problems, str) else problems)
+
+
+def _ranges(text: str) -> list[int]:
+    try:
+        return expand_closed(text)
+    except ValueError as e:
+        raise _invalid(f"Runs: {e}") from e
+
+
+def build_router(engine: Engine) -> APIRouter:
+    api = APIRouter(prefix="/api")
+
+    def who(request: Request, given: str = "") -> str:
+        return given.strip() or request.headers.get("x-user") or "ui"
+
+    # Status and runs
+
+    @api.get("/status")
+    def status() -> Status:
+        runs = engine.db.runs()
+        return Status(
+            visit=engine.config.visit.name,
+            backend=engine.config.backend.kind,
+            max_in_flight=engine.config.backend.max_in_flight,
+            runs=len(runs),
+            ready=sum(1 for r in runs if r["ready_at"]),
+            confirmed=sum(1 for r in runs if r["confirmed_at"]),
+            active_jobs=engine.db.count_active(),
+            last_scan=engine.last_scan,
+            last_tick=engine.last_tick,
+            config_error=engine.config_error,
+            loop_error=engine.loop_error,
+            now=time.time(),
+        )
+
+    @api.get("/runs")
+    def runs() -> list[RunSummary]:
+        """Every run seen, newest first, with its latest integrate job."""
+        latest = engine.db.latest_jobs("integrate")
+        counts: dict[int, dict[str, int]] = {}
+        for f in engine.db.files():
+            per_run = counts.setdefault(f["run"], {})
+            per_run[f["detector"]] = per_run.get(f["detector"], 0) + 1
+        return [
+            RunSummary.model_validate(
+                {
+                    **row,
+                    "tags": row.get("tags") or [],
+                    "job": latest.get(f"run:{row['run']}"),
+                    "detectors": counts.get(row["run"], {}),
+                }
+            )
+            for row in reversed(engine.db.runs())
+        ]
+
+    @api.get("/runs/{run}")
+    def run_detail(run: int) -> RunDetail:
+        row = engine.db.run(run)
+        if row is None:
+            raise HTTPException(404, f"Run {run} not seen")
+        cfg = engine.config
+        state = target_state(cfg, engine.db, "integrate", f"run:{run}")
+        try:
+            plan = plan_integrate(cfg, engine.db, run)
+            problems: list[str] = []
+        except Unresolvable as e:
+            plan, problems = None, e.problems
+        char_jobs = engine.db.jobs(stage="characterise", target=f"run:{run}")
+        latest_char = char_jobs[0] if char_jobs else None
+        try:
+            plan_characterise(cfg, engine.db, run)
+            can_characterise = True
+        except Unresolvable:
+            can_characterise = False
+        return RunDetail(
+            run=Run.model_validate({**row, "tags": row.get("tags") or []}),
+            integrate=_state(state),
+            plan=_plan_summary(plan, str(cfg.visit.root)) if plan else None,
+            context=plan.context if plan else None,
+            problems=problems,
+            files=[FileInfo.model_validate(f) for f in engine.db.files(run)],
+            jobs=[
+                Job.model_validate(j)
+                for j in engine.db.jobs(stage="integrate", target=f"run:{run}")
+            ],
+            characterise_enabled=cfg.characterise.enabled,
+            characterise_jobs=[Job.model_validate(j) for j in char_jobs],
+            suggestion=_suggestion(
+                suggest_sample(cfg, latest_char["stats"])
+                if latest_char and latest_char["state"] == "done"
+                else None
+            ),
+            can_characterise=can_characterise,
+            log=[LogEntry.model_validate(e) for e in engine.db.annotation_log(run)],
+        )
+
+    @api.post("/annotate")
+    def annotate(body: AnnotateBody, request: Request) -> Annotated:
+        """Set annotation fields on runs. Empty fields are left unchanged."""
+        run_list = _ranges(body.runs)
+        changes: dict[str, Any] = {}
+        for field in ("sample", "chip", "condition", "notes"):
+            value = (getattr(body, field) or "").strip()
+            if value:
+                changes[field] = value
+        tags = [t.strip() for t in body.tags or [] if t.strip()]
+        if tags:
+            changes["tags"] = tags
+        for field in body.clear:
+            changes[field] = [] if field == "tags" else None
+        if not changes:
+            raise _invalid("Nothing to change")
+        if changes.get("sample") and changes["sample"] not in engine.config.samples:
+            raise _invalid(f"Unknown sample {changes['sample']!r}")
+        engine.db.annotate(run_list, changes, who=who(request, body.who))
+        engine.invalidate()
+        return Annotated(runs=run_list)
+
+    @api.post("/unconfirm")
+    def unconfirm(body: RunsBody) -> Annotated:
+        run_list = _ranges(body.runs)
+        engine.db.unconfirm(run_list)
+        return Annotated(runs=run_list)
+
+    @api.post("/bad")
+    def mark_bad(body: BadBody) -> Annotated:
+        run_list = _ranges(body.runs)
+        engine.db.set_bad(run_list, body.bad)
+        engine.invalidate()
+        return Annotated(runs=run_list)
+
+    # Pending confirmation
+
+    def pending_items() -> list[PendingItem]:
+        cfg = engine.config
+        characterised = engine.db.latest_jobs("characterise")
+        items = []
+        for row in engine.db.runs():
+            if row["ready_at"] is None or row["confirmed_at"] is not None or row["bad"]:
+                continue
+            char_job = characterised.get(f"run:{row['run']}")
+            suggestion = (
+                suggest_sample(cfg, char_job["stats"])
+                if char_job and char_job["state"] == "done"
+                else None
+            )
+            try:
+                plan = plan_integrate(cfg, engine.db, row["run"])
+                summary, problems = _plan_summary(plan, str(cfg.visit.root)), []
+            except Unresolvable as e:
+                summary, problems = None, e.problems
+            items.append(
+                PendingItem(
+                    run=Run.model_validate({**row, "tags": row.get("tags") or []}),
+                    characterise_job=_job(char_job),
+                    suggestion=_suggestion(suggestion),
+                    plan=summary,
+                    problems=problems,
+                )
+            )
+        return items
+
+    def characterise_info() -> CharacteriseInfo:
+        cfg = engine.config
+        return CharacteriseInfo(
+            enabled=cfg.characterise.enabled,
+            max_images=cfg.characterise.max_images,
+            candidates=cfg.characterise_candidates(),
+            index_without_cell=cfg.characterise.index_without_cell,
+        )
+
+    @api.get("/pending")
+    def pending() -> Pending:
+        return Pending(
+            items=pending_items(),
+            arriving=[r["run"] for r in engine.db.runs() if r["ready_at"] is None],
+            characterise=characterise_info(),
+        )
+
+    @api.post("/pending/apply-suggestions")
+    def apply_suggestions(body: WhoBody, request: Request) -> Applied:
+        """Set the suggested sample on every pending run that has none yet."""
+        by_sample: dict[str, list[int]] = {}
+        for item in pending_items():
+            s = item.suggestion
+            if not item.run.sample and s and s.sample:
+                by_sample.setdefault(s.sample, []).append(item.run.run)
+        for sample, run_list in by_sample.items():
+            engine.db.annotate(run_list, {"sample": sample}, who=who(request, body.who))
+        engine.invalidate()
+        return Applied(applied=by_sample)
+
+    @api.post("/confirm")
+    def confirm(body: ConfirmBody, request: Request) -> Confirmed:
+        """Confirm runs. Runs with unresolved metadata are refused, never confirmed."""
+        candidates = list(body.runs)
+        if body.range:
+            candidates.extend(_ranges(body.range))
+        ok, refused = [], []
+        for run in candidates:
+            try:
+                plan_integrate(engine.config, engine.db, run)
+                ok.append(run)
+            except Unresolvable:
+                refused.append(run)
+        engine.db.confirm(ok, who(request, body.who))
+        return Confirmed(confirmed=ok, refused=refused)
+
+    # Datasets
+
+    @api.get("/datasets")
+    def datasets() -> list[DatasetOut]:
+        cfg, db = engine.config, engine.db
+        out = []
+        for name in cfg.datasets:
+            status = dataset_status(cfg, db, name)
+            reduce_jobs = db.jobs(stage="reduce", target=dataset_target(name))
+            done = next((j for j in reduce_jobs if j["state"] == "done"), None)
+            products = []
+            if done:
+                for p in db.products(done["id"]):
+                    ds = target_state(
+                        cfg, db, "downstream", product_target(name, p["label"])
+                    )
+                    products.append(
+                        ProductRow(
+                            label=p["label"],
+                            path=p["path"],
+                            stats=p["stats"] or {},
+                            downstream=_state(ds),
+                        )
+                    )
+            out.append(
+                DatasetOut(
+                    name=name,
+                    rule=status.rule.model_dump(exclude_none=True),
+                    members=status.members,
+                    complete=status.complete,
+                    missing=status.missing,
+                    reduce=_state(
+                        target_state(cfg, db, "reduce", dataset_target(name))
+                    ),
+                    reduce_jobs=[Job.model_validate(j) for j in reduce_jobs[:5]],
+                    latest_done=_job(done),
+                    products=products,
+                )
+            )
+        return out
+
+    @api.post("/datasets/{name}/reduce")
+    def reduce_now(name: str, body: WhoBody, request: Request) -> Outcome:
+        if name not in engine.config.datasets:
+            raise HTTPException(404, f"No dataset {name!r}")
+        try:
+            plan_reduce(engine.config, engine.db, name)
+        except Unresolvable as e:
+            raise _invalid(f"Cannot reduce {name}: {e}") from e
+        outcome = engine.scheduler.reduce_now(name, who(request, body.who))
+        return Outcome(stage="reduce", outcome=outcome)
+
+    # Staleness and reprocessing
+
+    @api.get("/stale")
+    def stale() -> Stale:
+        cfg = engine.config
+        found = engine.stale(max_age=0)
+        return Stale(
+            approaches=[
+                CurrentApproach(
+                    stage=stage,
+                    current=sa.current,
+                    fingerprint=sa.available[sa.current].fingerprint(),
+                )
+                for stage, sa in cfg.approaches.items()
+            ],
+            max_in_flight=cfg.backend.max_in_flight,
+            stages={
+                stage: [_state(s) for s in found.get(stage, [])]
+                for stage in STALE_STAGES
+            },
+        )
+
+    def check_stage(stage: str) -> None:
+        if stage not in JOB_STAGES:
+            raise _invalid(f"Unknown stage {stage!r}")
+
+    @api.post("/reprocess")
+    def reprocess(body: TargetsBody, request: Request) -> Outcome:
+        """Queue the stale targets of a stage (all of them if `targets` is null)."""
+        check_stage(body.stage)
+        if body.targets == []:
+            return Outcome(stage=body.stage, outcome={})
+        outcome = engine.scheduler.reprocess_stale(
+            body.stage, who(request, body.who), body.targets
+        )
+        engine.invalidate()
+        return Outcome(stage=body.stage, outcome=outcome)
+
+    @api.post("/resubmit")
+    def resubmit(body: TargetsBody, request: Request) -> Outcome:
+        """Queue targets with their current inputs, unless already done or active."""
+        check_stage(body.stage)
+        outcome = engine.scheduler.request(
+            body.stage, body.targets or [], who(request, body.who)
+        )
+        engine.invalidate()
+        return Outcome(stage=body.stage, outcome=outcome)
+
+    # Jobs
+
+    @api.get("/jobs")
+    def jobs(
+        state: str | None = None, stage: str | None = None, limit: int = 500
+    ) -> list[Job]:
+        """`state` is a comma-separated list; `active` means any active state."""
+        states: tuple[str, ...] | None = None
+        if state:
+            names = [s for s in state.split(",") if s]
+            if "active" in names:
+                names = [n for n in names if n != "active"] + list(ACTIVE_STATES)
+            states = tuple(names)
+        return [
+            Job.model_validate(j)
+            for j in engine.db.jobs(states=states, stage=stage, limit=limit)
+        ]
+
+    @api.get("/jobs/{job_id}/log", response_class=PlainTextResponse)
+    def job_log(job_id: int, lines: int = 400) -> str:
+        job = engine.db.job(job_id)
+        if job is None:
+            raise HTTPException(404, f"No job {job_id}")
+        return log_tail(job, lines)
+
+    @api.post("/jobs/{job_id}/cancel")
+    def cancel(job_id: int) -> Job:
+        if engine.db.job(job_id) is None:
+            raise HTTPException(404, f"No job {job_id}")
+        engine.scheduler.cancel(job_id)
+        job = _job(engine.db.job(job_id))
+        assert job is not None
+        return job
+
+    _config_routes(api, engine, who, characterise_info)
+    return api
+
+
+def _config_routes(
+    api: APIRouter,
+    engine: Engine,
+    who: Callable[[Request, str], str],
+    characterise_info: Callable[[], CharacteriseInfo],
+) -> None:
+    def base_hash() -> str:
+        return engine.editor.read()[1]
+
+    def preview(change: Edit | str, message: str, given_hash: str) -> Preview:
+        try:
+            proposal = engine.editor.propose(
+                change, given_hash, message, current=engine.config
+            )
+        except EditError as e:
+            raise _invalid(e.problems) from e
+        except ConflictError as e:
+            raise HTTPException(409, [str(e)]) from e
+        return _preview(proposal)
+
+    @api.get("/config")
+    def overview() -> ConfigOverview:
+        cfg = engine.config
+        return ConfigOverview(
+            source=str(cfg.source) if cfg.source else None,
+            visit_root=str(cfg.visit.root),
+            raw_path=str(cfg.visit.raw_path()),
+            warnings=cfg.file_warnings(),
+            features=Features(
+                backend=cfg.backend.kind,
+                max_in_flight=cfg.backend.max_in_flight,
+                dcserver_api=cfg.features.dcserver_api,
+                rabbitmq=engine.publisher.enabled,
+                hitfind_results=(
+                    str(cfg.visit.hitfind_path()) if cfg.visit.hitfind_path() else None
+                ),
+                nexus=cfg.nexus.location if cfg.nexus.enabled else None,
+            ),
+            approaches=[
+                ApproachSummary(
+                    stage=stage,
+                    name=name,
+                    fingerprint=a.fingerprint(),
+                    current=name == sa.current,
+                )
+                for stage, sa in cfg.approaches.items()
+                for name, a in sa.available.items()
+            ],
+            samples=[
+                SampleSummary(
+                    key=key,
+                    name=s.name,
+                    space_group=s.space_group,
+                    unit_cell=s.unit_cell,
+                    pdb=str(s.pdb) if s.pdb else None,
+                    mtz=str(s.mtz) if s.mtz else None,
+                    pdb_code=s.pdb_code,
+                )
+                for key, s in cfg.samples.items()
+            ],
+            characterise=characterise_info(),
+            edits=[
+                ConfigEditOut.model_validate(e)
+                for e in engine.db.config_edits(limit=10)
+            ],
+        )
+
+    @api.post("/config/commit")
+    def commit(body: CommitBody, request: Request) -> Committed:
+        """Write a previewed change, unless the file changed since the preview."""
+        try:
+            new_hash = engine.editor.commit(
+                body.new_text,
+                body.base_hash,
+                who(request, body.who),
+                body.message or "Config edit",
+            )
+        except ConflictError as e:
+            raise HTTPException(409, [str(e)]) from e
+        except EditError as e:
+            raise _invalid(e.problems) from e
+        engine.maybe_reload(force=True)
+        engine.invalidate()
+        return Committed(new_hash=new_hash)
+
+    @api.get("/config/history")
+    def history() -> list[ConfigEditOut]:
+        return [
+            ConfigEditOut.model_validate(e) for e in engine.db.config_edits(limit=200)
+        ]
+
+    # Samples
+
+    @api.get("/config/samples")
+    def samples() -> SamplesPage:
+        cfg = engine.config
+        rows = []
+        for key, s in cfg.samples.items():
+            problems = check_symmetry(s.space_group, s.unit_cell) + [
+                f"{attr} not found"
+                for attr in ("pdb", "mtz")
+                if getattr(s, attr) and not getattr(s, attr).is_file()
+            ]
+            rows.append(
+                SampleRow(
+                    key=key,
+                    name=s.name,
+                    space_group=s.space_group,
+                    unit_cell=s.unit_cell,
+                    pdb=str(s.pdb) if s.pdb else None,
+                    mtz=str(s.mtz) if s.mtz else None,
+                    pdb_code=s.pdb_code,
+                    usage=SampleUsage(**sample_usage(cfg, engine.db, key)),
+                    problems=problems,
+                )
+            )
+        return SamplesPage(base_hash=base_hash(), rows=rows)
+
+    @api.post("/config/samples/preview")
+    def sample_preview(body: SampleBody) -> Preview:
+        original = body.original or None
+        key = body.key.strip()
+        if original and original != key:
+            usage = sample_usage(engine.config, engine.db, original)
+            if usage["runs"] or usage["datasets"]:
+                raise _invalid(
+                    f"Sample {original!r} is in use ({_usage_text(usage)}), "
+                    "so it can't be renamed. Change its name field instead."
+                )
+        values = {
+            f: getattr(body, f).strip() or None
+            for f in ("name", "space_group", "unit_cell", "pdb", "mtz", "pdb_code")
+        }
+        try:
+            edit = set_sample(key, values, original)
+        except EditError as e:
+            raise _invalid(e.problems) from e
+        verb = "Add" if not original else ("Rename" if original != key else "Edit")
+        message = f"{verb} sample {key}" + (
+            f" (was {original})" if original and original != key else ""
+        )
+        return preview(edit, message, body.base_hash)
+
+    @api.post("/config/samples/delete/preview")
+    def sample_delete_preview(body: DeleteBody) -> Preview:
+        usage = sample_usage(engine.config, engine.db, body.key)
+        if usage["runs"] or usage["datasets"]:
+            raise _invalid(
+                f"Sample {body.key!r} is in use ({_usage_text(usage)}): "
+                "reassign those runs and datasets first."
+            )
+        return preview(
+            delete_entry("samples", body.key),
+            f"Delete sample {body.key}",
+            body.base_hash,
+        )
+
+    # Datasets
+
+    def match_summary(rule: DatasetRule) -> Match:
+        matched, confirmed = [], []
+        for row in engine.db.runs():
+            if row["bad"]:
+                continue
+            ann = {k: row.get(k) for k in ("sample", "chip", "condition", "tags")}
+            if rule.matches(row["run"], ann):
+                matched.append(row["run"])
+                if row["confirmed_at"] is not None:
+                    confirmed.append(row["run"])
+        return Match(
+            n=len(matched),
+            n_confirmed=len(confirmed),
+            runs=compress_runs(matched),
+            unconfirmed=compress_runs(set(matched) - set(confirmed)),
+        )
+
+    def rule_values(body: RuleFields) -> dict[str, Any]:
+        return {
+            "sample": body.sample or None,
+            "condition": body.condition.strip() or None,
+            "chips": split_list(body.chips) or None,
+            "runs": body.runs.strip() or None,
+            "tags": split_list(body.tags) or None,
+            "approach": body.approach or None,
+        }
+
+    @api.get("/config/datasets")
+    def config_datasets() -> DatasetsPage:
+        cfg = engine.config
+        anns = engine.db.annotations().values()
+        return DatasetsPage(
+            base_hash=base_hash(),
+            rows=[
+                DatasetRow(
+                    name=name,
+                    rule=rule.model_dump(exclude_none=True),
+                    match=match_summary(rule),
+                )
+                for name, rule in cfg.datasets.items()
+            ],
+            known=KnownValues(
+                conditions=sorted({a["condition"] for a in anns if a.get("condition")}),
+                chips=sorted({a["chip"] for a in anns if a.get("chip")}),
+                tags=sorted({t for a in anns for t in (a.get("tags") or [])}),
+            ),
+            reduce_approaches=sorted(cfg.approaches["reduce"].available),
+            current_reduce=cfg.approaches["reduce"].current,
+        )
+
+    @api.post("/config/datasets/match")
+    def dataset_match(body: RuleFields) -> MatchResult:
+        """Which runs a dataset rule would match, without saving anything."""
+        try:
+            rule = DatasetRule(**rule_values(body))
+        except Exception as e:  # noqa: BLE001
+            return MatchResult(error=str(e))
+        if not any(v for k, v in rule.model_dump().items() if k != "approach"):
+            return MatchResult(everything=True)
+        return MatchResult(match=match_summary(rule))
+
+    @api.post("/config/datasets/preview")
+    def dataset_preview(body: DatasetBody) -> Preview:
+        original = body.original or None
+        name = body.name.strip()
+        try:
+            edit = set_dataset(name, rule_values(body), original)
+        except EditError as e:
+            raise _invalid(e.problems) from e
+        verb = "Add" if not original else ("Rename" if original != name else "Edit")
+        message = f"{verb} dataset {name}" + (
+            f" (was {original})" if original and original != name else ""
+        )
+        return preview(edit, message, body.base_hash)
+
+    @api.post("/config/datasets/delete/preview")
+    def dataset_delete_preview(body: DeleteBody) -> Preview:
+        return preview(
+            delete_entry("datasets", body.key),
+            f"Delete dataset {body.key}",
+            body.base_hash,
+        )
+
+    # Geometry and mask
+
+    @api.get("/config/ranges/{kind}")
+    def ranges(kind: Literal["geometry", "mask"]) -> RangesPage:
+        table = getattr(engine.config, kind)
+        seen = [r["run"] for r in engine.db.runs()]
+        rmap = RangeMap(table)
+        rows = [
+            RangeRow(
+                range=str(rng),
+                path=str(path),
+                exists=path.is_file(),
+                covered=sum(1 for r in seen if r in rng),
+            )
+            for rng, path in rmap.items()
+        ]
+        uncovered = [r for r in seen if rmap.get(r) is None] if len(rmap) else []
+        return RangesPage(
+            base_hash=base_hash(),
+            kind=kind,
+            rows=rows,
+            uncovered=compress_runs(uncovered),
+            n_uncovered=len(uncovered),
+            last_run=max(seen) if seen else None,
+        )
+
+    @api.post("/config/ranges/{kind}/preview")
+    def ranges_preview(kind: Literal["geometry", "mask"], body: RangesBody) -> Preview:
+        try:
+            edit = set_range_table(kind, body.rows)
+        except EditError as e:
+            raise _invalid(e.problems) from e
+        return preview(edit, f"Edit {kind} table", body.base_hash)
+
+    @api.post("/config/ranges/{kind}/split/preview")
+    def ranges_split_preview(
+        kind: Literal["geometry", "mask"], body: SplitBody
+    ) -> Preview:
+        if body.end is not None and body.end < body.start:
+            raise _invalid("Runs: end before start")
+        path = body.path.strip()
+        if not path:
+            raise _invalid("A file is needed")
+        current = [(k, str(v)) for k, v in getattr(engine.config, kind).items()]
+        try:
+            edit = set_range_table(
+                kind, split_ranges(current, body.start, body.end, path)
+            )
+        except EditError as e:
+            raise _invalid(e.problems) from e
+        span = (
+            f"{body.start}-{body.end}"
+            if body.end is not None
+            else f"{body.start} onwards"
+        )
+        return preview(edit, f"Use {path} as {kind} for runs {span}", body.base_hash)
+
+    # Approaches
+
+    @api.get("/config/approaches")
+    def approaches() -> ApproachesPage:
+        cfg = engine.config
+        text, hash_ = engine.editor.read()
+        try:
+            doc = load_doc(text)
+            in_file = {
+                stage: set(
+                    ((doc.get("approaches") or {}).get(stage) or {}).get("available")
+                    or {}
+                )
+                for stage in STAGES
+            }
+        except Exception:  # noqa: BLE001
+            in_file = {stage: set() for stage in STAGES}
+        stages = []
+        for stage in STAGES:
+            sa = cfg.approaches[stage]
+            items = [
+                ApproachRow(
+                    name=name,
+                    fingerprint=a.fingerprint(),
+                    extends=a.extends,
+                    script=a.script,
+                    series_repeat=a.series_repeat,
+                    group_labels=a.group_labels,
+                    requires_pdb=a.requires_pdb,
+                    params_yaml=(
+                        yaml.safe_dump(a.params, default_flow_style=False).strip()
+                        if a.params
+                        else ""
+                    ),
+                    in_file=name in in_file[stage],
+                    builtin=name in BUILTIN_APPROACHES.get(stage, {}),
+                    own_script=name in in_file[stage] and a.extends is None,
+                    usage=ApproachUsage(**approach_usage(cfg, engine.db, stage, name)),
+                )
+                for name, a in sa.available.items()
+            ]
+            stages.append(
+                StageApproachesOut(stage=stage, current=sa.current, items=items)
+            )
+        return ApproachesPage(base_hash=hash_, stages=stages)
+
+    @api.post("/config/approaches/current/preview")
+    def approach_current_preview(body: CurrentApproachBody) -> Preview:
+        stage, name = body.stage, body.name
+        if stage not in STAGES or name not in engine.config.approaches[stage].available:
+            raise _invalid(f"Unknown {stage} approach {name!r}")
+        return preview(
+            set_current_approach(stage, name),
+            f"Make {name} the current {stage} approach",
+            body.base_hash,
+        )
+
+    @api.post("/config/approaches/preview")
+    def approach_preview(body: ApproachBody) -> Preview:
+        stage = body.stage
+        if stage not in STAGES:
+            raise _invalid(f"Unknown stage {stage!r}")
+        original = body.original or None
+        name = body.name.strip()
+        try:
+            params = yaml.safe_load(body.params or "") or {}
+        except yaml.YAMLError as e:
+            raise _invalid(f"Params are not valid YAML: {e}") from e
+        if not isinstance(params, dict):
+            raise _invalid("Params must be a mapping, e.g. `nproc: 16`")
+        values: dict[str, Any] = {"params": params}
+        if "extends" in body.model_fields_set:
+            values["extends"] = body.extends or None
+        repeat = body.series_repeat.strip()
+        try:
+            values["series_repeat"] = int(repeat) if repeat else None
+        except ValueError as e:
+            raise _invalid("Series repeat must be a whole number") from e
+        values["group_labels"] = split_list(body.group_labels) or None
+        if original is None and not values.get("extends"):
+            raise _invalid("A new approach must extend an existing one")
+        if original is not None and original != name:
+            usage = approach_usage(engine.config, engine.db, stage, original)
+            if usage["jobs"] or usage["datasets"]:
+                raise _invalid(
+                    f"{original!r} has results or is used by datasets, so it can't "
+                    "be renamed. Make a new approach instead."
+                )
+        try:
+            edits = [set_approach(stage, name, values, original)]
+        except EditError as e:
+            raise _invalid(e.problems) from e
+        if body.make_current:
+            edits.append(set_current_approach(stage, name))
+
+        def combined(doc: Any) -> None:
+            for e in edits:
+                e(doc)
+
+        verb = "Add" if original is None else "Edit"
+        message = f"{verb} {stage} approach {name}" + (
+            " and make it current" if body.make_current else ""
+        )
+        return preview(combined, message, body.base_hash)
+
+    @api.post("/config/approaches/delete/preview")
+    def approach_delete_preview(body: DeleteApproachBody) -> Preview:
+        if body.stage not in STAGES:
+            raise _invalid(f"Unknown stage {body.stage!r}")
+        usage = approach_usage(engine.config, engine.db, body.stage, body.name)
+        if usage["datasets"]:
+            raise _invalid(
+                f"{body.name!r} is used by datasets {', '.join(usage['datasets'])}"
+            )
+        return preview(
+            delete_approach(body.stage, body.name),
+            f"Delete {body.stage} approach {body.name}",
+            body.base_hash,
+        )
+
+    # Raw YAML
+
+    @api.get("/config/raw")
+    def raw() -> RawConfig:
+        text, hash_ = engine.editor.read()
+        source = engine.config.source
+        return RawConfig(
+            source=str(source) if source else None, text=text, base_hash=hash_
+        )
+
+    @api.post("/config/raw/preview")
+    def raw_preview(body: RawBody) -> Preview:
+        return preview(body.text, body.message or "Edit config file", body.base_hash)

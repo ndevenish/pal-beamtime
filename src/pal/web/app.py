@@ -35,7 +35,7 @@ from ..publish import Publisher
 from ..ranges import expand_closed
 from ..scheduler import Scheduler
 from ..watcher import Watcher
-from . import config_pages
+from . import api, config_pages
 
 logger = logging.getLogger(__name__)
 HERE = Path(__file__).parent
@@ -513,20 +513,6 @@ def create_app(
         )
 
     config_pages.register(app, engine, render, who)
-
-    @app.get("/api/status")
-    def api_status() -> dict:
-        runs = engine.db.runs()
-        return {
-            "visit": engine.config.visit.name,
-            "runs": len(runs),
-            "ready": sum(1 for r in runs if r["ready_at"]),
-            "confirmed": sum(1 for r in runs if r["confirmed_at"]),
-            "active_jobs": engine.db.count_active(),
-            "last_scan": engine.last_scan,
-            "last_tick": engine.last_tick,
-            "config_error": engine.config_error,
-            "loop_error": engine.loop_error,
-        }
+    app.include_router(api.build_router(engine))
 
     return app
