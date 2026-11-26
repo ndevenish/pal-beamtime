@@ -46,3 +46,9 @@ export function splitList(text: string): string[] {
     .map((t) => t.trim())
     .filter(Boolean);
 }
+
+/** The tag a pill is about, without any leading "-". */
+export const bare = (tag: string) => tag.replace(/^-+/, "");
+
+/** A pill reading "-name" removes that tag (see TagsInput). */
+export const isRemoval = (tag: string) => tag.startsWith("-") && bare(tag) !== "";

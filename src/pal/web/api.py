@@ -315,7 +315,13 @@ class AnnotateBody(WhoBody):
     sample: str | None = None
     chip: str | None = None
     condition: str | None = None
-    tags: list[str] | None = None
+    tags: list[str] | None = Field(
+        default=None, description="Replaces the runs' tags (unless empty)"
+    )
+    add_tags: list[str] = Field(default=[], description="Added to each run's tags")
+    remove_tags: list[str] = Field(
+        default=[], description="Removed from each run's tags"
+    )
     notes: str | None = None
     clear: list[Literal["sample", "chip", "condition", "tags", "notes"]] = []
 
@@ -870,11 +876,23 @@ def build_router(engine: Engine) -> APIRouter:
             changes["tags"] = tags
         for field in body.clear:
             changes[field] = [] if field == "tags" else None
-        if not changes:
+        add_tags = {t.strip() for t in body.add_tags if t.strip()}
+        remove_tags = {t.strip() for t in body.remove_tags if t.strip()}
+        if add_tags & remove_tags:
+            raise _invalid(
+                f"Both adding and removing tags: {', '.join(sorted(add_tags & remove_tags))}"
+            )
+        if not changes and not add_tags and not remove_tags:
             raise _invalid("Nothing to change")
         if changes.get("sample") and changes["sample"] not in engine.config.samples:
             raise _invalid(f"Unknown sample {changes['sample']!r}")
-        engine.db.annotate(run_list, changes, who=who(request, body.who))
+        engine.db.annotate(
+            run_list,
+            changes,
+            who=who(request, body.who),
+            add_tags=add_tags,
+            remove_tags=remove_tags,
+        )
         engine.invalidate()
         return Annotated(runs=run_list)
 

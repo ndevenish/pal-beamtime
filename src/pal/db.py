@@ -6,7 +6,7 @@ import json
 import sqlite3
 import threading
 import time
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, overload
@@ -337,9 +337,20 @@ class Database:
             return {r["run"]: _decode(r, ("tags",)) for r in rows}
 
     def annotate(
-        self, runs: list[int], changes: dict[str, Any], who: str | None = None
+        self,
+        runs: list[int],
+        changes: dict[str, Any],
+        who: str | None = None,
+        *,
+        add_tags: Iterable[str] = (),
+        remove_tags: Iterable[str] = (),
     ) -> None:
-        """Set annotation fields for each run. A value of None clears the field."""
+        """Set annotation fields for each run. A value of None clears the field.
+
+        `add_tags`/`remove_tags` edit each run's own tags (after any `tags`
+        replacement in `changes`), so runs keep their other tags.
+        """
+        add, remove = set(add_tags), set(remove_tags)
         bad = set(changes) - set(ANNOTATION_FIELDS)
         if bad:
             raise ValueError(f"Unknown annotation fields: {', '.join(sorted(bad))}")
@@ -356,7 +367,13 @@ class Database:
                     ).fetchone(),
                     ("tags",),
                 )
-                for field, value in changes.items():
+                run_changes = dict(changes)
+                if add or remove:
+                    tags = run_changes.get(
+                        "tags", current.get("tags") if current else []
+                    )
+                    run_changes["tags"] = (set(tags or []) | add) - remove
+                for field, value in run_changes.items():
                     old = current.get(field) if current else None
                     stored = (
                         json.dumps(sorted(set(value or [])))

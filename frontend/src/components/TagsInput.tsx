@@ -1,27 +1,40 @@
-import Autocomplete from "@mui/material/Autocomplete";
+import RemoveIcon from "@mui/icons-material/RemoveCircleOutlined";
+import Autocomplete, { createFilterOptions } from "@mui/material/Autocomplete";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import TextField from "@mui/material/TextField";
 import type { SxProps, Theme } from "@mui/material/styles";
 import { useState } from "react";
-import { splitList } from "../format";
+import { bare, isRemoval, splitList } from "../format";
 
-/** Add tags in `extra` that aren't already in `tags`, keeping order. */
-function merge(tags: string[], extra: string[]): string[] {
-  const out = [...tags];
-  for (const t of extra) if (!out.includes(t)) out.push(t);
+/**
+ * Add `extra` to `tags`, keeping order. A tag replaces an existing pill for
+ * the same name, so adding "-x" over "x" (or the reverse) flips it.
+ */
+function merge(tags: string[], extra: string[], allowRemove: boolean): string[] {
+  const key = allowRemove ? bare : (t: string) => t;
+  let out = [...tags];
+  for (const t of extra) {
+    if (allowRemove && !bare(t)) continue;
+    out = [...out.filter((o) => key(o) !== key(t)), t];
+  }
   return out;
 }
+
+const filterOptions = createFilterOptions<string>({ matchFrom: "start" });
 
 /**
  * Tags as deletable pills. Enter or a comma turns the typed text into a pill,
  * as does leaving the field, so a half-typed tag isn't lost on submit.
  * Enter on an empty entry submits the surrounding form as usual.
+ *
+ * With `allowRemove`, "-name" makes a red pill meaning "remove this tag".
  */
 export function TagsInput({
   value,
   onChange,
   options = [],
+  allowRemove = false,
   label = "Tags",
   placeholder,
   helperText,
@@ -30,6 +43,7 @@ export function TagsInput({
   value: string[];
   onChange: (tags: string[]) => void;
   options?: string[];
+  allowRemove?: boolean;
   label?: string;
   placeholder?: string;
   helperText?: string;
@@ -38,7 +52,7 @@ export function TagsInput({
   const [input, setInput] = useState("");
   const commit = (text: string) => {
     const extra = splitList(text);
-    if (extra.length) onChange(merge(value, extra));
+    if (extra.length) onChange(merge(value, extra, allowRemove));
     setInput("");
   };
   return (
@@ -46,16 +60,12 @@ export function TagsInput({
       multiple
       freeSolo
       size="small"
-      options={options.filter((o) => !value.includes(o))}
+      options={(allowRemove ? [...options, ...options.map((o) => `-${o}`)] : options).filter(
+        (o) => !value.includes(o),
+      )}
+      filterOptions={filterOptions}
       value={value}
-      onChange={(_, tags) =>
-        onChange(
-          merge(
-            [],
-            tags.flatMap((t) => splitList(t)),
-          ),
-        )
-      }
+      onChange={(_, tags) => onChange(merge([], tags.flatMap(splitList), allowRemove))}
       inputValue={input}
       onInputChange={(_, text, reason) => {
         if (reason === "input" && text.includes(",")) commit(text);
@@ -65,7 +75,19 @@ export function TagsInput({
       renderValue={(tags, getItemProps) =>
         tags.map((tag, index) => {
           const { key, ...props } = getItemProps({ index });
-          return <Chip key={key} label={tag} size="small" {...props} />;
+          return allowRemove && isRemoval(tag) ? (
+            <Chip
+              key={key}
+              label={bare(tag)}
+              title={`Remove tag ${bare(tag)}`}
+              icon={<RemoveIcon />}
+              color="error"
+              size="small"
+              {...props}
+            />
+          ) : (
+            <Chip key={key} label={tag} size="small" {...props} />
+          );
         })
       }
       renderInput={(params) => (

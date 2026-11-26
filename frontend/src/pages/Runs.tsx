@@ -12,7 +12,7 @@ import { useConfigOverview } from "../api/queries";
 import { ErrorAlert, Link, LogLink, Muted, PageTitle, StateChip } from "../components/common";
 import { useNotify } from "../components/notify";
 import { TagChips, TagsInput } from "../components/TagsInput";
-import { compressRuns, fmtTime, plural } from "../format";
+import { bare, compressRuns, fmtTime, isRemoval, plural } from "../format";
 import { useWho } from "../who";
 
 type RunRow = Schemas["RunSummary"];
@@ -166,7 +166,8 @@ export default function Runs() {
             chip: fields.chip || null,
             condition: fields.condition || null,
             notes: fields.notes || null,
-            tags,
+            add_tags: tags.filter((t) => !isRemoval(t)),
+            remove_tags: tags.filter(isRemoval).map(bare),
             who,
           },
         }),
@@ -248,7 +249,8 @@ export default function Runs() {
           value={tags}
           onChange={setTags}
           options={knownTags}
-          placeholder="Enter to add"
+          allowRemove
+          placeholder="tag, or -tag to remove"
           sx={{ minWidth: 180, maxWidth: 360 }}
         />
         <TextField label="Notes" value={fields.notes} onChange={set("notes")} sx={{ width: 200 }} />

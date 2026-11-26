@@ -716,6 +716,12 @@ export interface components {
   schemas: {
     /** AnnotateBody */
     AnnotateBody: {
+      /**
+       * Add Tags
+       * @description Added to each run's tags
+       * @default []
+       */
+      add_tags?: string[];
       /** Chip */
       chip?: string | null;
       /**
@@ -728,13 +734,22 @@ export interface components {
       /** Notes */
       notes?: string | null;
       /**
+       * Remove Tags
+       * @description Removed from each run's tags
+       * @default []
+       */
+      remove_tags?: string[];
+      /**
        * Runs
        * @description Run ranges, e.g. '2362-2387, 2400'
        */
       runs: string;
       /** Sample */
       sample?: string | null;
-      /** Tags */
+      /**
+       * Tags
+       * @description Replaces the runs' tags (unless empty)
+       */
       tags?: string[] | null;
       /**
        * Who

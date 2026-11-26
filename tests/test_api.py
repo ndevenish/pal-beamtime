@@ -79,6 +79,30 @@ def test_annotate_and_confirm(app_client):
     assert client.get("/api/pending").json()["items"] == []
 
 
+def test_annotate_add_remove_tags(app_client):
+    client, engine = app_client
+    client.post("/api/annotate", json={"runs": "1", "tags": ["a", "b"]})
+    client.post("/api/annotate", json={"runs": "2", "tags": ["b", "c"]})
+    r = client.post(
+        "/api/annotate",
+        json={"runs": "1-2", "add_tags": ["d"], "remove_tags": ["b", "zz"]},
+    )
+    assert r.status_code == 200
+    assert engine.db.run(1)["tags"] == ["a", "d"]
+    assert engine.db.run(2)["tags"] == ["c", "d"]
+    assert engine.db.annotation_log(1)[0]["new"] == '["a", "d"]'
+
+    # Nothing changes, so nothing is logged
+    n_log = len(engine.db.annotation_log(1))
+    client.post("/api/annotate", json={"runs": "1", "remove_tags": ["zz"]})
+    assert len(engine.db.annotation_log(1)) == n_log
+
+    r = client.post(
+        "/api/annotate", json={"runs": "1", "add_tags": ["a"], "remove_tags": ["a"]}
+    )
+    assert r.status_code == 400
+
+
 def test_annotate_errors(app_client):
     client, _ = app_client
     r = client.post("/api/annotate", json={"runs": "1", "sample": "zzz"})
