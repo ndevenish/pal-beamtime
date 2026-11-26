@@ -44,6 +44,25 @@ def test_geometry_required_once_configured(factory, db, clock, tmp_path):
     assert plan.context["geometry"] == str(geom)
 
 
+def test_nexus_distance(factory, db, clock):
+    factory.write(nexus={"distance": {"5-": 147.5}})
+    config = ready_runs(factory, db, clock, [1, 5])
+    db.annotate([1, 5], {"sample": "cld"})
+    with pytest.raises(Unresolvable, match="nexus distance"):
+        plan_integrate(config, db, 1)
+    plan = plan_integrate(config, db, 5)
+    # Its own .nxs, so a changed distance is never served a stale file
+    assert plan.context["images"][0].endswith("0000005_147.5mm.nxs")
+    assert '-o "' + plan.context["nxs_file"] + '" -d 147.5\n' in render_script(
+        config, plan
+    )
+
+    factory.write(nexus={"distance": {"5-": 150}})
+    changed = plan_integrate(factory.load(), db, 5)
+    assert changed.input_hash != plan.input_hash
+    assert changed.context["images"][0].endswith("0000005_150mm.nxs")
+
+
 def test_plan_and_hash(factory, db, clock):
     config = ready_runs(factory, db, clock, [1])
     db.annotate([1], {"sample": "cld", "chip": "alpha"})

@@ -69,9 +69,9 @@ def test_demo_and_fixtures(tmp_path):
     assert [d["dataCollectionId"] for d in dcs] == [1, 2, 3]
 
 
-def test_rayonix2nxs_geometry_from_file(tmp_path, capsys):
-    """Pixel size from the MarCCD frame header, distance and beam centre from
-    the pyFAI calibration, as in the November 2026 files."""
+def test_rayonix2nxs_geometry(tmp_path, capsys):
+    """Pixel size from the MarCCD frame header and beam centre from the pyFAI
+    calibration, as in the November 2026 files."""
     import struct
 
     import numpy as np
@@ -91,11 +91,11 @@ def test_rayonix2nxs_geometry_from_file(tmp_path, capsys):
             ai[key] = value
     out = tmp_path / "0000006.nxs"
     rayonix2nxs([str(source), "-o", str(out)])
-    assert "header detector_0_distance is 120.00" in capsys.readouterr().out
     with h5py.File(out, "r") as f:
         det = f["entry/instrument/detector"]
         assert det["x_pixel_size"][()] == pytest.approx(156.4e-6)
-        assert det["distance"][()] == pytest.approx(147.5)
+        # pyFAI's distance is ignored: the distance is measured separately
+        assert det["distance"][()] == pytest.approx(120)
         assert det["beam_center_x"][()] == pytest.approx(3.2 / 0.1564)
         assert det["beam_center_y"][()] == pytest.approx(3.0 / 0.1564)
         assert det["saturation_value"][()] == 65534
@@ -104,6 +104,7 @@ def test_rayonix2nxs_geometry_from_file(tmp_path, capsys):
 
     # Overrides win
     rayonix2nxs([str(source), "-o", str(out), "-d", "130", "-b", "20,21"])
+    assert "header detector_0_distance is 120.00" in capsys.readouterr().out
     with h5py.File(out, "r") as f:
         det = f["entry/instrument/detector"]
         assert det["distance"][()] == pytest.approx(130)

@@ -12,6 +12,9 @@
    uv run python -m pal.rayonix2nxs 0000001.h5 -o 0000001.nxs
    dials.import 0000001.nxs && dials.image_viewer imported.expt
    ```
+   The converter prints the pixel size, distance and beam centre it used.
+   The file's distance is not trusted: set the measured one in
+   `nexus.distance` (mm, by run range), which pal passes as `-d`.
 4. Start with `backend.kind: dry-run`, confirm one run, and read its script
    with `pal render integrate run:N`. Switch to `condor` when it looks right.
 

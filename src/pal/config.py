@@ -99,6 +99,26 @@ class NexusConfig(Strict):
     enabled: bool = True
     # beside_raw: write next to the h5 (relative link); proc: under proc/nexus
     location: Literal["beside_raw", "proc"] = "beside_raw"
+    # Measured sample-detector distance in mm, by run range. Written into the
+    # .nxs in place of the file's own value. Once set, a run no range covers
+    # can't be processed. A refined reference geometry still overrides it.
+    distance: dict[str, float] = {}
+
+    @field_validator("distance", mode="before")
+    @classmethod
+    def _keys_as_text(cls, value: Any) -> Any:
+        if isinstance(value, dict):
+            return {str(k): v for k, v in value.items()}
+        return value
+
+    @field_validator("distance")
+    @classmethod
+    def _check_ranges(cls, value: dict[str, float]) -> dict[str, float]:
+        RangeMap(value)  # raises on bad keys or overlaps
+        for key, mm in value.items():
+            if mm <= 0:
+                raise ValueError(f"distance {key}: must be positive, not {mm}")
+        return value
 
 
 class SoftwareConfig(Strict):
@@ -403,6 +423,9 @@ class Config(Strict):
 
     def mask_for(self, run: int) -> Path | None:
         return RangeMap(self.mask).get(run)
+
+    def nexus_distance_for(self, run: int) -> float | None:
+        return RangeMap(self.nexus.distance).get(run)
 
     def db_path(self) -> Path:
         base = self.source.parent if self.source else Path.cwd()

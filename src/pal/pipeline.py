@@ -151,7 +151,7 @@ def plan_integrate(config: Config, db: Database, run: int) -> Plan:
         "hitfind_dir": str(hitfind / str(run)) if hitfind else None,
         **_software_context(config),
     }
-    hash_inputs = {
+    hash_inputs: dict[str, Any] = {
         "sample": {
             k: v
             for k, v in context["sample"].items()
@@ -194,26 +194,38 @@ def _run_data(
     images: list[str] = []
     make_nxs = False
     raw_file = nxs_file = None
+    nxs_distance: float | None = None
     rayonix = [f for f in files if config.detectors[f["detector"]].kind == "rayonix"]
     if rayonix and config.nexus.enabled:
         if len(rayonix) > 1:
             problems.append(f"{len(rayonix)} Rayonix files; expected one")
             return None
         raw = Path(rayonix[0]["path"])
+        nxs_distance = config.nexus_distance_for(run)
+        if config.nexus.distance and nxs_distance is None:
+            problems.append("no nexus distance covers this run")
+            return None
+        # The .nxs is written once and reused, so a different distance needs
+        # a different file
+        name = raw.stem + (f"_{nxs_distance:g}mm" if nxs_distance else "") + ".nxs"
         if config.nexus.location == "beside_raw":
-            nxs = raw.with_suffix(".nxs")
+            nxs = raw.with_name(name)
         else:
-            nxs = (
-                config.visit.proc_path()
-                / "nexus"
-                / f"{run:07d}"
-                / raw.with_suffix(".nxs").name
-            )
+            nxs = config.visit.proc_path() / "nexus" / f"{run:07d}" / name
         make_nxs, raw_file, nxs_file = True, str(raw), str(nxs)
         images = [str(nxs)]
     else:
         images = sorted(f["path"] for f in files)
 
+    hash_inputs: dict[str, Any] = {
+        "geometry": file_identity(geometry),
+        "mask": file_identity(mask),
+        "files": sorted([f["path"], f["size"], int(f["mtime"])] for f in files),
+        "make_nxs": make_nxs,
+    }
+    if nxs_distance is not None:
+        # Only when set, so hashes from before this option are unchanged
+        hash_inputs["nxs_distance"] = nxs_distance
     return RunData(
         context={
             "geometry": str(geometry) if geometry else None,
@@ -222,13 +234,9 @@ def _run_data(
             "make_nxs": make_nxs,
             "raw_file": raw_file,
             "nxs_file": nxs_file,
+            "nxs_distance": nxs_distance,
         },
-        hash_inputs={
-            "geometry": file_identity(geometry),
-            "mask": file_identity(mask),
-            "files": sorted([f["path"], f["size"], int(f["mtime"])] for f in files),
-            "make_nxs": make_nxs,
-        },
+        hash_inputs=hash_inputs,
     )
 
 
@@ -264,7 +272,7 @@ def plan_characterise(config: Config, db: Database, run: int) -> Plan:
         "index_without_cell": settings.index_without_cell,
         **_software_context(config),
     }
-    hash_inputs = {
+    hash_inputs: dict[str, Any] = {
         "candidates": [
             [c["key"], c["space_group"], c["unit_cell"]] for c in context["candidates"]
         ],
@@ -402,7 +410,7 @@ def plan_reduce(config: Config, db: Database, name: str) -> Plan:
         "groups": approach.groups(),
         **_software_context(config),
     }
-    hash_inputs = {
+    hash_inputs: dict[str, Any] = {
         "integrate": sorted([j["id"], j["input_hash"]] for j in jobs),
         "reference": file_identity(config.samples[sample_key].pdb),
     }
@@ -453,7 +461,7 @@ def plan_downstream(config: Config, db: Database, dataset: str, label: str) -> P
         "sample": sample,
         **_software_context(config),
     }
-    hash_inputs = {
+    hash_inputs: dict[str, Any] = {
         "reduce": [reduce_job["id"], reduce_job["input_hash"]],
         "mtz": file_identity(product["path"]),
         "pdb": file_identity(sample["pdb"]),

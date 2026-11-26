@@ -12,6 +12,7 @@ INTEGRATE_DEFAULT = r"""
 if [[ ! -f "{{ nxs_file }}" ]]; then
     echo "Generating {{ nxs_file }}"
     "{{ pal_python }}" -m pal.rayonix2nxs "{{ raw_file }}" -o "{{ nxs_file }}"
+{%- if nxs_distance %} -d {{ nxs_distance }}{% endif %}
 fi
 {%- endif %}
 xia2.ssx \
@@ -85,6 +86,7 @@ CHARACTERISE_DEFAULT = r"""
 if [[ ! -f "{{ nxs_file }}" ]]; then
     echo "Generating {{ nxs_file }}"
     "{{ pal_python }}" -m pal.rayonix2nxs "{{ raw_file }}" -o "{{ nxs_file }}"
+{%- if nxs_distance %} -d {{ nxs_distance }}{% endif %}
 fi
 {%- endif %}
 dials.import \

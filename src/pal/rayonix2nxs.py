@@ -1,8 +1,9 @@
 """Write a NeXus (NXmx) wrapper for a PAL Rayonix h5 file.
 
 Ported from the 2024 xfel-pal tool. Checked against a November 2026 file
-for layout and pixel reading; geometry comes from the file (see main) and
-should be replaced by a refined reference_geometry once data index.
+for layout and pixel reading. Pixel size and beam centre come from the file;
+the distance should be the measured one (--distance, which pal passes from
+nexus.distance). A refined reference_geometry overrides all of these.
 """
 
 from __future__ import annotations
@@ -412,19 +413,17 @@ class PALRayonixRun:
             )
         except KeyError:
             return None
-        # pyFAI's conversion to the direct-beam (Fit2D) geometry
+        # pyFAI's conversion to the direct-beam (Fit2D) geometry. Its distance
+        # is not used: the distance is measured separately (--distance).
         return PyFAIGeometry(
-            distance=dist / (math.cos(rot1) * math.cos(rot2)),
             beam_fast=poni2 - dist * math.tan(rot1),
             beam_slow=poni1 + dist * math.tan(rot2) / math.cos(rot1),
         )
 
 
 class PyFAIGeometry(BaseModel):
-    """Direct-beam geometry in mm: sample-to-detector distance along the beam,
-    and where the beam hits the detector from the first pixel's corner."""
+    """Where the beam hits the detector, in mm from the first pixel's corner."""
 
-    distance: float
     beam_fast: float
     beam_slow: float
 
@@ -442,8 +441,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "-d",
         "--distance",
-        help="Known distance to Detector, in mm. Default: the file's pyFAI "
-        "calibration (header/ai_setting), else header/detector_0_distance",
+        help="Measured distance to Detector, in mm. Default: "
+        "header/detector_0_distance (the pyFAI calibration's is not used)",
         type=float,
     )
     parser.add_argument(
@@ -504,8 +503,6 @@ def main(argv: list[str] | None = None) -> None:
     header_distance = source.run.detector_distance
     if args.distance:
         distance_mm, distance_source = args.distance, "--distance"
-    elif pyfai:
-        distance_mm, distance_source = pyfai.distance, "pyFAI calibration"
     else:
         distance_mm, distance_source = header_distance, "header detector_0_distance"
     if args.beam_centre:
@@ -520,7 +517,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     print(f"  distance    {distance_mm:.2f} mm ({distance_source})")
     print(f"  beam centre {beam_px[0]:.1f}, {beam_px[1]:.1f} px ({beam_source})")
-    if abs(distance_mm - header_distance) > 1:
+    if args.distance and abs(distance_mm - header_distance) > 1:
         print(f"  note: header detector_0_distance is {header_distance:.2f} mm")
     detector_distance = pint.Quantity(distance_mm, "mm")
 
