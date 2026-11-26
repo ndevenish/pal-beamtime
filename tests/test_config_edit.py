@@ -248,3 +248,19 @@ def test_git_commit(factory, db):
         text=True,
     ).stdout
     assert "Drop split" in log and "alice" in log
+
+
+def test_distance_table():
+    doc = load_doc(EXAMPLE.read_text())
+    set_range_table("distance", [("5-", "147.5"), ("1-4", "150")])(doc)
+    config = config_from_text(dump_doc(doc))
+    assert config.nexus.distance == {"1-4": 150.0, "5-": 147.5}
+    # Emptying the table removes it, and the nexus section if nothing else is there
+    set_range_table("distance", [])(doc)
+    assert config_from_text(dump_doc(doc)).nexus.distance == {}
+    with pytest.raises(EditError, match="not a number"):
+        set_range_table("distance", [("1-", "far")])
+    with pytest.raises(EditError, match="positive"):
+        set_range_table("distance", [("1-", "-3")])
+    with pytest.raises(EditError, match="needs both a run range and a distance"):
+        set_range_table("distance", [("1-", "")])

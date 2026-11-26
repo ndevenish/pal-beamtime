@@ -18,8 +18,33 @@ import { ErrorAlert, Loaded, Muted, PageTitle, SectionTitle } from "../../compon
 import { CheckButton, useConfigEdit } from "../../components/configEdit";
 import NotFound from "../NotFound";
 
-type Kind = "geometry" | "mask";
+type Kind = Schemas["RangesPage"]["kind"];
 type Page = Schemas["RangesPage"];
+
+const KINDS: Record<
+  Kind,
+  { title: string; value: string; what: string; placeholder?: string; changeHint: string }
+> = {
+  geometry: {
+    title: "Geometry",
+    value: "File",
+    what: "reference geometry (.expt)",
+    changeHint: "The usual change after re-refining geometry mid-beamtime",
+  },
+  mask: {
+    title: "Mask",
+    value: "File",
+    what: "mask (.mask)",
+    changeHint: "The usual change after making a new mask mid-beamtime",
+  },
+  distance: {
+    title: "Detector distance",
+    value: "Distance (mm)",
+    what: "measured sample–detector distance",
+    placeholder: "e.g. 147.5",
+    changeHint: "The usual change after moving the detector",
+  },
+};
 
 function SplitForm({ page }: { page: Page }) {
   const [start, setStart] = useState(page.last_run != null ? String(page.last_run + 1) : "");
@@ -66,11 +91,13 @@ function SplitForm({ page }: { page: Page }) {
             sx={{ width: 120 }}
           />
           <TextField
-            label="File"
+            label={KINDS[page.kind].value}
             required
             value={path}
+            placeholder={KINDS[page.kind].placeholder}
             onChange={(e) => setPath(e.target.value)}
-            sx={{ flexGrow: 1, minWidth: 360 }}
+            slotProps={page.kind === "distance" ? { htmlInput: { inputMode: "decimal" } } : {}}
+            sx={page.kind === "distance" ? { width: 160 } : { flexGrow: 1, minWidth: 360 }}
           />
           <CheckButton disabled={edit.checking} />
         </Box>
@@ -114,7 +141,7 @@ function TableForm({ page }: { page: Page }) {
           <TableHead>
             <TableRow>
               <TableCell sx={{ width: "14em" }}>Runs</TableCell>
-              <TableCell>File</TableCell>
+              <TableCell>{KINDS[page.kind].value}</TableCell>
               <TableCell sx={{ width: "12em" }}>Covers</TableCell>
               <TableCell sx={{ width: 48 }} />
             </TableRow>
@@ -136,6 +163,7 @@ function TableForm({ page }: { page: Page }) {
                     <TextField
                       fullWidth
                       value={path}
+                      placeholder={path ? undefined : KINDS[page.kind].placeholder}
                       onChange={(e) => setCell(i, 1, e.target.value)}
                     />
                   </TableCell>
@@ -178,7 +206,7 @@ function TableForm({ page }: { page: Page }) {
 
 export default function Ranges() {
   const kind = useParams().kind as Kind;
-  const valid = kind === "geometry" || kind === "mask";
+  const valid = kind in KINDS;
   const page = useQuery({
     queryKey: ["config", "ranges", kind],
     queryFn: () => call(client.GET("/api/config/ranges/{kind}", { params: { path: { kind } } })),
@@ -195,26 +223,31 @@ export default function Ranges() {
           <PageTitle
             sub={
               <>
-                Which {kind === "geometry" ? "reference geometry (.expt)" : "mask (.mask)"} each run
-                is processed with. Ranges are <code>N</code>, <code>N-M</code> or open-ended{" "}
-                <code>N-</code>, and may not overlap.{" "}
+                Which {KINDS[kind].what} each run is processed with.
+                {kind === "distance" &&
+                  " It is written into the NeXus file made from the Rayonix data, in place of the distance the file records; a refined reference geometry still overrides it."}{" "}
+                Ranges are <code>N</code>, <code>N-M</code> or open-ended <code>N-</code>, and may
+                not overlap.{" "}
                 {p.rows.length
                   ? "Every processed run must be covered: runs outside all ranges can't be confirmed."
-                  : "The table is empty, so runs are processed without one."}
+                  : kind === "distance"
+                    ? "The table is empty, so each run uses the distance recorded in its file."
+                    : "The table is empty, so runs are processed without one."}
               </>
             }
           >
-            {kind === "geometry" ? "Geometry" : "Mask"} by run
+            {KINDS[kind].title} by run
           </PageTitle>
           {p.n_uncovered > 0 && (
             <Alert severity="error" sx={{ mb: 2 }}>
               {p.n_uncovered} runs seen so far are not covered: {p.uncovered}
             </Alert>
           )}
-          <SectionTitle>New file from a run onwards</SectionTitle>
+          <SectionTitle>
+            {kind === "distance" ? "New distance" : "New file"} from a run onwards
+          </SectionTitle>
           <Typography color="text.secondary" sx={{ mb: 1.5 }}>
-            The usual change after re-refining {kind} mid-beamtime: ranges that overlap are cut back
-            to make room.
+            {KINDS[kind].changeHint}: ranges that overlap are cut back to make room.
           </Typography>
           <SplitForm key={p.base_hash} page={p} />
           <SectionTitle>Edit the table</SectionTitle>

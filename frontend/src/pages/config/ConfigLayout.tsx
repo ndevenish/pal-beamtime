@@ -9,6 +9,7 @@ const TABS = [
   ["/config/datasets", "Datasets"],
   ["/config/ranges/geometry", "Geometry"],
   ["/config/ranges/mask", "Mask"],
+  ["/config/ranges/distance", "Distance"],
   ["/config/approaches", "Approaches"],
   ["/config/raw", "Raw YAML"],
   ["/config/history", "History"],

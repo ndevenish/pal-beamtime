@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
@@ -34,6 +35,7 @@ from ..config_edit import (
     delete_approach,
     delete_entry,
     load_doc,
+    range_table,
     sample_usage,
     set_approach,
     set_current_approach,
@@ -511,16 +513,19 @@ class DatasetsPage(Model):
     current_reduce: str
 
 
+RangeKind = Literal["geometry", "mask", "distance"]
+
+
 class RangeRow(Model):
     range: str
-    path: str
-    exists: bool
+    path: str = Field(description="The file, or the distance in mm for distance")
+    exists: bool = Field(description="The file exists (always true for distance)")
     covered: int
 
 
 class RangesPage(Model):
     base_hash: str
-    kind: Literal["geometry", "mask"]
+    kind: RangeKind
     rows: list[RangeRow]
     uncovered: str
     n_uncovered: int
@@ -1352,18 +1357,18 @@ def _config_routes(
     # Geometry and mask
 
     @api.get("/config/ranges/{kind}")
-    def ranges(kind: Literal["geometry", "mask"]) -> RangesPage:
-        table = getattr(engine.config, kind)
+    def ranges(kind: RangeKind) -> RangesPage:
+        table = range_table(engine.config, kind)
         seen = [r["run"] for r in engine.db.runs()]
         rmap = RangeMap(table)
         rows = [
             RangeRow(
                 range=str(rng),
-                path=str(path),
-                exists=path.is_file(),
+                path=f"{value:g}" if kind == "distance" else str(value),
+                exists=kind == "distance" or Path(value).is_file(),
                 covered=sum(1 for r in seen if r in rng),
             )
-            for rng, path in rmap.items()
+            for rng, value in rmap.items()
         ]
         uncovered = [r for r in seen if rmap.get(r) is None] if len(rmap) else []
         return RangesPage(
@@ -1376,7 +1381,7 @@ def _config_routes(
         )
 
     @api.post("/config/ranges/{kind}/preview")
-    def ranges_preview(kind: Literal["geometry", "mask"], body: RangesBody) -> Preview:
+    def ranges_preview(kind: RangeKind, body: RangesBody) -> Preview:
         try:
             edit = set_range_table(kind, body.rows)
         except EditError as e:
@@ -1384,15 +1389,15 @@ def _config_routes(
         return preview(edit, f"Edit {kind} table", body.base_hash)
 
     @api.post("/config/ranges/{kind}/split/preview")
-    def ranges_split_preview(
-        kind: Literal["geometry", "mask"], body: SplitBody
-    ) -> Preview:
+    def ranges_split_preview(kind: RangeKind, body: SplitBody) -> Preview:
         if body.end is not None and body.end < body.start:
             raise _invalid("Runs: end before start")
         path = body.path.strip()
         if not path:
-            raise _invalid("A file is needed")
-        current = [(k, str(v)) for k, v in getattr(engine.config, kind).items()]
+            raise _invalid(
+                "A distance is needed" if kind == "distance" else "A file is needed"
+            )
+        current = [(k, str(v)) for k, v in range_table(engine.config, kind).items()]
         try:
             edit = set_range_table(
                 kind, split_ranges(current, body.start, body.end, path)
@@ -1404,7 +1409,8 @@ def _config_routes(
             if body.end is not None
             else f"{body.start} onwards"
         )
-        return preview(edit, f"Use {path} as {kind} for runs {span}", body.base_hash)
+        what = f"{path} mm" if kind == "distance" else path
+        return preview(edit, f"Use {what} as {kind} for runs {span}", body.base_hash)
 
     # Approaches
 

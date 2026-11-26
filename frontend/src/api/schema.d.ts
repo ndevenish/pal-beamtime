@@ -1283,9 +1283,15 @@ export interface components {
     RangeRow: {
       /** Covered */
       covered: number;
-      /** Exists */
+      /**
+       * Exists
+       * @description The file exists (always true for distance)
+       */
       exists: boolean;
-      /** Path */
+      /**
+       * Path
+       * @description The file, or the distance in mm for distance
+       */
       path: string;
       /** Range */
       range: string;
@@ -1305,7 +1311,7 @@ export interface components {
        * Kind
        * @enum {string}
        */
-      kind: "geometry" | "mask";
+      kind: "geometry" | "mask" | "distance";
       /** Last Run */
       last_run: number | null;
       /** N Uncovered */
@@ -2116,7 +2122,7 @@ export interface operations {
       query?: never;
       header?: never;
       path: {
-        kind: "geometry" | "mask";
+        kind: "geometry" | "mask" | "distance";
       };
       cookie?: never;
     };
@@ -2147,7 +2153,7 @@ export interface operations {
       query?: never;
       header?: never;
       path: {
-        kind: "geometry" | "mask";
+        kind: "geometry" | "mask" | "distance";
       };
       cookie?: never;
     };
@@ -2182,7 +2188,7 @@ export interface operations {
       query?: never;
       header?: never;
       path: {
-        kind: "geometry" | "mask";
+        kind: "geometry" | "mask" | "distance";
       };
       cookie?: never;
     };

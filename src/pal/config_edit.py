@@ -238,50 +238,83 @@ def set_dataset(name: str, values: dict[str, Any], original: str | None = None) 
     return edit
 
 
-def normalise_ranges(rows: Iterable[tuple[str, str]]) -> list[tuple[str, str]]:
-    """Validated (range, path) rows, blank rows dropped, sorted by start run."""
-    out: list[tuple[RunRange, str]] = []
+RANGE_KINDS = ("geometry", "mask", "distance")
+
+
+def range_table(config: Config, kind: str) -> dict[str, Any]:
+    """The config's table for a range kind: geometry/mask paths, or
+    nexus.distance in mm."""
+    if kind == "distance":
+        return dict(config.nexus.distance)
+    return dict(getattr(config, kind))
+
+
+def _parse_distance(text: str) -> float:
+    try:
+        mm = float(text)
+    except ValueError:
+        raise ValueError(f"Distance {text!r} is not a number of mm") from None
+    if not mm > 0:
+        raise ValueError(f"Distance {text!r} must be positive")
+    return mm
+
+
+def normalise_ranges(
+    rows: Iterable[tuple[str, str]], kind: str = "geometry"
+) -> list[tuple[str, Any]]:
+    """Validated (range, value) rows, blank rows dropped, sorted by start run.
+    Values are paths as text, or floats for distance."""
+    what = "distance" if kind == "distance" else "file"
+    out: list[tuple[RunRange, Any]] = []
     problems = []
-    for key, path in rows:
-        key, path = (key or "").strip(), (path or "").strip()
-        if not key and not path:
+    for key, value in rows:
+        key, value = (key or "").strip(), (value or "").strip()
+        if not key and not value:
             continue
-        if not key or not path:
-            problems.append(f"Row {key or path!r} needs both a run range and a file")
+        if not key or not value:
+            problems.append(f"Row {key or value!r} needs both a run range and a {what}")
             continue
         try:
-            out.append((RunRange.parse(key), path))
+            rng = RunRange.parse(key)
+            out.append((rng, _parse_distance(value) if kind == "distance" else value))
         except ValueError as e:
             problems.append(str(e))
     try:
-        RangeMap({str(r): p for r, p in out})
+        RangeMap({str(r): v for r, v in out})
     except ValueError as e:
         problems.append(str(e))
     if problems:
         raise EditError(problems)
-    return [(str(r), p) for r, p in sorted(out)]
+    return [(str(r), v) for r, v in sorted(out, key=lambda item: item[0])]
 
 
 def set_range_table(kind: str, rows: Iterable[tuple[str, str]]) -> Edit:
-    if kind not in ("geometry", "mask"):
+    if kind not in RANGE_KINDS:
         raise EditError(f"Unknown table {kind!r}")
-    clean = normalise_ranges(rows)
+    clean = normalise_ranges(rows, kind)
 
     def edit(doc: CommentedMap) -> None:
-        table = _section(doc, kind)
+        if kind == "distance":
+            table = _section(_section(doc, "nexus"), "distance")
+        else:
+            table = _section(doc, kind)
         wanted = dict(clean)
         existing = {str(RunRange.parse(k)): k for k in table}
         for norm, raw in existing.items():
             if norm not in wanted:
                 del table[raw]
-        for key, path in clean:
+        for key, value in clean:
             raw = existing.get(key)
             if raw is not None:
-                if str(table[raw]) != path:
-                    table[raw] = path
+                if table[raw] != value and str(table[raw]) != str(value):
+                    table[raw] = value
                 table.move_to_end(raw)
             else:
-                table[key] = path
+                table[key] = value
+        if kind == "distance" and not table:
+            del doc["nexus"]["distance"]
+            if not doc["nexus"]:
+                del doc["nexus"]
 
     return edit
 

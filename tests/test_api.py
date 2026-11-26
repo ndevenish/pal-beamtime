@@ -399,3 +399,26 @@ def test_version_changes_only_with_data(app_client, factory):
     # A loop error appearing (or clearing) changes it too
     engine.loop_error = "boom"
     assert client.get("/api/version").json()["version"] != v2
+
+
+def test_distance_table_blocks_uncovered_runs(app_client):
+    client, engine = app_client
+    client.post("/api/annotate", json={"runs": "1-3", "sample": "cld", "chip": "a"})
+    preview = client.post(
+        "/api/config/ranges/distance/split/preview",
+        json={"base_hash": _base(engine), "start": 3, "path": "147.5"},
+    ).json()
+    assert any("3-: 147.5" in line for line in preview["diff"])
+    # Runs 1 and 2 are pending and no longer covered
+    assert preview["impact"]["pending_blocked"] == [1, 2]
+    r = client.post(
+        "/api/config/commit",
+        json={"new_text": preview["new_text"], "base_hash": preview["base_hash"]},
+    )
+    assert r.status_code == 200
+    assert engine.config.nexus.distance == {"3-": 147.5}
+    page = client.get("/api/config/ranges/distance").json()
+    assert page["rows"] == [
+        {"range": "3-", "path": "147.5", "exists": True, "covered": 1}
+    ]
+    assert page["n_uncovered"] == 2
