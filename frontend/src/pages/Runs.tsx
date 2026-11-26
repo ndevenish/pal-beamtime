@@ -135,7 +135,6 @@ export default function Runs() {
   const runs = useQuery({
     queryKey: ["runs"],
     queryFn: () => call(client.GET("/api/runs")),
-    refetchInterval: 5000,
   });
   const config = useConfigOverview();
   const { who } = useWho();

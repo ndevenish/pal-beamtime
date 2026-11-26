@@ -57,7 +57,6 @@ export default function Pending() {
   const pending = useQuery({
     queryKey: ["pending"],
     queryFn: () => call(client.GET("/api/pending")),
-    refetchInterval: 5000,
   });
   const { who } = useWho();
   const notify = useNotify();

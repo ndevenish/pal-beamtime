@@ -193,3 +193,31 @@ def test_job_directory_contents(factory, db, clock):
     assert (wd / "run.sh").is_file() and (wd / "ssx_results.py").is_file()
     meta = json.loads((wd / "job.json").read_text())
     assert meta["input_hash"] == job["input_hash"]
+
+
+def test_noop_writes_leave_the_change_counter_alone(db):
+    db.upsert_file("/r/1.h5", 1, "rayonix", 10, 1.0, 100.0)
+    db.mark_file("/r/1.h5", ready_at=5.0, n_frames=3)
+    db.set_run_ready(1, 5.0, 3)
+    job = db.create_job(
+        stage="integrate",
+        target="run:1",
+        approach="a",
+        fingerprint="f",
+        input_hash="h",
+        inputs={},
+        workdir="/w",
+    )
+    db.update_job(job, state="running", message=None)
+    before = db.version()
+    db.upsert_file("/r/1.h5", 1, "rayonix", 10, 1.0, 200.0)
+    db.mark_file("/r/1.h5", ready_at=5.0, n_frames=3)
+    db.set_run_ready(1, 5.0, 3)
+    db.update_job(job, state="running", message=None)
+    db.set_bad([1], False)
+    db.unconfirm([1])
+    assert db.confirm([], "x") == 0
+    db.annotate([1], {"chip": None})
+    assert db.version() == before
+    db.update_job(job, state="done")
+    assert db.version() == before + 1

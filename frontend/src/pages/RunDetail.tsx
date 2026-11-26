@@ -30,7 +30,6 @@ export default function RunDetail() {
   const detail = useQuery({
     queryKey: ["run", run],
     queryFn: () => call(client.GET("/api/runs/{run}", { params: { path: { run } } })),
-    refetchInterval: 5000,
   });
   const { queue, error, dialog } = useQueue();
   const { who } = useWho();

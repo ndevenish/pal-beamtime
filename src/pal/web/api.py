@@ -12,6 +12,7 @@ against), and `/api/config/commit` writes it if the file hasn't changed since.
 
 from __future__ import annotations
 
+import hashlib
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Literal
@@ -194,6 +195,15 @@ class Status(Model):
     last_tick: float | None
     config_error: str | None
     loop_error: str | None
+    now: float
+
+
+class Version(Model):
+    version: str = Field(
+        description="Opaque: changes whenever data the pages show may have changed"
+    )
+    last_scan: float | None
+    last_tick: float | None
     now: float
 
 
@@ -734,6 +744,28 @@ def build_router(engine: Engine) -> APIRouter:
             last_tick=engine.last_tick,
             config_error=engine.config_error,
             loop_error=engine.loop_error,
+            now=time.time(),
+        )
+
+    @api.get("/version")
+    def version() -> Version:
+        """Cheap to poll: the frontend refetches its data when `version` changes.
+
+        Covers the database (every real write bumps a counter), the config file
+        (including hand edits, which only reach the server by reload) and the
+        server's error banners. Scan and tick times change on every pass, so
+        they are returned alongside rather than folded in.
+        """
+        errors = f"{engine.config_error or ''}|{engine.loop_error or ''}"
+        parts = [
+            str(engine.db.version()),
+            repr(engine.config_mtime),
+            hashlib.sha1(errors.encode()).hexdigest()[:8],
+        ]
+        return Version(
+            version="-".join(parts),
+            last_scan=engine.last_scan,
+            last_tick=engine.last_tick,
             now=time.time(),
         )
 

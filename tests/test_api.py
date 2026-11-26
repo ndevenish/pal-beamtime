@@ -1,5 +1,7 @@
 """The JSON API the frontend uses."""
 
+import time
+
 import pytest
 from conftest import FakeBackend
 from fastapi.testclient import TestClient
@@ -364,3 +366,36 @@ def test_raw_editor(app_client):
         },
     ).json()
     assert preview["impact"]["empty"] and not preview["unchanged"]
+
+
+def test_version_changes_only_with_data(app_client, factory):
+    import os
+
+    client, engine = app_client
+    v0 = client.get("/api/version").json()
+    assert set(v0) == {"version", "last_scan", "last_tick", "now"}
+
+    # Scanning unchanged files and ticking an idle scheduler write nothing
+    engine.watcher.scan()
+    engine.scheduler.tick()
+    assert client.get("/api/version").json()["version"] == v0["version"]
+    # Nor does a write that changes nothing
+    client.post("/api/bad", json={"runs": "1", "bad": False})
+    assert client.get("/api/version").json()["version"] == v0["version"]
+
+    client.post("/api/annotate", json={"runs": "1", "chip": "c1"})
+    v1 = client.get("/api/version").json()["version"]
+    assert v1 != v0["version"]
+    client.post("/api/annotate", json={"runs": "1", "chip": "c1"})  # same again
+    assert client.get("/api/version").json()["version"] == v1
+
+    # A hand edit to the config file, once the server reloads it
+    factory.path.write_text(factory.path.read_text() + "# hand edit\n")
+    os.utime(factory.path, (time.time() + 5, time.time() + 5))
+    engine.maybe_reload()
+    v2 = client.get("/api/version").json()["version"]
+    assert v2 != v1
+
+    # A loop error appearing (or clearing) changes it too
+    engine.loop_error = "boom"
+    assert client.get("/api/version").json()["version"] != v2

@@ -183,6 +183,9 @@ export default function Ranges() {
     queryKey: ["config", "ranges", kind],
     queryFn: () => call(client.GET("/api/config/ranges/{kind}", { params: { path: { kind } } })),
     enabled: valid,
+    // The forms are keyed on the file's hash: don't reset them under someone typing
+    refetchOnWindowFocus: false,
+    meta: { live: false },
   });
   if (!valid) return <NotFound />;
   return (

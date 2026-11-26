@@ -160,6 +160,22 @@ class Database:
             "ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1"
         )
 
+    def _set(
+        self, conn: sqlite3.Connection, table: str, key: str, value: Any, **fields: Any
+    ) -> int:
+        """Update fields of one row, only where they differ. Returns rows changed.
+
+        SQLite counts an UPDATE that rewrites the same values as a change, so
+        the IS NOT guard is what keeps the change counter quiet on no-op writes.
+        """
+        sets = ", ".join(f"{k}=?" for k in fields)
+        differs = " OR ".join(f"{k} IS NOT ?" for k in fields)
+        cur = conn.execute(
+            f"UPDATE {table} SET {sets} WHERE {key}=? AND ({differs})",
+            (*fields.values(), value, *fields.values()),
+        )
+        return cur.rowcount
+
     def version(self) -> int:
         with self.connect() as conn:
             row = conn.execute("SELECT value FROM meta WHERE key='version'").fetchone()
@@ -217,12 +233,17 @@ class Database:
         check_error: str | None = None,
     ) -> None:
         with self.connect() as conn:
-            conn.execute(
-                "UPDATE files SET ready_at=?, n_frames=?, expected_frames=?, check_error=? "
-                "WHERE path=?",
-                (ready_at, n_frames, expected_frames, check_error, path),
-            )
-            self.bump(conn)
+            if self._set(
+                conn,
+                "files",
+                "path",
+                path,
+                ready_at=ready_at,
+                n_frames=n_frames,
+                expected_frames=expected_frames,
+                check_error=check_error,
+            ):
+                self.bump(conn)
 
     def files(self, run: int | None = None) -> list[dict]:
         with self.connect() as conn:
@@ -238,11 +259,10 @@ class Database:
         self, run: int, ready_at: float | None, n_frames: int | None
     ) -> None:
         with self.connect() as conn:
-            conn.execute(
-                "UPDATE runs SET ready_at=?, n_frames=? WHERE run=?",
-                (ready_at, n_frames, run),
-            )
-            self.bump(conn)
+            if self._set(
+                conn, "runs", "run", run, ready_at=ready_at, n_frames=n_frames
+            ):
+                self.bump(conn)
 
     def runs(self) -> list[dict]:
         with self.connect() as conn:
@@ -279,23 +299,28 @@ class Database:
                     (now, who, run),
                 )
                 count += cur.rowcount
-            self.bump(conn)
+            if count:
+                self.bump(conn)
             return count
 
     def unconfirm(self, runs: list[int]) -> None:
         with self.connect() as conn:
-            for run in runs:
-                conn.execute(
-                    "UPDATE runs SET confirmed_at=NULL, confirmed_by=NULL WHERE run=?",
-                    (run,),
+            changed = sum(
+                self._set(
+                    conn, "runs", "run", run, confirmed_at=None, confirmed_by=None
                 )
-            self.bump(conn)
+                for run in runs
+            )
+            if changed:
+                self.bump(conn)
 
     def set_bad(self, runs: list[int], bad: bool) -> None:
         with self.connect() as conn:
-            for run in runs:
-                conn.execute("UPDATE runs SET bad=? WHERE run=?", (int(bad), run))
-            self.bump(conn)
+            changed = sum(
+                self._set(conn, "runs", "run", run, bad=int(bad)) for run in runs
+            )
+            if changed:
+                self.bump(conn)
 
     # Annotations
 
@@ -319,6 +344,7 @@ class Database:
         if bad:
             raise ValueError(f"Unknown annotation fields: {', '.join(sorted(bad))}")
         now = time.time()
+        changed = False
         with self.connect() as conn:
             for run in runs:
                 conn.execute(
@@ -349,7 +375,9 @@ class Database:
                         "VALUES (?, ?, ?, ?, ?, ?)",
                         (run, field, old_stored, stored, now, who),
                     )
-            self.bump(conn)
+                    changed = True
+            if changed:
+                self.bump(conn)
 
     def annotation_log(self, run: int | None = None, limit: int = 200) -> list[dict]:
         with self.connect() as conn:
@@ -408,12 +436,9 @@ class Database:
             and not isinstance(fields["stats"], str)
         ):
             fields["stats"] = json.dumps(fields["stats"])
-        sets = ", ".join(f"{k}=?" for k in fields)
         with self.connect() as conn:
-            conn.execute(
-                f"UPDATE jobs SET {sets} WHERE id=?", (*fields.values(), job_id)
-            )
-            self.bump(conn)
+            if self._set(conn, "jobs", "id", job_id, **fields):
+                self.bump(conn)
 
     def job(self, job_id: int) -> dict | None:
         with self.connect() as conn:

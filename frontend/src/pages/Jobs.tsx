@@ -26,7 +26,6 @@ export default function Jobs() {
           params: { query: { state: state || undefined, stage: stage || undefined } },
         }),
       ),
-    refetchInterval: 5000,
   });
   const queryClient = useQueryClient();
   const cancel = useMutation({

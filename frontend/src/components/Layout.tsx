@@ -8,7 +8,7 @@ import Toolbar from "@mui/material/Toolbar";
 import Typography from "@mui/material/Typography";
 import { useEffect } from "react";
 import { NavLink, Outlet } from "react-router";
-import { useStatus } from "../api/queries";
+import { useLiveUpdates, useStatus } from "../api/queries";
 import { ago } from "../format";
 import { useWho } from "../who";
 
@@ -40,8 +40,10 @@ function WhoField() {
 }
 
 export default function Layout() {
+  const live = useLiveUpdates();
   const status = useStatus();
   const s = status.data;
+  const v = live.data;
   useEffect(() => {
     document.title = s ? `pal · ${s.visit}` : "pal";
   }, [s]);
@@ -86,16 +88,16 @@ export default function Layout() {
           {s && (
             <Typography variant="body2" color="text.secondary">
               backend: {s.backend} · {s.active_jobs} active · scan{" "}
-              {ago(s.last_scan, s.now) || "not yet"}
+              {ago(v?.last_scan, v?.now) || "not yet"}
             </Typography>
           )}
           <WhoField />
         </Toolbar>
       </AppBar>
       <Box component="main" sx={{ p: 2, pb: 8, maxWidth: 1600 }}>
-        {status.isError && (
+        {live.isError && (
           <Alert severity="error" sx={{ mb: 2 }}>
-            Can't reach the pal server: {String(status.error)}
+            Can't reach the pal server, so this page isn't updating: {String(live.error)}
           </Alert>
         )}
         {[s?.config_error, s?.loop_error].filter(Boolean).map((msg) => (

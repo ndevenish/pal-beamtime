@@ -166,7 +166,6 @@ export default function Datasets() {
   const datasets = useQuery({
     queryKey: ["datasets"],
     queryFn: () => call(client.GET("/api/datasets")),
-    refetchInterval: 10000,
   });
   const { who } = useWho();
   const notify = useNotify();

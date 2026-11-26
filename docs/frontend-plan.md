@@ -130,5 +130,8 @@ Each step is shippable on its own; the Jinja UI keeps working until step 7.
   form keeps what was typed when the server refuses it.
 - `openapi-fetch` gives typed requests from the generated `paths` type.
   TypeScript is held at 5.9 for openapi-typescript and typescript-eslint.
-- Not done: frontend tests, SSE (polling is 5-15 s), code splitting (one
+- Live updates: pages poll `/api/version` every 2 s (a database change
+  counter plus the config file's mtime) and refetch only when it moves, so
+  an idle page makes one tiny request per poll. SSE wasn't needed.
+- Not done: frontend tests, code splitting (one
   ~1.2 MB / 350 kB gzipped bundle, fine on the local network).

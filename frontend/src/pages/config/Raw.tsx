@@ -56,8 +56,9 @@ export default function Raw() {
   const raw = useQuery({
     queryKey: ["config", "raw"],
     queryFn: () => call(client.GET("/api/config/raw")),
-    // Don't replace what someone is typing
+    // Don't replace what someone is typing: a changed file is caught on Check
     refetchOnWindowFocus: false,
+    meta: { live: false },
   });
   return (
     <Loaded query={raw}>
