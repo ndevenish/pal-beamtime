@@ -15,7 +15,18 @@ if [[ ! -f "{{ nxs_file }}" ]]; then
 {%- if nxs_distance %} -d {{ nxs_distance }}{% endif %}
 fi
 {%- endif %}
+{%- if params.get("nproc") %}
+NPROC={{ params.get("nproc") }}
+{%- else %}
+# xia2.ssx's nproc=Auto sees every core on the node, not the cores this job
+# requested, so take the batch system's allocation when there is one.
+NPROC="${OMP_NUM_THREADS:-}"
+if [[ -z "$NPROC" && -n "${_CONDOR_JOB_AD:-}" ]]; then
+    NPROC=$(awk '$1 == "RequestCpus" {print $3}' "$_CONDOR_JOB_AD")
+fi
+{%- endif %}
 xia2.ssx \
+    multiprocessing.nproc="${NPROC:-Auto}" \
 {%- for image in images %}
     image="{{ image }}" \
 {%- endfor %}
