@@ -26,9 +26,12 @@ export default defineConfig({
     chunkSizeWarningLimit: 2000,
   },
   server: {
-    // `npm run dev` with `pal serve --dev` on :8000 (e.g. on `pal demo` data),
-    // which passes pages and hot reload through from here. Open :8000; this
-    // proxy only matters if you open Vite directly.
-    proxy: { "/api": "http://127.0.0.1:8000" },
+    // Only reached through `pal serve --dev`, which serves /api itself and
+    // passes pages and hot reload through from here: open pal, not Vite.
+    // Bind IPv4 explicitly: Node resolves "localhost" to ::1 on some hosts,
+    // which pal can't reach. pal's --vite-url defaults to this address.
+    host: "127.0.0.1",
+    port: 5173,
+    strictPort: true,
   },
 });
