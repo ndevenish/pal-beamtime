@@ -10,6 +10,7 @@ import { useEffect } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 import { isOutdated, ownBuild, ownCommit, useLiveUpdates, useStatus } from "../api/queries";
 import { ago } from "../format";
+import { setSiteTitle } from "../title";
 import { useWho } from "../who";
 
 const NAV = [
@@ -76,7 +77,7 @@ export default function Layout() {
     window.location.reload();
   }, [outdated, serverBuild, pathname, v?.now]);
   useEffect(() => {
-    document.title = s ? `pal · ${s.visit}` : "pal";
+    setSiteTitle(s ? `pal · ${s.visit}` : "pal");
   }, [s]);
   return (
     <>

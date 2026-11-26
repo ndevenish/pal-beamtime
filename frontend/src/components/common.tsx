@@ -8,6 +8,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Link as RouterLink } from "react-router";
 import { errorMessages } from "../api/client";
+import { usePageTitle } from "../title";
 
 /** An in-app link styled like MUI's. */
 export function Link({ to, ...props }: { to: string } & Omit<MuiLinkProps, "href">) {
@@ -75,6 +76,7 @@ export function StateChip({
 }
 
 export function PageTitle({ children, sub }: { children: ReactNode; sub?: ReactNode }) {
+  usePageTitle(children);
   return (
     <Box sx={{ mb: 2 }}>
       <Typography variant="h1" sx={{ mb: sub ? 0.5 : 0 }}>
