@@ -87,7 +87,7 @@ export default function Layout() {
           <Box sx={{ flexGrow: 1 }} />
           <WhoField />
           {s && (
-            <Typography variant="body2" color="text.secondary">
+            <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
               backend: {s.backend} · {s.active_jobs} active · scan{" "}
               {ago(v?.last_scan, v?.now) || "not yet"}
             </Typography>
