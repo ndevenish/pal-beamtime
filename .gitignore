@@ -7,3 +7,6 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 dist/
+
+# scripts/arrival_probe.py output
+arrival*.jsonl
