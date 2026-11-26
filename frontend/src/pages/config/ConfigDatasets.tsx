@@ -17,6 +17,8 @@ import { useConfigOverview } from "../../api/queries";
 import { ErrorAlert, Loaded, Muted, PageTitle, SectionTitle } from "../../components/common";
 import { CheckButton, useConfigEdit } from "../../components/configEdit";
 import { FormGrid } from "../../components/FormGrid";
+import { TagsInput } from "../../components/TagsInput";
+import { splitList } from "../../format";
 import { useDebounced } from "../../useDebounced";
 
 type Page = Schemas["DatasetsPage"];
@@ -146,12 +148,12 @@ function DatasetForm({
           value={v.runs}
           onChange={set("runs")}
         />
-        <TextField
-          label="Tags"
-          placeholder="all of these, comma-separated"
-          value={v.tags}
-          onChange={set("tags")}
-          helperText={page.known.tags.length ? `In use: ${page.known.tags.join(", ")}` : undefined}
+        <TagsInput
+          value={splitList(v.tags)}
+          onChange={(tags) => setV({ ...v, tags: tags.join(", ") })}
+          options={page.known.tags}
+          placeholder="Enter to add"
+          helperText="Runs must have all of these"
         />
         <TextField select label="Reduce approach" value={v.approach} onChange={set("approach")}>
           <MenuItem value="">

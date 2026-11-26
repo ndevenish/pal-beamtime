@@ -11,7 +11,8 @@ import { call, client, type Schemas } from "../api/client";
 import { useConfigOverview } from "../api/queries";
 import { ErrorAlert, Link, LogLink, Muted, PageTitle, StateChip } from "../components/common";
 import { useNotify } from "../components/notify";
-import { compressRuns, fmtTime, plural, splitList } from "../format";
+import { TagChips, TagsInput } from "../components/TagsInput";
+import { compressRuns, fmtTime, plural } from "../format";
 import { useWho } from "../who";
 
 type RunRow = Schemas["RunSummary"];
@@ -64,8 +65,9 @@ const columns: GridColDef<RunRow>[] = [
   {
     field: "tags",
     headerName: "Tags",
-    width: 120,
+    width: 160,
     valueGetter: (_, row) => row.tags.join(", "),
+    renderCell: ({ row }) => <TagChips tags={row.tags} empty="" />,
   },
   {
     field: "confirmed_at",
@@ -124,7 +126,7 @@ const columns: GridColDef<RunRow>[] = [
   },
 ];
 
-const EMPTY = { sample: "", chip: "", condition: "", tags: "", notes: "" };
+const EMPTY = { sample: "", chip: "", condition: "", notes: "" };
 
 function selectedRuns(model: GridRowSelectionModel, rows: RunRow[]): number[] {
   const ids = [...model.ids].map(Number);
@@ -142,11 +144,13 @@ export default function Runs() {
   const queryClient = useQueryClient();
   const [runsText, setRunsText] = useState("");
   const [fields, setFields] = useState(EMPTY);
+  const [tags, setTags] = useState<string[]>([]);
   const [selection, setSelection] = useState<GridRowSelectionModel>({
     type: "include",
     ids: new Set(),
   });
   const rows = useMemo(() => runs.data ?? [], [runs.data]);
+  const knownTags = useMemo(() => [...new Set(rows.flatMap((r) => r.tags))].sort(), [rows]);
 
   const done = (message: string) => {
     notify(message);
@@ -162,13 +166,14 @@ export default function Runs() {
             chip: fields.chip || null,
             condition: fields.condition || null,
             notes: fields.notes || null,
-            tags: splitList(fields.tags),
+            tags,
             who,
           },
         }),
       ),
     onSuccess: (r) => {
       setFields(EMPTY);
+      setTags([]);
       done(`Annotated ${plural(r.runs.length, "run")}`);
     },
   });
@@ -239,12 +244,12 @@ export default function Runs() {
           onChange={set("condition")}
           sx={{ width: 150 }}
         />
-        <TextField
-          label="Tags"
-          placeholder="comma-separated"
-          value={fields.tags}
-          onChange={set("tags")}
-          sx={{ width: 140 }}
+        <TagsInput
+          value={tags}
+          onChange={setTags}
+          options={knownTags}
+          placeholder="Enter to add"
+          sx={{ minWidth: 180, maxWidth: 360 }}
         />
         <TextField label="Notes" value={fields.notes} onChange={set("notes")} sx={{ width: 200 }} />
         <Box className="buttons">

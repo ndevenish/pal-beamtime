@@ -21,6 +21,7 @@ import {
 } from "../components/common";
 import { JobTable } from "../components/JobTable";
 import { SuggestionChip } from "../components/Suggestion";
+import { TagChips } from "../components/TagsInput";
 import { useQueue } from "../components/useQueue";
 import { fmtTime } from "../format";
 import { useWho } from "../who";
@@ -69,7 +70,7 @@ export default function RunDetail() {
               </Box>
               <Typography sx={{ mb: 1 }}>
                 Sample <b>{r.sample ?? "—"}</b> · chip <b>{r.chip ?? "—"}</b> · condition{" "}
-                <b>{r.condition ?? "—"}</b> · tags {r.tags.join(", ") || "—"}
+                <b>{r.condition ?? "—"}</b> · tags <TagChips tags={r.tags} />
                 {r.notes && ` · ${r.notes}`}
               </Typography>
               {d.problems.length > 0 && (
