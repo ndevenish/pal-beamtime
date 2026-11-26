@@ -63,7 +63,8 @@ features:
   file_number_base: 0         # first image number in pia.json/index.json
   rabbitmq:
     enabled: false
-    url_file: ~/.amqp         # file containing amqp://user:pass@host/
+    url_file: ~/.amqp         # file containing amqp://user:pass@host/ (not `url`:
+                              # this file is shown in the web UI)
     exchange: amq.topic
 
 # The samples from the June 2024 beamtime. Their reference files were under

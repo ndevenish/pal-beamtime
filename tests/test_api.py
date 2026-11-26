@@ -373,7 +373,7 @@ def test_version_changes_only_with_data(app_client, factory):
 
     client, engine = app_client
     v0 = client.get("/api/version").json()
-    assert set(v0) == {"version", "last_scan", "last_tick", "now"}
+    assert set(v0) == {"version", "build", "last_scan", "last_tick", "now"}
 
     # Scanning unchanged files and ticking an idle scheduler write nothing
     engine.watcher.scan()

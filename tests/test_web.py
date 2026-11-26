@@ -1,11 +1,13 @@
 import json
+import logging
+import os
 
 import pytest
 from conftest import FakeBackend
 from fastapi.testclient import TestClient
 
 from pal.publish import Publisher, recipe_wrapper
-from pal.web.app import create_app
+from pal.web.app import QuietPolling, create_app
 
 
 @pytest.fixture
@@ -46,6 +48,42 @@ def test_frontend_served(factory, tmp_path):
         assert "root" in client.get("/..%2Fsecret").text
         assert client.get("/api/nope").status_code == 404
         assert client.get("/dcserver/nope").status_code == 404
+
+
+def test_frontend_build_id(factory, tmp_path):
+    dist = tmp_path / "dist"
+    app = create_app(
+        factory.path, backend=FakeBackend(), background=False, frontend_dist=dist
+    )
+    index = dist / "index.html"
+    with TestClient(app) as client:
+        assert client.get("/api/version").json()["build"] is None
+        dist.mkdir()
+        index.write_text('<head><meta name="pal-build" content="abc" /></head>')
+        assert client.get("/api/version").json()["build"] == "abc"
+        # A rebuild is noticed without a restart
+        index.write_text('<head><meta name="pal-build" content="defg" /></head>')
+        os.utime(index, ns=(index.stat().st_mtime_ns + 10**9,) * 2)
+        assert client.get("/api/version").json()["build"] == "defg"
+        # A dev-server index.html (no build id) never asks pages to reload
+        index.write_text("<div id=root></div>")
+        assert client.get("/api/version").json()["build"] is None
+
+
+def test_polling_kept_out_of_access_log():
+    def record(path: str) -> logging.LogRecord:
+        args = ("127.0.0.1:5000", "GET", path, "1.1", 200)
+        return logging.LogRecord(
+            "uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d', args, None
+        )
+
+    quiet = QuietPolling()
+    assert not quiet.filter(record("/api/version"))
+    assert not quiet.filter(record("/api/stale?x=1"))
+    assert quiet.filter(record("/api/runs"))
+    assert any(
+        isinstance(f, QuietPolling) for f in logging.getLogger("uvicorn.access").filters
+    )
 
 
 def test_dcserver_shapes(app_client):

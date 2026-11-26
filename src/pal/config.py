@@ -10,7 +10,14 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 
 from .approaches import BUILTIN_APPROACHES, BUILTIN_CURRENT
 from .crystal import check_symmetry
@@ -156,13 +163,16 @@ class BackendConfig(Strict):
 
 class RabbitMQConfig(Strict):
     enabled: bool = False
-    url: str | None = None
+    # Prefer url_file: the config file is shown in the web UI, backed up to
+    # .pal-config-history/ and maybe git-committed. SecretStr keeps a url
+    # written here out of reprs and logs.
+    url: SecretStr | None = None
     url_file: Path | None = None
     exchange: str = "amq.topic"
 
     def amqp_url(self) -> str | None:
         if self.url:
-            return self.url
+            return self.url.get_secret_value()
         if self.url_file:
             return self.url_file.expanduser().read_text().strip()
         return None

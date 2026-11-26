@@ -97,3 +97,15 @@ def test_example_config_is_valid(tmp_path):
     (tmp_path / "pal.yaml").write_text(text)
     config = load_config(tmp_path / "pal.yaml")
     assert config.detectors["jungfrau"].role == "track"
+
+
+def test_rabbitmq_url_kept_out_of_logs(tmp_path):
+    from pal.config import RabbitMQConfig
+
+    inline = RabbitMQConfig(url="amqp://pal:hunter2@host/")  # type: ignore[arg-type]
+    assert "hunter2" not in repr(inline) and "hunter2" not in str(inline)
+    assert inline.amqp_url() == "amqp://pal:hunter2@host/"
+
+    secret = tmp_path / "amqp"
+    secret.write_text("amqp://pal:hunter2@host/\n")
+    assert RabbitMQConfig(url_file=secret).amqp_url() == "amqp://pal:hunter2@host/"

@@ -8,7 +8,7 @@ import Toolbar from "@mui/material/Toolbar";
 import Typography from "@mui/material/Typography";
 import { useEffect } from "react";
 import { NavLink, Outlet } from "react-router";
-import { useLiveUpdates, useStatus } from "../api/queries";
+import { isOutdated, useLiveUpdates, useStatus } from "../api/queries";
 import { ago } from "../format";
 import { useWho } from "../who";
 
@@ -98,6 +98,19 @@ export default function Layout() {
         {live.isError && (
           <Alert severity="error" sx={{ mb: 2 }}>
             Can't reach the pal server, so this page isn't updating: {String(live.error)}
+          </Alert>
+        )}
+        {isOutdated(v?.build) && (
+          <Alert
+            severity="info"
+            sx={{ mb: 2 }}
+            action={
+              <Button color="inherit" size="small" onClick={() => window.location.reload()}>
+                Reload
+              </Button>
+            }
+          >
+            pal's web interface has been updated. Reload to use the new version.
           </Alert>
         )}
         {[s?.config_error, s?.loop_error].filter(Boolean).map((msg) => (

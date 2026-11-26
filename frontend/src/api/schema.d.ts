@@ -1700,6 +1700,11 @@ export interface components {
     };
     /** Version */
     Version: {
+      /**
+       * Build
+       * @description Id of the frontend build being served; a page built from a different one should reload itself
+       */
+      build: string | null;
       /** Last Scan */
       last_scan: number | null;
       /** Last Tick */

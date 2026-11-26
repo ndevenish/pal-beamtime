@@ -202,6 +202,10 @@ class Version(Model):
     version: str = Field(
         description="Opaque: changes whenever data the pages show may have changed"
     )
+    build: str | None = Field(
+        description="Id of the frontend build being served; a page built from a "
+        "different one should reload itself"
+    )
     last_scan: float | None
     last_tick: float | None
     now: float
@@ -775,6 +779,7 @@ def build_router(engine: Engine) -> APIRouter:
         ]
         return Version(
             version="-".join(parts),
+            build=engine.frontend_build(),
             last_scan=engine.last_scan,
             last_tick=engine.last_tick,
             now=time.time(),

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -34,6 +35,25 @@ SERVER_PREFIXES = ("api/", "dcserver/", "expeye/", "docs", "openapi.json")
 
 # Set by `pal serve --reload` for app_from_env
 RELOAD_ENV = "PAL_SERVE_OPTIONS"
+
+# Written into index.html by the Vite build (frontend/vite.config.ts)
+BUILD_META = re.compile(rb'<meta name="pal-build" content="([^"]+)"')
+# Polled every few seconds by each open page: not worth an access log line each
+QUIET_PATHS = ("/api/version", "/api/stale")
+
+
+class QuietPolling(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        # uvicorn.access args: (client, method, path, http version, status)
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
+            return args[2].split("?", 1)[0] not in QUIET_PATHS
+        return True
+
+
+_access = logging.getLogger("uvicorn.access")
+if not any(isinstance(f, QuietPolling) for f in _access.filters):
+    _access.addFilter(QuietPolling())
 
 NOT_BUILT = """<!doctype html><meta charset="utf-8"><title>pal</title>
 <body style="font: 15px system-ui, sans-serif; max-width: 46em; margin: 3em auto">
@@ -74,6 +94,24 @@ class Engine:
         self._thread: threading.Thread | None = None
         self._lock = threading.RLock()
         self._stale_cache: tuple[float, dict[str, list]] | None = None
+        self.frontend_dist: Path | None = None
+        self._build_cache: tuple[tuple[int, int], str | None] | None = None
+
+    def frontend_build(self) -> str | None:
+        """The build id in the served index.html, so open pages can reload
+        themselves when the frontend is rebuilt under them."""
+        if self.frontend_dist is None:
+            return None
+        index = self.frontend_dist / "index.html"
+        try:
+            st = index.stat()
+        except OSError:
+            return None
+        key = (st.st_mtime_ns, st.st_size)
+        if self._build_cache is None or self._build_cache[0] != key:
+            match = BUILD_META.search(index.read_bytes())
+            self._build_cache = (key, match[1].decode() if match else None)
+        return self._build_cache[1]
 
     # Config reloading: a broken edit keeps the old config and shows an error
 
@@ -191,6 +229,7 @@ def create_app(
 ) -> FastAPI:
     engine = Engine(config_path, backend, background)
     dist = (frontend_dist or FRONTEND_DIST).resolve()
+    engine.frontend_dist = dist
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
