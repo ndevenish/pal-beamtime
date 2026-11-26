@@ -1,0 +1,182 @@
+import importlib.util
+from pathlib import Path
+
+import pytest
+from conftest import FakeBackend
+from fastapi.testclient import TestClient
+from test_scheduler import run_until_idle, setup
+
+from pal.config import Config
+from pal.jobs import render_script
+from pal.pipeline import plan_characterise, plan_integrate, suggest_sample
+from pal.web.app import create_app
+
+ENABLED = {"characterise": {"enabled": True}}
+
+
+def _stats(rates: dict[str, int], n_hits: int = 100, no_cell=None) -> dict:
+    return {
+        "n_images": 1000,
+        "n_hits": n_hits,
+        "hit_threshold": 10,
+        "candidates": {
+            k: {"n_indexed_images": n, "n_lattices": n} for k, n in rates.items()
+        },
+        "no_cell": no_cell,
+    }
+
+
+def test_disabled_by_default(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1])
+    run_until_idle(scheduler)
+    assert backend.submitted == []
+
+
+def test_runs_once_for_ready_runs_without_a_sample(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1, 2], updates=ENABLED)
+    db.annotate([2], {"sample": "ctxm"})
+    run_until_idle(scheduler)
+    assert [(j["stage"], j["target"]) for j in backend.submitted] == [
+        ("characterise", "run:1")
+    ]
+    job = db.jobs(stage="characterise")[0]
+    assert job["state"] == "done"
+    suggestion = suggest_sample(config, job["stats"])
+    assert suggestion is not None and suggestion.sample == "cld"
+
+    run_until_idle(scheduler)
+    assert len(backend.submitted) == 1  # not repeated
+
+    # Assigning the sample and confirming integrates as usual
+    db.annotate([1], {"sample": "cld"})
+    db.confirm([1], "test")
+    run_until_idle(scheduler)
+    assert [j["stage"] for j in backend.submitted] == ["characterise", "integrate"]
+
+
+def test_queued_job_cancelled_once_sample_assigned(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1], updates=ENABLED)
+    assert scheduler.auto_create() == 1
+    db.annotate([1], {"sample": "cld"})
+    scheduler.submit_queued()
+    job = db.jobs(stage="characterise")[0]
+    assert job["state"] == "cancelled"
+    assert backend.submitted == []
+
+
+def test_plan_and_script(factory, db, clock):
+    config, scheduler, backend = setup(
+        factory,
+        db,
+        clock,
+        [1],
+        updates={"characterise": {"enabled": True, "samples": ["ctxm"]}},
+    )
+    plan = plan_characterise(config, db, 1)
+    assert [c["key"] for c in plan.context["candidates"]] == ["ctxm"]
+    script = render_script(config, plan)
+    assert "convert_sequences_to_stills=True" in script
+    assert "--max-images 1000" in script
+    assert "space_group=P212121" in script
+    assert "unit_cell=44.9,45.4,117.6,90.0,90.0,90.0" in script
+    assert script.count("dials.ssx_index") == 2  # ctxm, and without a cell
+    assert '--candidate "ctxm=sample_ctxm"' in script
+    assert "--no-cell no_cell" in script
+    assert "pal.rayonix2nxs" in script
+
+    # Its own workdir, and the helper is copied in
+    run_until_idle(scheduler)
+    job = db.jobs(stage="characterise")[0]
+    workdir = Path(job["workdir"])
+    assert workdir.parts[-3:-1] == ("characterise", "default-v1")
+    assert (workdir / "characterise.py").is_file()
+
+
+def test_candidates_change_hash_not_integrate(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1], updates=ENABLED)
+    db.annotate([1], {"sample": "cld"})
+    before = plan_characterise(config, db, 1).input_hash
+    integrate_before = plan_integrate(config, db, 1).input_hash
+    factory.write(characterise={"enabled": True, "samples": ["cld"]})
+    config = factory.load()
+    assert plan_characterise(config, db, 1).input_hash != before
+    assert plan_integrate(config, db, 1).input_hash == integrate_before
+
+
+def test_unknown_candidate_rejected(factory):
+    factory.data["characterise"] = {"samples": ["nope"]}
+    with pytest.raises(ValueError, match="unknown sample 'nope'"):
+        Config(**factory.data)
+
+
+@pytest.mark.parametrize(
+    ("rates", "n_hits", "verdict", "sample"),
+    [
+        ({"a": 40, "b": 2}, 100, "suggested", "a"),
+        ({"a": 2, "b": 40}, 100, "suggested", "b"),
+        ({"a": 40, "b": 15}, 100, "mixed", None),
+        ({"a": 40, "b": 4}, 100, "suggested", "a"),  # runner-up below the minimum
+        ({"a": 3, "b": 1}, 100, "none", None),
+        ({"a": 0, "b": 0}, 0, "no_hits", None),
+    ],
+)
+def test_suggest_sample(factory, rates, n_hits, verdict, sample):
+    config = factory.load()
+    suggestion = suggest_sample(config, _stats(rates, n_hits))
+    assert suggestion is not None
+    assert (suggestion.verdict, suggestion.sample) == (verdict, sample)
+
+
+def test_suggest_mentions_cell_when_nothing_fits(factory):
+    config = factory.load()
+    no_cell = {
+        "n_indexed_images": 30,
+        "n_lattices": 31,
+        "median_cell": [40, 50, 60, 90, 90, 90],
+    }
+    suggestion = suggest_sample(config, _stats({"a": 0}, 100, no_cell))
+    assert suggestion is not None and suggestion.verdict == "none"
+    assert "40, 50, 60, 90, 90, 90" in suggestion.summary
+    assert suggest_sample(config, None) is None
+
+
+def test_pending_page_suggests_and_applies(factory, clock):
+    factory.write(**ENABLED)
+    factory.add_run(1)
+    factory.add_run(2)
+    backend = FakeBackend()
+    app = create_app(factory.path, backend=backend, background=False)
+    engine = app.state.engine
+    engine.watcher.clock = clock
+    engine.watcher.scan()
+    clock.advance(20)
+    engine.watcher.scan()
+    with TestClient(app) as client:
+        run_until_idle(engine.scheduler)
+        page = client.get("/pending").text
+        assert "Use cld" in page
+        assert "Use the suggested sample for 1 run" in page
+        assert "Characterise" in client.get("/runs/1").text
+
+        response = client.post("/pending/apply-suggestions", data={"who": "tester"})
+        assert response.status_code == 200
+        assert (engine.db.run(1) or {}).get("sample") == "cld"
+        assert "Use cld" not in client.get("/pending").text
+        assert client.get("/jobs?stage=characterise").status_code == 200
+
+
+def _load_jobtool():
+    path = Path(__file__).parents[1] / "src/pal/jobtools/characterise.py"
+    spec = importlib.util.spec_from_file_location("characterise_tool", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_evenly_spaced():
+    tool = _load_jobtool()
+    assert tool.evenly_spaced(5, 10) == [0, 1, 2, 3, 4]
+    assert tool.evenly_spaced(10, 3) == [0, 3, 6]
+    picks = tool.evenly_spaced(20000, 1000)
+    assert len(picks) == 1000 and picks[0] == 0 and picks[-1] == 19980

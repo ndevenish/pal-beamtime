@@ -51,7 +51,7 @@ backend:
   max_in_flight: 50
   local_workers: 2
   condor:
-    request_cpus: {integrate: 10, reduce: 40, downstream: 4}
+    request_cpus: {characterise: 4, integrate: 10, reduce: 40, downstream: 4}
     request_memory: 20000M
 
 features:
@@ -86,6 +86,17 @@ samples:
     unit_cell: [119.2, 77.8, 99.1, 90, 116, 90]
     # pdb: /pal/data/orville/2023-2nd-NCI-014/pdb/AmpC_C121_cryo_noGOL.pdb
     # mtz: /pal/data/orville/2023-2nd-NCI-014/pdb/AmpC.mtz
+
+# When it isn't known which sample (e.g. which crystal form) a run is until
+# the data is in: index a subset of each ready run with no sample against the
+# candidates, and suggest one on the Pending page. A person still confirms.
+characterise:
+  enabled: false
+  samples: null               # candidate sample keys; null means every sample
+  max_images: 1000            # spread evenly over the run
+  index_without_cell: true    # also index with no cell, to hint at what's there
+  min_indexed_fraction: 0.05  # of hits, for the best candidate to be suggested
+  mixed_ratio: 0.25           # runner-up/best above this: "possibly mixed"
 
 # Run ranges: N, N-M (inclusive) or N- (open). Overlapping ranges are an error.
 # If either table is non-empty, every processed run must be covered by it.

@@ -39,6 +39,14 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
 - **Confirmation.** Nothing runs with missing metadata. Ready runs appear on
   the Pending page with their resolved parameters; a run whose sample,
   geometry or mask can't be resolved cannot be confirmed.
+- **Characterise (optional).** With `characterise.enabled`, each ready run
+  that has no sample yet is indexed once on a subset of `max_images` images
+  against each candidate sample (`characterise.samples`, default all), and
+  without a cell. The Pending page then suggests a sample, or flags the run as
+  possibly mixed when two candidates both index well, or says that none fit.
+  A suggestion only fills in the sample (one click, or "use the suggested
+  sample" for all); a person still confirms. Characterise results are advice,
+  so they are never stale and never block anything.
 - **Approaches.** Each stage runs a named approach: a Jinja template for a bash
   script, plus parameters. Every job records an input hash (approach
   fingerprint, resolved parameters, input file identities, upstream job ids).
@@ -89,6 +97,7 @@ All can be switched off; processing never depends on them.
 
 | Part | Config | What it does |
 | --- | --- | --- |
+| Characterise | `characterise.enabled` | Suggest the sample for runs with none, by indexing a subset against each candidate |
 | Results files | `visit.hitfind_results` | Each integrate job writes `pia.json` / `index.json` (ssx-live's format) |
 | DCServer + Expeye API | `features.dcserver_api` | `/dcserver/...` and `/expeye/samples` so ssx-live reads runs, samples and results from pal, and its sample picker writes pal annotations |
 | RabbitMQ | `features.rabbitmq.enabled` | Publishes collection, PIA and index messages for live ssx-live updates |

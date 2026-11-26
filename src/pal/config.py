@@ -16,8 +16,8 @@ from .approaches import BUILTIN_APPROACHES, BUILTIN_CURRENT
 from .crystal import check_symmetry
 from .ranges import RangeMap, RunRange, parse_run_list
 
-STAGES = ("integrate", "reduce", "downstream")
-Stage = Literal["integrate", "reduce", "downstream"]
+STAGES = ("characterise", "integrate", "reduce", "downstream")
+Stage = Literal["characterise", "integrate", "reduce", "downstream"]
 
 
 class Strict(BaseModel):
@@ -99,7 +99,12 @@ class SoftwareConfig(Strict):
 
 
 class CondorConfig(Strict):
-    request_cpus: dict[str, int] = {"integrate": 10, "reduce": 40, "downstream": 4}
+    request_cpus: dict[str, int] = {
+        "characterise": 4,
+        "integrate": 10,
+        "reduce": 40,
+        "downstream": 4,
+    }
     request_memory: str = "20000M"
     extra: dict[str, str] = {}
 
@@ -149,6 +154,27 @@ class Sample(Strict):
             return [*value, 90.0, 90.0, 90.0]
         if len(value) != 6:
             raise ValueError("unit_cell needs 3 or 6 values")
+        return value
+
+
+class CharacteriseConfig(Strict):
+    # Index a subset of each ready run that has no sample against candidate
+    # samples, and suggest one on the Pending page. A person still confirms.
+    enabled: bool = False
+    samples: list[str] | None = None  # candidates; default: every sample
+    max_images: int = 1000  # spread evenly over the run
+    index_without_cell: bool = True  # also index with no cell, to see what's there
+    # Suggest the best candidate when it indexes at least this fraction of hits...
+    min_indexed_fraction: float = 0.05
+    # ...unless the runner-up indexes at least this fraction of the best's rate,
+    # which flags the run as possibly mixed instead
+    mixed_ratio: float = 0.25
+
+    @field_validator("max_images")
+    @classmethod
+    def _positive(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("max_images must be at least 1")
         return value
 
 
@@ -244,6 +270,7 @@ class Config(Strict):
     mask: dict[str, Path] = {}
     approaches: dict[str, StageApproaches] = {}
     datasets: dict[str, DatasetRule] = {}
+    characterise: CharacteriseConfig = CharacteriseConfig()
 
     # Not part of the file: where it was loaded from
     source: Path | None = Field(default=None, exclude=True)
@@ -295,6 +322,9 @@ class Config(Strict):
                 raise ValueError(
                     f"Dataset {name!r} names unknown reduce approach {rule.approach!r}"
                 )
+        for key in self.characterise.samples or []:
+            if key not in self.samples:
+                raise ValueError(f"characterise.samples names unknown sample {key!r}")
         if not any(d.role == "process" for d in self.detectors.values()):
             raise ValueError("At least one detector must have role: process")
         return self
@@ -305,6 +335,11 @@ class Config(Strict):
         stage_cfg = self.approaches[stage]
         name = name or stage_cfg.current
         return name, stage_cfg.available[name]
+
+    def characterise_candidates(self) -> list[str]:
+        if self.characterise.samples is not None:
+            return list(self.characterise.samples)
+        return list(self.samples)
 
     def geometry_for(self, run: int) -> Path | None:
         return RangeMap(self.geometry).get(run)

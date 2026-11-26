@@ -80,7 +80,60 @@ DIMPLE_DEFAULT = r"""
 dimple "{{ mtz }}" "{{ sample.pdb }}" out {{ params.get("extra_args", []) | join(" ") }}
 """
 
+CHARACTERISE_DEFAULT = r"""
+{%- if make_nxs %}
+if [[ ! -f "{{ nxs_file }}" ]]; then
+    echo "Generating {{ nxs_file }}"
+    "{{ pal_python }}" -m pal.rayonix2nxs "{{ raw_file }}" -o "{{ nxs_file }}"
+fi
+{%- endif %}
+dials.import \
+{%- for image in images %}
+    "{{ image }}" \
+{%- endfor %}
+{%- if geometry %}
+    reference_geometry="{{ geometry }}" \
+{%- endif %}
+{%- if mask %}
+    lookup.mask="{{ mask }}" \
+{%- endif %}
+    convert_sequences_to_stills=True
+"{{ dials_python }}" characterise.py subset imported.expt \
+    --max-images {{ max_images }} -o subset.expt
+dials.find_spots subset.expt nproc={{ params.get("nproc", 4) }}
+{%- for c in candidates %}
+mkdir -p "sample_{{ c.key }}"
+(
+    cd "sample_{{ c.key }}"
+    dials.ssx_index ../subset.expt ../strong.refl \
+        space_group={{ c.space_group }} \
+        unit_cell={{ c.unit_cell | join(",") }} \
+        nproc={{ params.get("nproc", 4) }} \
+        || echo "Indexing against {{ c.key }} failed"
+)
+{%- endfor %}
+{%- if index_without_cell %}
+mkdir -p no_cell
+(
+    cd no_cell
+    dials.ssx_index ../subset.expt ../strong.refl nproc={{ params.get("nproc", 4) }} \
+        || echo "Indexing without a cell failed"
+)
+{%- endif %}
+"{{ dials_python }}" characterise.py summarise . \
+{%- for c in candidates %}
+    --candidate "{{ c.key }}=sample_{{ c.key }}" \
+{%- endfor %}
+{%- if index_without_cell %}
+    --no-cell no_cell \
+{%- endif %}
+    --stats pal_stats.json
+"""
+
 BUILTIN_APPROACHES: dict[str, dict[str, dict]] = {
+    "characterise": {
+        "default-v1": {"script": CHARACTERISE_DEFAULT},
+    },
     "integrate": {
         "default-v1": {"script": INTEGRATE_DEFAULT},
     },
@@ -98,6 +151,7 @@ BUILTIN_APPROACHES: dict[str, dict[str, dict]] = {
 }
 
 BUILTIN_CURRENT = {
+    "characterise": "default-v1",
     "integrate": "default-v1",
     "reduce": "default-v1",
     "downstream": "dimple-v1",

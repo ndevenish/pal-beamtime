@@ -1,6 +1,8 @@
 """Decide what to run, submit it, and follow it to completion.
 
 Automatic rules (anything else needs a person):
+  - characterise (if enabled): a ready run with no sample that has never had
+    a job. Its result only suggests a sample; a person still confirms.
   - integrate: a confirmed, ready run that has never had a job.
   - reduce: a dataset whose member runs are all complete, unless the reduce
     approach changed since its last job.
@@ -32,6 +34,7 @@ from .pipeline import (
     Unresolvable,
     current_products,
     dataset_target,
+    plan_characterise,
     plan_downstream,
     plan_for_target,
     plan_integrate,
@@ -162,7 +165,7 @@ class Scheduler:
         )
 
     def auto_create(self) -> int:
-        created = 0
+        created = self._auto_create_characterise()
         for row in self.db.runs():
             if row["ready_at"] is None or row["confirmed_at"] is None or row["bad"]:
                 continue
@@ -192,6 +195,25 @@ class Scheduler:
             created += self._auto_create_plan(plan)
         return created
 
+    def _auto_create_characterise(self) -> int:
+        if not self.config.characterise.enabled:
+            return 0
+        created = 0
+        for row in self.db.runs():
+            if row["ready_at"] is None or row["bad"] or row.get("sample"):
+                continue
+            target = run_target(row["run"])
+            if self._has_jobs("characterise", target):
+                continue
+            try:
+                plan = plan_characterise(self.config, self.db, row["run"])
+            except Unresolvable as e:
+                logger.debug("Run %s can't be characterised: %s", row["run"], e)
+                continue
+            create_job(self.config, self.db, plan, requested_by="auto")
+            created += 1
+        return created
+
     def _auto_create_plan(self, plan: Plan) -> int:
         if self.db.job_for_hash(plan.stage, plan.target, plan.input_hash):
             return 0
@@ -211,6 +233,16 @@ class Scheduler:
         for job in sorted(self.db.jobs(states=("queued",)), key=lambda j: j["id"])[
             :slots
         ]:
+            if job["stage"] == "characterise" and job["requested_by"] == "auto":
+                run = self.db.run(int(job["target"].partition(":")[2])) or {}
+                if run.get("sample"):
+                    self.db.update_job(
+                        job["id"],
+                        state="cancelled",
+                        message="sample assigned before it started",
+                        finished_at=time.time(),
+                    )
+                    continue
             try:
                 plan = plan_for_target(
                     self.config, self.db, job["stage"], job["target"]

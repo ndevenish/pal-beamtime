@@ -17,6 +17,39 @@
   </form>
   {% endif %}
 </div>
+{% if char_jobs or (cfg.characterise.enabled and not row.sample) %}
+<h2>Characterise</h2>
+<p>
+  {% if suggestion %}
+    {% if suggestion.verdict == "suggested" %}Suggests <b>{{ suggestion.sample }}</b>.
+    {% elif suggestion.verdict == "mixed" %}<span class="badge s-stale">possibly mixed</span>
+    {% elif suggestion.verdict == "none" %}<span class="badge s-failed">no candidate fits</span>
+    {% else %}<span class="badge s-never">no hits</span>{% endif %}
+    <span class="muted">{{ suggestion.summary }}</span>
+  {% elif char_jobs %}<span class="badge s-{{ char_jobs[0].state }}">{{ char_jobs[0].state }}</span> <span class="muted">{{ char_jobs[0].message or "" }}</span>
+  {% else %}<span class="muted">Not characterised yet.</span>{% endif %}
+</p>
+{% if suggestion and suggestion.sample and not row.sample %}
+<form method="post" action="/annotate" class="inline">
+  <input type="hidden" name="runs" value="{{ row.run }}"><input type="hidden" name="sample" value="{{ suggestion.sample }}"><input type="hidden" name="who">
+  <button>Use {{ suggestion.sample }}</button>
+</form>
+{% endif %}
+{% if can_characterise %}
+<form method="post" action="/resubmit" class="inline">
+  <input type="hidden" name="stage" value="characterise"><input type="hidden" name="target" value="run:{{ row.run }}">
+  <button>Queue characterise</button>
+</form>
+{% endif %}
+<table>
+<thead><tr><th>Job</th><th>State</th><th>Approach</th><th>Created</th><th>Finished</th><th>Message</th><th></th></tr></thead>
+<tbody>
+{% for j in char_jobs %}
+<tr><td>{{ j.id }}</td><td><span class="badge s-{{ j.state }}">{{ j.state }}</span></td><td>{{ j.approach }}</td><td>{{ j.created_at | t }}</td><td>{{ j.finished_at | t }}</td><td class="muted">{{ j.message or "" }}</td><td><a href="/jobs/{{ j.id }}/log" target="_blank">log</a></td></tr>
+{% else %}<tr><td colspan="7" class="muted">None</td></tr>{% endfor %}
+</tbody>
+</table>
+{% endif %}
 <h2>Files</h2>
 <table>
 <thead><tr><th>Path</th><th>Detector</th><th class="num">Size</th><th>Last change</th><th>Ready</th><th class="num">Frames</th><th>Check</th></tr></thead>

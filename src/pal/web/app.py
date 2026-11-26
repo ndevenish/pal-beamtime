@@ -24,9 +24,11 @@ from ..pipeline import (
     all_targets,
     dataset_status,
     dataset_target,
+    plan_characterise,
     plan_integrate,
     plan_reduce,
     product_target,
+    suggest_sample,
     target_state,
 )
 from ..publish import Publisher
@@ -283,19 +285,59 @@ def create_app(
 
     # Pending confirmation
 
-    @app.get("/pending", response_class=HTMLResponse)
-    def pending(request: Request):
+    def pending_items() -> list[dict]:
+        characterised = engine.db.latest_jobs("characterise")
         items = []
         for row in engine.db.runs():
             if row["ready_at"] is None or row["confirmed_at"] is not None or row["bad"]:
                 continue
+            char_job = characterised.get(f"run:{row['run']}")
+            item: dict[str, Any] = {
+                "row": row,
+                "char_job": char_job,
+                "suggestion": (
+                    suggest_sample(engine.config, char_job["stats"])
+                    if char_job and char_job["state"] == "done"
+                    else None
+                ),
+            }
             try:
                 plan = plan_integrate(engine.config, engine.db, row["run"])
-                items.append({"row": row, "plan": plan, "problems": []})
+                items.append({**item, "plan": plan, "problems": []})
             except Unresolvable as e:
-                items.append({"row": row, "plan": None, "problems": e.problems})
+                items.append({**item, "plan": None, "problems": e.problems})
+        return items
+
+    @app.get("/pending", response_class=HTMLResponse)
+    def pending(request: Request):
+        items = pending_items()
         arriving = [r for r in engine.db.runs() if r["ready_at"] is None]
-        return render(request, "pending.html", items=items, arriving=arriving)
+        return render(
+            request,
+            "pending.html",
+            items=items,
+            arriving=arriving,
+            n_suggested=sum(
+                1
+                for i in items
+                if not i["row"].get("sample")
+                and i["suggestion"]
+                and i["suggestion"].sample
+            ),
+        )
+
+    @app.post("/pending/apply-suggestions")
+    def apply_suggestions(request: Request, who_: str = Form("", alias="who")):
+        """Set the suggested sample on every pending run that has none yet."""
+        by_sample: dict[str, list[int]] = {}
+        for item in pending_items():
+            suggestion = item["suggestion"]
+            if not item["row"].get("sample") and suggestion and suggestion.sample:
+                by_sample.setdefault(suggestion.sample, []).append(item["row"]["run"])
+        for sample, runs in by_sample.items():
+            engine.db.annotate(runs, {"sample": sample}, who=who(request, who_))
+        engine.invalidate()
+        return back(request, "/pending")
 
     @app.post("/confirm")
     async def confirm(request: Request):
@@ -337,12 +379,26 @@ def create_app(
             problems: list[str] = []
         except Unresolvable as e:
             plan, problems = None, e.problems
+        char_jobs = engine.db.jobs(stage="characterise", target=f"run:{run}")
+        latest_char = char_jobs[0] if char_jobs else None
+        try:
+            plan_characterise(engine.config, engine.db, run)
+            can_characterise = True
+        except Unresolvable:
+            can_characterise = False
         return render(
             request,
             "run.html",
             row=row,
             files=engine.db.files(run),
             jobs=engine.db.jobs(stage="integrate", target=f"run:{run}"),
+            char_jobs=char_jobs,
+            suggestion=(
+                suggest_sample(engine.config, latest_char["stats"])
+                if latest_char and latest_char["state"] == "done"
+                else None
+            ),
+            can_characterise=can_characterise,
             log=engine.db.annotation_log(run),
             plan=plan,
             problems=problems,

@@ -6,7 +6,7 @@
   <a href="/jobs?state=failed">failed</a> ·
   <a href="/jobs?state=done">done</a> ·
   <a href="/jobs">all</a>
-  {% for stage in ["integrate", "reduce", "downstream"] %} · <a href="/jobs?stage={{ stage }}{% if filter_state %}&state={{ filter_state }}{% endif %}">{{ stage }}</a>{% endfor %}
+  {% for stage in ["characterise", "integrate", "reduce", "downstream"] %} · <a href="/jobs?stage={{ stage }}{% if filter_state %}&state={{ filter_state }}{% endif %}">{{ stage }}</a>{% endfor %}
 </p>
 <div class="wrap">
 <table>

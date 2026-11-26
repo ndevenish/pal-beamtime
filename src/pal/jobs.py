@@ -336,7 +336,7 @@ def collect_results(config: Config, db: Database, job: dict) -> tuple[bool, str 
     """Read a finished job's outputs into the database. Returns (ok, message)."""
     workdir = Path(job["workdir"])
     stage = job["stage"]
-    if stage == "integrate":
+    if stage in ("characterise", "integrate"):
         stats_file = workdir / "pal_stats.json"
         if not stats_file.is_file():
             return False, "pal_stats.json missing"

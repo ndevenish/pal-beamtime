@@ -87,7 +87,7 @@ class Plan:
 
     def workdir(self, config: Config) -> Path:
         _, name = parse_target(self.target)
-        if self.stage == "integrate":
+        if self.stage in ("characterise", "integrate"):
             leaf = f"{int(name):07d}"
         else:
             leaf = name.replace("/", "_")
@@ -136,6 +136,46 @@ def plan_integrate(config: Config, db: Database, run: int) -> Plan:
     elif sample_key not in config.samples:
         problems.append(f"unknown sample {sample_key!r}")
 
+    data = _run_data(config, db, run, problems)
+    if problems:
+        raise Unresolvable(problems)
+    assert sample_key  # no problems means a known sample
+    assert data is not None
+
+    approach_name, approach = config.approach("integrate")
+    hitfind = config.visit.hitfind_path()
+    context = {
+        "run": run,
+        "sample": sample_context(config, sample_key),
+        **data.context,
+        "hitfind_dir": str(hitfind / str(run)) if hitfind else None,
+        **_software_context(config),
+    }
+    hash_inputs = {
+        "sample": {
+            k: v
+            for k, v in context["sample"].items()
+            if k in ("space_group", "unit_cell")
+        },
+        **data.hash_inputs,
+    }
+    return Plan(
+        "integrate", run_target(run), approach_name, approach, context, hash_inputs
+    )
+
+
+@dataclass
+class RunData:
+    """A run's images, geometry and mask, shared by characterise and integrate."""
+
+    context: dict[str, Any]
+    hash_inputs: dict[str, Any]
+
+
+def _run_data(
+    config: Config, db: Database, run: int, problems: list[str]
+) -> RunData | None:
+    """Resolve a run's data; appends to `problems` and returns None if it can't."""
     geometry = config.geometry_for(run)
     if config.geometry and geometry is None:
         problems.append("no geometry covers this run")
@@ -149,8 +189,7 @@ def plan_integrate(config: Config, db: Database, run: int) -> Plan:
     if not files:
         problems.append("no data files for a processing detector")
     if problems:
-        raise Unresolvable(problems)
-    assert sample_key  # no problems means a known sample
+        return None
 
     images: list[str] = []
     make_nxs = False
@@ -158,7 +197,8 @@ def plan_integrate(config: Config, db: Database, run: int) -> Plan:
     rayonix = [f for f in files if config.detectors[f["detector"]].kind == "rayonix"]
     if rayonix and config.nexus.enabled:
         if len(rayonix) > 1:
-            raise Unresolvable([f"{len(rayonix)} Rayonix files; expected one"])
+            problems.append(f"{len(rayonix)} Rayonix files; expected one")
+            return None
         raw = Path(rayonix[0]["path"])
         if config.nexus.location == "beside_raw":
             nxs = raw.with_suffix(".nxs")
@@ -174,34 +214,114 @@ def plan_integrate(config: Config, db: Database, run: int) -> Plan:
     else:
         images = sorted(f["path"] for f in files)
 
-    approach_name, approach = config.approach("integrate")
-    hitfind = config.visit.hitfind_path()
+    return RunData(
+        context={
+            "geometry": str(geometry) if geometry else None,
+            "mask": str(mask) if mask else None,
+            "images": images,
+            "make_nxs": make_nxs,
+            "raw_file": raw_file,
+            "nxs_file": nxs_file,
+        },
+        hash_inputs={
+            "geometry": file_identity(geometry),
+            "mask": file_identity(mask),
+            "files": sorted([f["path"], f["size"], int(f["mtime"])] for f in files),
+            "make_nxs": make_nxs,
+        },
+    )
+
+
+# Characterise
+
+
+def plan_characterise(config: Config, db: Database, run: int) -> Plan:
+    """Index a subset of a run against each candidate sample.
+
+    Doesn't depend on the run's annotations, so it can run before anyone has
+    said which sample it is."""
+    problems: list[str] = []
+    row = db.run(run)
+    if row is None:
+        raise Unresolvable([f"run {run} has not been seen"])
+    if row["ready_at"] is None:
+        problems.append("data not ready")
+    settings = config.characterise
+    candidates = config.characterise_candidates()
+    if not candidates and not settings.index_without_cell:
+        problems.append("no candidate samples")
+    data = _run_data(config, db, run, problems)
+    if problems:
+        raise Unresolvable(problems)
+    assert data is not None
+
+    approach_name, approach = config.approach("characterise")
     context = {
         "run": run,
-        "sample": sample_context(config, sample_key),
-        "geometry": str(geometry) if geometry else None,
-        "mask": str(mask) if mask else None,
-        "images": images,
-        "make_nxs": make_nxs,
-        "raw_file": raw_file,
-        "nxs_file": nxs_file,
-        "hitfind_dir": str(hitfind / str(run)) if hitfind else None,
+        "candidates": [sample_context(config, key) for key in candidates],
+        **data.context,
+        "max_images": settings.max_images,
+        "index_without_cell": settings.index_without_cell,
         **_software_context(config),
     }
     hash_inputs = {
-        "sample": {
-            k: v
-            for k, v in context["sample"].items()
-            if k in ("space_group", "unit_cell")
-        },
-        "geometry": file_identity(geometry),
-        "mask": file_identity(mask),
-        "files": sorted([f["path"], f["size"], int(f["mtime"])] for f in files),
-        "make_nxs": make_nxs,
+        "candidates": [
+            [c["key"], c["space_group"], c["unit_cell"]] for c in context["candidates"]
+        ],
+        "max_images": settings.max_images,
+        "index_without_cell": settings.index_without_cell,
+        **data.hash_inputs,
     }
     return Plan(
-        "integrate", run_target(run), approach_name, approach, context, hash_inputs
+        "characterise", run_target(run), approach_name, approach, context, hash_inputs
     )
+
+
+@dataclass
+class Suggestion:
+    """What a characterise result says about a run's sample."""
+
+    sample: str | None  # the suggested sample, if there is a clear one
+    verdict: str  # suggested | mixed | none | no_hits
+    summary: str
+    rates: list[tuple[str, float]]  # (sample, indexed fraction of hits), best first
+
+
+def suggest_sample(config: Config, stats: dict | None) -> Suggestion | None:
+    if not stats or "candidates" not in stats:
+        return None
+    settings = config.characterise
+    n_hits = stats.get("n_hits") or 0
+    n_images = stats.get("n_images") or 0
+    no_cell = stats.get("no_cell") or {}
+    cell_note = ""
+    if no_cell.get("median_cell"):
+        cell = ", ".join(f"{x:g}" for x in no_cell["median_cell"])
+        cell_note = f"; with no cell, {no_cell['n_indexed_images']} indexed, median reduced cell ({cell})"
+    if not n_hits:
+        return Suggestion(None, "no_hits", f"no hits in {n_images} images", [])
+    rates = sorted(
+        (
+            (key, c["n_indexed_images"] / n_hits)
+            for key, c in stats["candidates"].items()
+        ),
+        key=lambda kv: -kv[1],
+    )
+    rate_text = ", ".join(f"{k} {r:.0%}" for k, r in rates)
+    summary = (
+        f"{n_hits} hits in {n_images} images; indexed: {rate_text or 'no candidates'}"
+    )
+    if not rates or rates[0][1] < settings.min_indexed_fraction:
+        return Suggestion(None, "none", summary + cell_note, rates)
+    best_key, best = rates[0]
+    if len(rates) > 1:
+        second = rates[1][1]
+        if (
+            second >= settings.min_indexed_fraction
+            and second >= settings.mixed_ratio * best
+        ):
+            return Suggestion(None, "mixed", summary + cell_note, rates)
+    return Suggestion(best_key, "suggested", summary, rates)
 
 
 def current_done(db: Database, plan: Plan) -> dict | None:
@@ -365,6 +485,8 @@ def current_products(config: Config, db: Database) -> list[tuple[str, str]]:
 
 def plan_for_target(config: Config, db: Database, stage: str, target: str) -> Plan:
     kind, name = parse_target(target)
+    if stage == "characterise" and kind == "run":
+        return plan_characterise(config, db, int(name))
     if stage == "integrate" and kind == "run":
         return plan_integrate(config, db, int(name))
     if stage == "reduce" and kind == "dataset":
@@ -426,7 +548,14 @@ def all_targets(config: Config, db: Database) -> dict[str, list[str]]:
     ]
     reduce = [dataset_target(name) for name in config.datasets]
     downstream = [product_target(d, label) for d, label in current_products(config, db)]
-    return {"integrate": integrate, "reduce": reduce, "downstream": downstream}
+    # Characterise results are only advice for a person, so they never count
+    # as stale and are never reprocessed in bulk.
+    return {
+        "characterise": [],
+        "integrate": integrate,
+        "reduce": reduce,
+        "downstream": downstream,
+    }
 
 
 def stale_summary(config: Config, db: Database) -> dict[str, list[TargetState]]:

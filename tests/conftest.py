@@ -110,16 +110,32 @@ class FakeBackend:
 
     name = "fake"
 
-    def __init__(self, fail_targets: set[str] | None = None):
+    def __init__(
+        self,
+        fail_targets: set[str] | None = None,
+        characterise_stats: dict | None = None,
+    ):
         self.submitted: list[dict] = []
         self.fail_targets = fail_targets or set()
+        self.characterise_stats = characterise_stats or {
+            "n_images": 1000,
+            "n_hits": 200,
+            "hit_threshold": 10,
+            "candidates": {
+                "cld": {"n_indexed_images": 120, "n_lattices": 130},
+                "ctxm": {"n_indexed_images": 3, "n_lattices": 3},
+            },
+            "no_cell": None,
+        }
 
     def submit(self, job: dict, workdir: Path) -> str:
         self.submitted.append(job)
         if job["target"] in self.fail_targets:
             (workdir / EXIT_FILE).write_text("1")
             return f"fake-{job['id']}"
-        if job["stage"] == "integrate":
+        if job["stage"] == "characterise":
+            (workdir / "pal_stats.json").write_text(json.dumps(self.characterise_stats))
+        elif job["stage"] == "integrate":
             (workdir / "pal_stats.json").write_text(
                 json.dumps(
                     {

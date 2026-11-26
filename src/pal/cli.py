@@ -185,7 +185,9 @@ def resolve(config_path: Path, run: int) -> None:
 
 @main.command()
 @_config_option
-@click.argument("stage", type=click.Choice(["integrate", "reduce", "downstream"]))
+@click.argument(
+    "stage", type=click.Choice(["characterise", "integrate", "reduce", "downstream"])
+)
 @click.argument("target")
 def render(config_path: Path, stage: str, target: str) -> None:
     """Print the job script for a target, e.g. `render integrate run:2362`."""
