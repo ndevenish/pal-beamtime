@@ -23,7 +23,7 @@ served by `pal serve`. Without a build, `pal serve` still runs (and the CLI and
 To work on the UI, run both halves with reloading:
 
 ```sh
-uv run pal -v serve --reload --dev -c /tmp/paldemo/pal.yaml --backend dry-run   # http://127.0.0.1:8000
+uv run pal -v serve --dev -c /tmp/paldemo/pal.yaml --backend dry-run            # http://127.0.0.1:8000
 cd frontend && npm run dev                                                       # Vite on :5173, behind pal
 ```
 

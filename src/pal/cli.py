@@ -88,16 +88,17 @@ def check(config_path: Path) -> None:
     help="Override the configured backend.",
 )
 @click.option(
-    "--reload",
-    is_flag=True,
+    "--reload/--no-reload",
+    default=None,
     help="Restart when pal's Python code changes (development; local jobs are "
-    "marked failed on each restart).",
+    "marked failed on each restart). On by default with --dev.",
 )
 @click.option(
     "--dev",
     is_flag=True,
     help="Pass the web interface through from the Vite dev server (`npm run dev` "
-    "in frontend/) instead of serving the build, hot reload included.",
+    "in frontend/) instead of serving the build, hot reload included. Implies "
+    "--reload unless --no-reload is given.",
 )
 @click.option(
     "--vite-url",
@@ -111,7 +112,7 @@ def serve(
     host: str | None,
     port: int | None,
     backend: str | None,
-    reload: bool,
+    reload: bool | None,
     dev: bool,
     vite_url: str,
 ) -> None:
@@ -122,6 +123,8 @@ def serve(
     from .web.app import RELOAD_ENV, create_app
 
     vite = vite_url if dev else None
+    if reload is None:
+        reload = dev
 
     config, _ = _load(config_path)
     host = host or config.server.host

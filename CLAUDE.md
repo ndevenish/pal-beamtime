@@ -23,7 +23,7 @@ npm run lint && npm run typecheck && npm run format:check
 
 # Try it locally with synthetic data and no job submission
 uv run pal demo /tmp/paldemo
-uv run pal -v serve -c /tmp/paldemo/pal.yaml --backend dry-run   # http://127.0.0.1:8000; --reload to restart on code changes, --dev to use `npm run dev`
+uv run pal -v serve -c /tmp/paldemo/pal.yaml --backend dry-run   # http://127.0.0.1:8000; --reload to restart on code changes, --dev to use `npm run dev` (implies --reload)
 
 # End-to-end with real DIALS (~30 s)
 PAL_TEST_DIALS_BIN=/path/to/dials/bin PAL_TEST_CUNIR=/path/to/dials_data/cunir_serial uv run pytest tests/test_dials_e2e.py
