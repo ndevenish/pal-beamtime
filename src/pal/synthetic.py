@@ -55,6 +55,17 @@ def write_partial_copy(source: Path, dest: Path, fraction: float) -> Path:
     return dest
 
 
+def mark_still_writing(path: Path) -> Path:
+    """Set the superblock's "open for writing" flag, as in a copy rsync took
+    while the detector was still writing the file. Needs a v0 superblock."""
+    data = bytearray(path.read_bytes())
+    if data[8] != 0:
+        raise ValueError(f"{path}: superblock version {data[8]}, not 0")
+    data[20] |= 1
+    path.write_bytes(bytes(data))
+    return path
+
+
 def make_demo_visit(root: Path, runs: list[int], n_frames: int = 4) -> list[Path]:
     """A raw_data tree of synthetic runs, plus JUNGFRAU-like tracked files in
     raw_data_jf with the same run numbers."""

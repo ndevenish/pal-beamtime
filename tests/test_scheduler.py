@@ -13,7 +13,7 @@ def setup(factory, db, clock, runs, backend=None, updates=None):
     config = factory.load()
     for run in runs:
         factory.add_run(run)
-    factory.add_run(max(runs) + 1)
+    factory.add_run(max(runs) + 1, writing=True)
     watcher = Watcher(config, db, clock=clock)
     watcher.scan()
     clock.advance(20)

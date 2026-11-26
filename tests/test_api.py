@@ -13,7 +13,7 @@ from pal.web.app import create_app
 def app_client(factory, clock):
     factory.add_run(1, jungfrau=True)
     factory.add_run(2)
-    factory.add_run(3)
+    factory.add_run(3, writing=True)
     app = create_app(factory.path, backend=FakeBackend(), background=False)
     engine = app.state.engine
     engine.watcher.clock = clock

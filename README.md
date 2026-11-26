@@ -53,10 +53,13 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   Rayonix in `raw_data` and JUNGFRAU in `raw_data_jf`). Files with the same run
   number belong to the same run, whichever directory they are in.
 - **Readiness.** A file is ready once its size and mtime have been unchanged
-  for `stable_seconds` and either a later run exists or it has been quiet for
-  `lone_stable_seconds`. Rayonix h5 files are then opened (without HDF5 file
-  locking) and their last frame read; if `expected_frames_path` is set, the
-  frame count must match. A run is ready when all its `role: process` files
+  for `stable_seconds`. Rayonix h5 files must then have an HDF5 superblock
+  saying the writer closed them, with an end-of-file address equal to the
+  file's size (this catches a copy rsync took mid-run), and their last frame
+  must read back (opened without HDF5 file locking); if `expected_frames_path`
+  is set, the frame count must match. Other files, or Rayonix files with
+  `content_check: false`, also need a later run to exist or to have been quiet
+  for `lone_stable_seconds`. A run is ready when all its `role: process` files
   are; `role: track` files (e.g. JUNGFRAU) are recorded but never block.
 - **Confirmation.** Nothing runs with missing metadata. Ready runs appear on
   the Pending page with their resolved parameters; a run whose sample,

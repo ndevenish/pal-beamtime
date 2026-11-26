@@ -87,9 +87,11 @@ class DetectorConfig(Strict):
 class ReadinessConfig(Strict):
     # File size and mtime unchanged for this long...
     stable_seconds: float = 60
-    # ...and either a later run exists, or it has been stable for this long
+    # ...and either a later run exists, or it has been stable for this long.
+    # Not for Rayonix files under content_check: their superblock says.
     lone_stable_seconds: float = 600
-    # Open rayonix h5 files once stable and check the frames are readable
+    # Once stable, check a Rayonix h5's superblock says its writer closed it
+    # and it is all present, then open it and read the last frame
     content_check: bool = True
     # HDF5 path (formatted with run) holding the expected frame count, if known
     expected_frames_path: str | None = None

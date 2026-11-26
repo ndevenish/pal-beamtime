@@ -9,7 +9,7 @@ import yaml
 from pal.config import load_config
 from pal.db import Database
 from pal.jobs import EXIT_FILE
-from pal.synthetic import write_rayonix_h5
+from pal.synthetic import mark_still_writing, write_rayonix_h5
 
 
 def base_config(root: Path) -> dict:
@@ -72,9 +72,14 @@ class ConfigFactory:
     def load(self):
         return load_config(self.path)
 
-    def add_run(self, run: int, n_frames: int = 3, jungfrau: bool = False) -> Path:
+    def add_run(
+        self, run: int, n_frames: int = 3, jungfrau: bool = False, writing=False
+    ) -> Path:
+        """writing: still being written, so it never becomes ready."""
         path = self.root / "visit" / "raw_data" / f"{run:07d}" / f"{run:07d}.h5"
         write_rayonix_h5(path, run, n_frames=n_frames)
+        if writing:
+            mark_still_writing(path)
         if jungfrau:
             jf = (
                 self.root

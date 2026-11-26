@@ -1,8 +1,10 @@
 from pal.synthetic import write_partial_copy, write_rayonix_h5
-from pal.watcher import Watcher, check_rayonix_h5
+from pal.watcher import Watcher, check_rayonix_h5, hdf5_write_state
 
 
 def test_run_needs_stability_and_a_later_run(factory, db, clock):
+    # Without the content check, only stat: the newest run waits longer
+    factory.write(readiness={**factory.data["readiness"], "content_check": False})
     config = factory.load()
     watcher = Watcher(config, db, clock=clock)
     factory.add_run(1)
@@ -15,14 +17,47 @@ def test_run_needs_stability_and_a_later_run(factory, db, clock):
 
     factory.add_run(2)
     watcher.scan()
-    run1 = db.run(1)
-    assert run1["ready_at"] is not None
-    assert run1["n_frames"] == 3
+    assert db.run(1)["ready_at"] is not None
     # Run 2 is the newest: it needs lone_stable_seconds
     assert db.run(2)["ready_at"] is None
     clock.advance(150)
     watcher.scan()
     assert db.run(2)["ready_at"] is not None
+
+
+def test_closed_rayonix_file_needs_no_later_run(factory, db, clock):
+    config = factory.load()
+    watcher = Watcher(config, db, clock=clock)
+    factory.add_run(1)
+    watcher.scan()
+    assert db.run(1)["ready_at"] is None
+    clock.advance(20)
+    watcher.scan()
+    # The superblock says the writer closed it: no lone_stable_seconds wait
+    run1 = db.run(1)
+    assert run1["ready_at"] is not None and run1["n_frames"] == 3
+
+
+def test_mid_write_snapshot_is_not_ready(factory, db, clock):
+    """rsync copied the file while the detector was still writing it: complete
+    size for its contents, stable, but the superblock still says open."""
+    config = factory.load()
+    watcher = Watcher(config, db, clock=clock)
+    path = factory.add_run(1, writing=True)
+    assert "open for writing" in (hdf5_write_state(path) or "")
+    factory.add_run(2)
+    watcher.scan()
+    clock.advance(1000)
+    watcher.scan()
+    assert db.run(1)["ready_at"] is None
+    assert "open for writing" in db.files(1)[0]["check_error"]
+
+    # The next sync replaces it with the finished file
+    write_rayonix_h5(path, 1, n_frames=3)
+    watcher.scan()
+    clock.advance(20)
+    watcher.scan()
+    assert db.run(1)["ready_at"] is not None
 
 
 def test_growing_file_is_not_ready(factory, db, clock, tmp_path):
@@ -36,9 +71,9 @@ def test_growing_file_is_not_ready(factory, db, clock, tmp_path):
     clock.advance(20)
     watcher.scan()
     row = db.files(1)[0]
-    # Stable by stat, but the content check fails on a truncated file
+    # Stable by stat, but the superblock's end of file is past the end
     assert row["ready_at"] is None
-    assert row["check_error"]
+    assert "end of file" in row["check_error"]
 
     # The transfer completes: the size changes, so it must settle again
     target.write_bytes(full.read_bytes())

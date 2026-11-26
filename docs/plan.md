@@ -92,6 +92,8 @@ A run is ready only when a positive check says so; until then it shows as "arriv
 
 In 2024 a file's size grew in occasional jumps and was only known complete when the next run started copying. Default `rsync` writes to a hidden temporary file and renames it at the end, so the likely cause is a periodic rsync copying a file the detector was still writing. `--inplace`/`--append` or a slow network-filesystem metadata cache are the other candidates.
 
+Found on site (2026-11-26, `scripts/arrival_probe.py`): that is what happens. rsync writes a hidden temporary file and renames it, but can copy a run while the detector is still writing it. The snapshot at the real name then sits unchanged for many minutes (773 s for run 18) until the next sync replaces it. Its HDF5 superblock still has the "open for writing" flag set and an end-of-file address that isn't its size, so the watcher reads the superblock before opening the file, and a closed, complete superblock lets the newest run skip `lone_stable_seconds`. Runs stopped early are closed cleanly with fewer frames than `pulsescan N` asked for, so the expected frame count can't be required.
+
 Checks, most to least reliable:
 
 1. **A source-side signal.** Ask the facility on day one for a `.done` marker or checksum file per run, or an rsync that skips files modified in the last minute (`find -mmin +1 | rsync --files-from`). The 2024 `data.sha` has exactly the right format; find out where it came from.

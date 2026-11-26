@@ -130,6 +130,7 @@ def test_rayonix2nxs_geometry(tmp_path, capsys):
     with pytest.raises(SystemExit):
         rayonix2nxs([str(source), "-o", str(out), "-b", "1,1", "--beam-shift", "1,1"])
 
+
 def test_nexus_command(factory, db, clock):
     factory.write(nexus={"distance": {"1": 147.5}})
     runner = CliRunner()

@@ -143,7 +143,7 @@ def test_suggest_mentions_cell_when_nothing_fits(factory):
 def test_pending_page_suggests_and_applies(factory, clock):
     factory.write(**ENABLED)
     factory.add_run(1)
-    factory.add_run(2)
+    factory.add_run(2, writing=True)
     backend = FakeBackend()
     app = create_app(factory.path, backend=backend, background=False)
     engine = app.state.engine

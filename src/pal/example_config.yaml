@@ -34,7 +34,8 @@ detectors:
 readiness:
   stable_seconds: 60          # size and mtime unchanged this long...
   lone_stable_seconds: 600    # ...and a later run exists, or unchanged this long
-  content_check: true         # open stable Rayonix h5 files and read the last frame
+                              # (not Rayonix with content_check: the h5 says)
+  content_check: true         # Rayonix: h5 closed by its writer, last frame reads
   expected_frames_path: null  # e.g. "R{run:04d}/header/num_images" once known
 
 nexus:

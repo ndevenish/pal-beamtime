@@ -2,6 +2,12 @@
 
 Only `stat` is used until a file has stopped changing; HDF5 files are opened
 only after that, and never with file locking.
+
+At PAL a periodic rsync can copy a run while the detector is still writing it,
+leaving a snapshot at the real name that is stable for many minutes before the
+complete file replaces it. HDF5's superblock tells the two apart: a snapshot
+still has the "open for writing" flag set and an end-of-file address that
+isn't its size.
 """
 
 from __future__ import annotations
@@ -31,6 +37,43 @@ class ContentCheck:
         if self.expected_frames is not None and self.n_frames != self.expected_frames:
             return False
         return True
+
+
+HDF5_SIGNATURE = b"\x89HDF\r\n\x1a\n"
+
+
+def hdf5_write_state(path: Path) -> str | None:
+    """None if the HDF5 file was closed by its writer and is all present;
+    otherwise why not. Reads only the superblock at the start of the file."""
+    try:
+        with path.open("rb") as f:
+            head = f.read(96)
+            size = f.seek(0, 2)
+    except OSError as e:
+        return f"{type(e).__name__}: {e}"
+    if head[:8] != HDF5_SIGNATURE:
+        return "no HDF5 signature"
+    version = head[8]
+    if version in (0, 1):
+        size_of_offsets = head[13]
+        eof_at = (24 if version == 0 else 28) + 2 * size_of_offsets
+        flags = int.from_bytes(head[20:24], "little")
+    elif version in (2, 3):
+        size_of_offsets = head[9]
+        eof_at = 12 + 2 * size_of_offsets
+        flags = head[11]
+    else:
+        return f"unknown HDF5 superblock version {version}"
+    raw = head[eof_at : eof_at + size_of_offsets]
+    if len(raw) < size_of_offsets:
+        return "HDF5 superblock incomplete"
+    # Bit 0: open for writing. Set in v0 superblocks too by the PAL writer.
+    if flags & 0x1:
+        return "HDF5 file still open for writing (a copy taken mid-run)"
+    eof = int.from_bytes(raw, "little")
+    if eof != size:
+        return f"HDF5 end of file at {eof} bytes but the file has {size}"
+    return None
 
 
 def check_rayonix_h5(
@@ -123,27 +166,34 @@ class Watcher:
                 quiet_for = now - row["last_change"]
                 if quiet_for < cfg.stable_seconds:
                     continue
-                if not later_run_exists and quiet_for < cfg.lone_stable_seconds:
-                    continue
                 det: DetectorConfig = self.config.detectors[row["detector"]]
                 if det.kind == "rayonix" and cfg.content_check:
-                    check = check_rayonix_h5(
-                        Path(row["path"]), run, cfg.expected_frames_path
-                    )
-                    if not check.ok:
-                        error = check.error or (
-                            f"{check.n_frames} of {check.expected_frames} frames"
+                    # The superblock says directly whether the writer finished,
+                    # so the newest run needn't wait lone_stable_seconds
+                    error = hdf5_write_state(Path(row["path"]))
+                    check = None
+                    if error is None:
+                        check = check_rayonix_h5(
+                            Path(row["path"]), run, cfg.expected_frames_path
                         )
+                        if not check.ok:
+                            error = check.error or (
+                                f"{check.n_frames} of {check.expected_frames} frames"
+                            )
+                    if error is not None:
                         if error != row["check_error"]:
                             logger.info("Not ready: %s: %s", row["path"], error)
                             self.db.mark_file(
                                 row["path"],
                                 ready_at=None,
-                                n_frames=check.n_frames,
-                                expected_frames=check.expected_frames,
+                                n_frames=check.n_frames if check else None,
+                                expected_frames=check.expected_frames
+                                if check
+                                else None,
                                 check_error=error,
                             )
                         continue
+                    assert check is not None
                     self.db.mark_file(
                         row["path"],
                         ready_at=now,
@@ -152,6 +202,8 @@ class Watcher:
                     )
                     row["n_frames"] = check.n_frames
                 else:
+                    if not later_run_exists and quiet_for < cfg.lone_stable_seconds:
+                        continue
                     self.db.mark_file(row["path"], ready_at=now)
                 row["ready_at"] = now
 
