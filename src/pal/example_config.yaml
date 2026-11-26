@@ -25,8 +25,9 @@ detectors:
     role: process         # must be ready for the run to be ready; feeds integrate
   jungfrau:               # XES: format unknown, tracked only
     raw_data: raw_data_jf # its own directory, same run numbers as the Rayonix
-    glob: "*/*"
-    run_regex: '^(?P<run>\d+)/'
+    # e.g. 0000004/0000004_JFhM05_JF0.5M05_c0.h5; _cN may be one of several chunks
+    glob: "*/*_JF*.h5"
+    run_regex: '^(?P<run>\d+)/(?P=run)_JF[^/]*\.h5$'
     kind: generic
     role: track
 

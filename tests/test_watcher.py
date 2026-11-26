@@ -106,3 +106,28 @@ def test_detectors_in_separate_directories(factory, db, clock):
     ]
     jf = next(p for p, _, det in found if det == "jungfrau")
     assert jf.is_relative_to(config.visit.root / "raw_data_jf")
+
+
+def test_pal_layout_matches_only_real_files(factory, db, clock, tmp_path):
+    """The directory listing from PAL (2026-11): chunks and stray files."""
+    from pal.watcher import Watcher
+
+    config = factory.load()
+    raw, jf = config.visit.raw_path(), config.detector_path("jungfrau")
+    for path in [
+        raw / ".test.h5.swp",
+        raw / "0000004" / "0000004.h5",
+        raw / "0000004" / "notes.h5",
+        jf / "0000004" / "0000004_JFhM05_JF0.5M05_c0.h5",
+        jf / "0000004" / "0000004_JFhM05_JF0.5M05_c1.h5",
+        jf / "0000004" / "0000005_JFhM05_JF0.5M05_c0.h5",  # wrong run directory
+        jf / "0000004" / ".0000004_JFhM05_JF0.5M05_c0.h5.swp",
+    ]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x")
+    found = Watcher(config, db, clock).discover()
+    assert sorted((p.name, run, det) for p, run, det in found) == [
+        ("0000004.h5", 4, "rayonix"),
+        ("0000004_JFhM05_JF0.5M05_c0.h5", 4, "jungfrau"),
+        ("0000004_JFhM05_JF0.5M05_c1.h5", 4, "jungfrau"),
+    ]

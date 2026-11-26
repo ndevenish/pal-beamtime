@@ -25,8 +25,8 @@ def base_config(root: Path) -> dict:
             },
             "jungfrau": {
                 "raw_data": "raw_data_jf",
-                "glob": "*/*jungfrau*",
-                "run_regex": r"^(?P<run>\d+)/",
+                "glob": "*/*_JF*.h5",
+                "run_regex": r"^(?P<run>\d+)/(?P=run)_JF[^/]*\.h5$",
                 "role": "track",
             },
         },
@@ -81,7 +81,7 @@ class ConfigFactory:
                 / "visit"
                 / "raw_data_jf"
                 / f"{run:07d}"
-                / f"{run:07d}_jungfrau.h5"
+                / f"{run:07d}_JFhM05_JF0.5M05_c0.h5"
             )
             jf.parent.mkdir(parents=True, exist_ok=True)
             jf.write_bytes(b"\0" * 100)

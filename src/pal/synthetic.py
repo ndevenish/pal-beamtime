@@ -62,7 +62,7 @@ def make_demo_visit(root: Path, runs: list[int], n_frames: int = 4) -> list[Path
     for run in runs:
         h5 = root / "raw_data" / f"{run:07d}" / f"{run:07d}.h5"
         out.append(write_rayonix_h5(h5, run, n_frames=n_frames))
-        jf = root / "raw_data_jf" / f"{run:07d}" / f"{run:07d}_jungfrau.h5"
+        jf = root / "raw_data_jf" / f"{run:07d}" / f"{run:07d}_JFhM05_JF0.5M05_c0.h5"
         jf.parent.mkdir(parents=True, exist_ok=True)
         jf.write_bytes(b"\0" * 1024)
     return out
