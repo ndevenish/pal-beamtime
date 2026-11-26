@@ -7,8 +7,8 @@ import TextField from "@mui/material/TextField";
 import Toolbar from "@mui/material/Toolbar";
 import Typography from "@mui/material/Typography";
 import { useEffect } from "react";
-import { NavLink, Outlet } from "react-router";
-import { isOutdated, useLiveUpdates, useStatus } from "../api/queries";
+import { NavLink, Outlet, useLocation } from "react-router";
+import { isOutdated, ownBuild, ownCommit, useLiveUpdates, useStatus } from "../api/queries";
 import { ago } from "../format";
 import { useWho } from "../who";
 
@@ -39,11 +39,42 @@ function WhoField() {
   );
 }
 
+/** Whether reloading now could lose something a person is typing or editing. */
+function mightBeEditing(pathname: string): boolean {
+  if (pathname.startsWith("/config")) return true;
+  if (document.querySelector(".MuiDialog-root")) return true;
+  const el = document.activeElement;
+  return Boolean(el?.matches("input, textarea, select, [contenteditable]"));
+}
+
+/** "20261126T101500123Z" -> "2026-11-26 10:15 UTC" */
+function buildTime(id: string | null): string {
+  const m = id?.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})/);
+  return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]} UTC` : "dev server";
+}
+
 export default function Layout() {
   const live = useLiveUpdates();
   const status = useStatus();
   const s = status.data;
   const v = live.data;
+  const { pathname } = useLocation();
+  const outdated = isOutdated(v?.build);
+  // Reload onto a new frontend build straight away, except where that could
+  // throw away an edit: then the banner asks, and the check repeats each poll.
+  // Only once per build: if a reload still gets the old page (a cache), stop
+  // and leave the banner rather than reloading every poll.
+  const serverBuild = v?.build;
+  useEffect(() => {
+    if (!outdated || !serverBuild || mightBeEditing(pathname)) return;
+    try {
+      if (sessionStorage.getItem("pal-reloaded-for") === serverBuild) return;
+      sessionStorage.setItem("pal-reloaded-for", serverBuild);
+    } catch {
+      return; // no storage, so no way to stop a loop: leave it to the banner
+    }
+    window.location.reload();
+  }, [outdated, serverBuild, pathname, v?.now]);
   useEffect(() => {
     document.title = s ? `pal · ${s.visit}` : "pal";
   }, [s]);
@@ -100,7 +131,7 @@ export default function Layout() {
             Can't reach the pal server, so this page isn't updating: {String(live.error)}
           </Alert>
         )}
-        {isOutdated(v?.build) && (
+        {outdated && (
           <Alert
             severity="info"
             sx={{ mb: 2 }}
@@ -110,7 +141,8 @@ export default function Layout() {
               </Button>
             }
           >
-            pal's web interface has been updated. Reload to use the new version.
+            pal's web interface has been updated. It reloads by itself once you leave the editor, or
+            reload now.
           </Alert>
         )}
         {[s?.config_error, s?.loop_error].filter(Boolean).map((msg) => (
@@ -119,6 +151,9 @@ export default function Layout() {
           </Alert>
         ))}
         <Outlet />
+      </Box>
+      <Box component="footer" sx={{ px: 2, pb: 2, color: "text.disabled", typography: "caption" }}>
+        pal {ownCommit ?? "dev"} · built {buildTime(ownBuild)}
       </Box>
     </>
   );

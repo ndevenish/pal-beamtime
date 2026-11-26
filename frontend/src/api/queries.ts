@@ -34,11 +34,16 @@ export function useLiveUpdates() {
 
 /** The build id stamped into the index.html this page was loaded from.
  * Absent under `npm run dev`, which serves its own index.html. */
-const ownBuild = document.querySelector<HTMLMetaElement>('meta[name="pal-build"]')?.content ?? null;
+export const ownBuild =
+  document.querySelector<HTMLMetaElement>('meta[name="pal-build"]')?.content ?? null;
+
+/** The git commit this page was built from, for the footer. */
+export const ownCommit =
+  document.querySelector<HTMLMetaElement>('meta[name="pal-commit"]')?.content ?? null;
 
 /**
  * Whether the server now serves a different frontend build than this page
- * runs. Not reloaded automatically: an open editor would lose its form.
+ * runs. Layout reloads the page unless someone might be mid-edit.
  */
 export function isOutdated(serverBuild: string | null | undefined): boolean {
   return Boolean(ownBuild && serverBuild && serverBuild !== ownBuild);
