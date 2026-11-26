@@ -1,7 +1,10 @@
+import ReplayIcon from "@mui/icons-material/Replay";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import IconButton from "@mui/material/IconButton";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
+import Tooltip from "@mui/material/Tooltip";
 import { DataGrid, type GridColDef } from "@mui/x-data-grid";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
@@ -100,11 +103,15 @@ export default function Jobs() {
             <Button onClick={() => cancel.mutate(row.id)}>Cancel</Button>
           )}
           {row.state === "failed" && (
-            <Button
-              onClick={() => queue({ kind: "resubmit", stage: row.stage, targets: [row.target] })}
-            >
-              Retry
-            </Button>
+            <Tooltip title="Retry">
+              <IconButton
+                size="small"
+                aria-label="Retry"
+                onClick={() => queue({ kind: "resubmit", stage: row.stage, targets: [row.target] })}
+              >
+                <ReplayIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
           )}
         </Box>
       ),
