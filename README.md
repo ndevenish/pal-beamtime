@@ -24,7 +24,7 @@ To work on the UI, run both halves with reloading:
 
 ```sh
 uv run pal -v serve --reload -c /tmp/paldemo/pal.yaml --backend dry-run   # restarts on Python changes
-cd frontend && npm run dev                                                 # http://127.0.0.1:5173
+cd frontend && npm run dev                                                 # http://127.0.0.1:9401
 ```
 
 Vite updates the page as you edit `frontend/src/` and proxies `/api` to port

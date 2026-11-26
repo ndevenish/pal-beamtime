@@ -31,7 +31,10 @@ export default defineConfig({
     chunkSizeWarningLimit: 2000,
   },
   server: {
-    // `npm run dev` with `pal serve` on :8000 (e.g. on `pal demo` data)
+    // `npm run dev` with `pal serve` on :8000 (e.g. on `pal demo` data).
+    // Reachable from other machines by IP; add `allowedHosts` for hostnames.
+    host: "0.0.0.0",
+    port: 9401,
     proxy: Object.fromEntries(serverPaths.map((p) => [p, PAL])),
   },
 });

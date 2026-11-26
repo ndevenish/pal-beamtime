@@ -17,7 +17,7 @@ uv run ty check --error-on-warning src tests
 pre-commit run --all-files                # ruff, mypy, ty, uv lock check, file hygiene
 
 # Frontend (in frontend/)
-npm run dev          # Vite on :5173, proxies /api to `pal serve --reload` on :8000
+npm run dev          # Vite on 0.0.0.0:9401, proxies server routes to `pal serve --reload` on :8000
 npm run gen:api      # regenerate src/api/schema.d.ts after changing web/api.py
 npm run lint && npm run typecheck && npm run format:check
 
