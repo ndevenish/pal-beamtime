@@ -1,6 +1,6 @@
+import CancelIcon from "@mui/icons-material/CancelOutlined";
 import ReplayIcon from "@mui/icons-material/Replay";
 import Box from "@mui/material/Box";
-import Button from "@mui/material/Button";
 import IconButton from "@mui/material/IconButton";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
@@ -90,7 +90,7 @@ export default function Jobs() {
     {
       field: "actions",
       headerName: "",
-      width: 150,
+      width: 90,
       sortable: false,
       filterable: false,
       // Kept in view when the table scrolls sideways (see `sx` below)
@@ -100,7 +100,11 @@ export default function Jobs() {
         <Box sx={{ display: "flex", gap: 1, alignItems: "center", height: "100%" }}>
           <LogLink jobId={row.id} />
           {ACTIVE.includes(row.state) && (
-            <Button onClick={() => cancel.mutate(row.id)}>Cancel</Button>
+            <Tooltip title="Cancel">
+              <IconButton size="small" aria-label="Cancel" onClick={() => cancel.mutate(row.id)}>
+                <CancelIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
           )}
           {row.state === "failed" && (
             <Tooltip title="Retry">
