@@ -204,11 +204,19 @@ export default function Runs() {
           mb: 2,
           display: "flex",
           gap: 1,
-          flexWrap: "wrap",
+          // One row on a normal screen: the text fields shrink first
+          flexWrap: { xs: "wrap", lg: "nowrap" },
           // Top-align so the Runs helper text doesn't push its input up; the
           // buttons sit in boxes as tall as a (small) input to stay centred on it.
           alignItems: "flex-start",
-          "& > .buttons": { height: 40, display: "flex", alignItems: "center", gap: 1 },
+          "& > .buttons": {
+            height: 40,
+            display: "flex",
+            alignItems: "center",
+            gap: 1,
+            flexShrink: 0,
+            whiteSpace: "nowrap",
+          },
         }}
       >
         <TextField
@@ -218,14 +226,14 @@ export default function Runs() {
           onChange={(e) => setRunsText(e.target.value)}
           required
           helperText="or select rows below"
-          sx={{ width: 190 }}
+          sx={{ flex: "0 1 170px", minWidth: 120 }}
         />
         <TextField
           select
           label="Sample"
           value={fields.sample}
           onChange={set("sample")}
-          sx={{ width: 180 }}
+          sx={{ flex: "0 1 180px", minWidth: 120 }}
         >
           <MenuItem value="">
             <em>(unchanged)</em>
@@ -236,16 +244,26 @@ export default function Runs() {
             </MenuItem>
           ))}
         </TextField>
-        <TextField label="Chip" value={fields.chip} onChange={set("chip")} sx={{ width: 100 }} />
+        <TextField
+          label="Chip"
+          value={fields.chip}
+          onChange={set("chip")}
+          sx={{ flex: "0 1 100px", minWidth: 70 }}
+        />
         <TagsInput
           value={tags}
           onChange={setTags}
           options={knownTags}
           allowRemove
           placeholder="tag, or -tag to remove"
-          sx={{ minWidth: 180, maxWidth: 360 }}
+          sx={{ flex: "1 1 180px", minWidth: 120, maxWidth: 360 }}
         />
-        <TextField label="Notes" value={fields.notes} onChange={set("notes")} sx={{ width: 200 }} />
+        <TextField
+          label="Notes"
+          value={fields.notes}
+          onChange={set("notes")}
+          sx={{ flex: "1 1 200px", minWidth: 80 }}
+        />
         <Box className="buttons">
           <Button type="submit" variant="contained" disabled={!runsText || annotate.isPending}>
             Annotate
@@ -258,9 +276,13 @@ export default function Runs() {
           <Button variant="outlined" disabled={!runsText} onClick={() => markBad.mutate(false)}>
             Unmark bad
           </Button>
-          <Button variant="outlined" disabled={!runsText} onClick={() => unconfirm.mutate()}>
-            Unconfirm
-          </Button>
+          <Tooltip title="Send back to Pending: no new jobs until confirmed again, and out of its datasets. Results are kept.">
+            <span>
+              <Button variant="outlined" disabled={!runsText} onClick={() => unconfirm.mutate()}>
+                Unconfirm
+              </Button>
+            </span>
+          </Tooltip>
         </Box>
       </Paper>
       <ErrorAlert error={error} />
