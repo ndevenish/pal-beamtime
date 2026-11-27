@@ -1,6 +1,7 @@
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import CircularProgress from "@mui/material/CircularProgress";
 import Dialog from "@mui/material/Dialog";
 import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
@@ -8,7 +9,7 @@ import DialogTitle from "@mui/material/DialogTitle";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { call, client, type Preview, type Schemas } from "../api/client";
 import { useWho } from "../who";
 import { ErrorAlert, Muted } from "./common";
@@ -279,6 +280,13 @@ export function useConfigEdit(onSaved?: () => void) {
     mutationFn: (request: () => Promise<Preview>) => request(),
     onSuccess: setPreview,
   });
+  const checking = mutation.isPending;
+  // A check can take a moment on a busy server: show that it is working
+  useEffect(() => {
+    if (!checking) return;
+    document.body.classList.add("pal-busy");
+    return () => document.body.classList.remove("pal-busy");
+  }, [checking]);
   const dialog = preview && (
     <PreviewDialog
       key={preview.new_text + preview.base_hash}
@@ -293,17 +301,23 @@ export function useConfigEdit(onSaved?: () => void) {
   );
   return {
     check: mutation.mutate,
-    checking: mutation.isPending,
+    checking,
     error: mutation.error,
     reset: mutation.reset,
     dialog,
   };
 }
 
-export function CheckButton({ disabled }: { disabled?: boolean }) {
+/** Submits the form; while `checking` it is disabled and shows a spinner. */
+export function CheckButton({ checking, disabled }: { checking?: boolean; disabled?: boolean }) {
   return (
-    <Button type="submit" variant="contained" disabled={disabled}>
-      Check
+    <Button
+      type="submit"
+      variant="contained"
+      disabled={checking || disabled}
+      startIcon={checking ? <CircularProgress size={16} color="inherit" /> : undefined}
+    >
+      {checking ? "Checking…" : "Check"}
     </Button>
   );
 }

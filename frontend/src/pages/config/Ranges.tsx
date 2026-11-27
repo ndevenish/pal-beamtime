@@ -99,7 +99,7 @@ function SplitForm({ page }: { page: Page }) {
             slotProps={page.kind === "distance" ? { htmlInput: { inputMode: "decimal" } } : {}}
             sx={page.kind === "distance" ? { width: 160 } : { flexGrow: 1, minWidth: 360 }}
           />
-          <CheckButton disabled={edit.checking} />
+          <CheckButton checking={edit.checking} />
         </Box>
       </Box>
       {edit.dialog}
@@ -196,7 +196,7 @@ function TableForm({ page }: { page: Page }) {
         </Table>
         <Box sx={{ display: "flex", gap: 1, mt: 1 }}>
           <Button onClick={() => setRows([...rows, ["", ""]])}>Add a row</Button>
-          <CheckButton disabled={edit.checking} />
+          <CheckButton checking={edit.checking} />
         </Box>
       </Box>
       {edit.dialog}

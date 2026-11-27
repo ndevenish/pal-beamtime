@@ -44,7 +44,7 @@ function Editor({ raw }: { raw: Schemas["RawConfig"] }) {
             onChange={(e) => setMessage(e.target.value)}
             sx={{ width: 420 }}
           />
-          <CheckButton disabled={edit.checking} />
+          <CheckButton checking={edit.checking} />
         </Box>
       </Box>
       {edit.dialog}

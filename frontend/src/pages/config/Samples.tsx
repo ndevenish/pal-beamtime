@@ -90,7 +90,7 @@ function SampleForm({
         {field("mtz", "Reference MTZ")}
         {field("pdb_code", "PDB code")}
         <Box>
-          <CheckButton disabled={edit.checking} />
+          <CheckButton checking={edit.checking} />
         </Box>
       </FormGrid>
       {edit.dialog}

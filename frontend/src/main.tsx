@@ -1,4 +1,5 @@
 import CssBaseline from "@mui/material/CssBaseline";
+import GlobalStyles from "@mui/material/GlobalStyles";
 import { ThemeProvider } from "@mui/material/styles";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
@@ -17,6 +18,10 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ThemeProvider theme={theme}>
       <CssBaseline />
+      {/* Set on <body> while a config check is waiting for the server */}
+      <GlobalStyles
+        styles={{ "body.pal-busy, body.pal-busy *": { cursor: "progress !important" } }}
+      />
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
           <WhoProvider>

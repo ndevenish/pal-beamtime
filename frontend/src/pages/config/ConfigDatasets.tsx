@@ -154,7 +154,7 @@ function DatasetForm({
         </TextField>
         <MatchPreview values={v} />
         <Box>
-          <CheckButton disabled={edit.checking} />
+          <CheckButton checking={edit.checking} />
         </Box>
       </FormGrid>
       {edit.dialog}

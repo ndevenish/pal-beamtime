@@ -69,7 +69,7 @@ function CurrentForm({ stage, baseHash }: { stage: Stage; baseHash: string }) {
             </MenuItem>
           ))}
         </TextField>
-        <CheckButton disabled={edit.checking || name === stage.current} />
+        <CheckButton checking={edit.checking} disabled={name === stage.current} />
       </Box>
       <ErrorAlert error={edit.error} />
       {edit.dialog}
@@ -216,7 +216,7 @@ function ApproachForm({
           </Alert>
         )}
         <Box>
-          <CheckButton disabled={edit.checking} />
+          <CheckButton checking={edit.checking} />
         </Box>
       </FormGrid>
       {edit.dialog}
