@@ -6,10 +6,12 @@ import json
 import logging
 import os
 import sys
+import time
 from pathlib import Path
 
 import click
 
+from . import auto_annotate
 from .config import load_config
 from .db import Database
 
@@ -187,6 +189,7 @@ def tick(config_path: Path, backend: str | None) -> None:
         raise click.ClickException("tick cannot use the local backend; use `pal serve`")
     before = {r["run"] for r in db.runs() if r["ready_at"]}
     Watcher(config, db).scan()
+    auto_annotate.step(db, time.time())
     publisher = Publisher(config, db)
     for row in db.runs():
         if row["ready_at"] and row["run"] not in before:

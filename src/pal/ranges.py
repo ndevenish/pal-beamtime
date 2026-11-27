@@ -70,6 +70,22 @@ def expand_closed(text: str) -> list[int]:
     return runs
 
 
+def expand(text: str, seen: Iterable[int], allow_empty: bool = False) -> list[int]:
+    """Expand a range list into run numbers, an open range ("156-") to the runs
+    in `seen` from its start on (none is an error unless `allow_empty`)."""
+    runs: list[int] = []
+    known = sorted(set(seen))
+    for rng in parse_run_list(text):
+        if rng.end is None:
+            found = [r for r in known if r >= rng.start]
+            if not found and not allow_empty:
+                raise ValueError(f"No runs seen from {rng.start} on")
+            runs.extend(found)
+        else:
+            runs.extend(range(rng.start, rng.end + 1))
+    return list(dict.fromkeys(runs))
+
+
 class RangeMap(Generic[T]):
     """A mapping of run ranges to values. Overlapping ranges are rejected."""
 

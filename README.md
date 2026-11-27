@@ -133,6 +133,14 @@ The Config pages edit `pal.yaml` itself: samples, datasets, the geometry and
 mask tables, approaches, and the raw file. Run annotations (sample, chip,
 tags) are edited on the Runs page and live in the database.
 
+Annotating an open range on the Runs page, such as `156-`, annotates every run
+seen from 156 on and also each new run from 156 on as it appears. A banner
+shows what new runs get, with a Stop button. It stops by itself when no new
+run has appeared for the latest gap between arrivals plus the average gap
+(over the last 10). Runs that arrive together, within 2 minutes of each other,
+count as one arrival. It never waits less than 10 minutes, and waits 30 until
+there are two arrivals to measure. A new open range replaces it.
+
 Every config edit is checked before saving. The preview shows the diff and its
 effect: which results would need redoing (and roughly how many job-hours),
 which confirmed or pending runs it would block, and new file warnings. Saving:

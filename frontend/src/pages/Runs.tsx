@@ -20,6 +20,7 @@ import SearchIcon from "@mui/icons-material/Search";
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { call, client, type Schemas } from "../api/client";
 import { useConfigOverview } from "../api/queries";
+import { AutoAnnotationBanner } from "../components/AutoAnnotation";
 import {
   DataTable,
   type Checked,
@@ -458,7 +459,11 @@ export default function Runs() {
     onSuccess: (r) => {
       setFields(EMPTY);
       setTags([]);
-      done(`Annotated ${plural(r.runs.length, "run")}`);
+      done(
+        r.runs.length
+          ? `Annotated ${plural(r.runs.length, "run")}${r.auto ? ", and new runs will be" : ""}`
+          : "New runs will be annotated",
+      );
     },
   });
   // Marked runs are never processed; the mark says why
@@ -513,7 +518,7 @@ export default function Runs() {
           value={runsText}
           onChange={(e) => typeRuns(e.target.value)}
           required
-          helperText="or select rows below"
+          helperText="or select rows; 156- = new runs too"
           {...clearable(runsText, clearRuns)}
           sx={{ flex: "0 1 170px", minWidth: 120 }}
         />
@@ -609,6 +614,7 @@ export default function Runs() {
         </Box>
       </Paper>
       <ErrorAlert error={error} />
+      <AutoAnnotationBanner />
       <ErrorAlert error={runs.error} title="Not refreshed:" />
       <Box sx={{ display: "flex", alignItems: "center", gap: 2, mb: 1 }}>
         <TextField

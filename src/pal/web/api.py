@@ -27,6 +27,7 @@ from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
+from .. import auto_annotate
 from ..approaches import BUILTIN_APPROACHES
 from ..config import FROZEN, STAGES, DatasetRule
 from ..config_edit import (
@@ -50,7 +51,7 @@ from ..config_edit import (
     split_ranges,
 )
 from ..crystal import check_symmetry
-from ..db import ACTIVE_STATES
+from ..db import ACTIVE_STATES, Database
 from ..images import (
     TRUSTED_MAX,
     ImageError,
@@ -76,7 +77,7 @@ from ..pipeline import (
     suggest_sample,
     target_state,
 )
-from ..ranges import RangeMap, compress_runs, expand_closed
+from ..ranges import RangeMap, compress_runs, expand, parse_run_list
 
 if TYPE_CHECKING:
     from .app import Engine
@@ -353,6 +354,9 @@ class Outcome(Model):
 
 class Annotated(Model):
     runs: list[int]
+    auto: bool = Field(
+        default=False, description="new runs will get the annotation too (open range)"
+    )
 
 
 class Confirmed(Model):
@@ -382,7 +386,11 @@ class Changed(Model):
 
 
 class AnnotateBody(WhoBody):
-    runs: str = Field(description="Run ranges, e.g. '2362-2387, 2400'")
+    runs: str = Field(
+        description="Run ranges, e.g. '2362-2387, 2400'. An open range, '2362-', "
+        "is every run seen from 2362 on and each new one from 2362 on as it "
+        "appears, until runs stop arriving (replacing any earlier such annotation)."
+    )
     sample: str | None = None
     chip: str | None = None
     tags: list[str] | None = Field(
@@ -394,6 +402,37 @@ class AnnotateBody(WhoBody):
     )
     notes: str | None = None
     clear: list[Literal["sample", "chip", "tags", "notes"]] = []
+
+
+class AutoAnnotationOut(Model):
+    id: int
+    from_run: int = Field(description="applies to new runs from this one on")
+    sample: str | None
+    chip: str | None
+    notes: str | None
+    clear: list[str] = Field(description="fields it clears")
+    add_tags: list[str]
+    remove_tags: list[str]
+    created_at: float
+    created_by: str | None
+    runs: list[int] = Field(description="runs it has been applied to")
+    ended_at: float | None
+    ended_by: str | None
+    end_reason: str | None = Field(description="expired, stopped or replaced")
+
+
+class AutoExpiryOut(Model):
+    last_arrival: float | None
+    latest_gap: float | None = Field(description="s between the last two bursts")
+    mean_gap: float | None = Field(description="s, mean over the recent bursts")
+    period: float = Field(description="s without new runs before it stops")
+    deadline: float
+
+
+class AutoAnnotationStatus(Model):
+    active: AutoAnnotationOut | None
+    expiry: AutoExpiryOut | None = Field(description="for the active one")
+    last: AutoAnnotationOut | None = Field(description="the newest, if not active")
 
 
 class ConfirmBody(WhoBody):
@@ -809,9 +848,10 @@ def _invalid(problems: str | list[str]) -> HTTPException:
     return HTTPException(400, [problems] if isinstance(problems, str) else problems)
 
 
-def _ranges(text: str) -> list[int]:
+def _ranges(text: str, db: Database) -> list[int]:
+    """Runs in `text`; an open range ("156-") is the runs seen from its start on."""
     try:
-        return expand_closed(text)
+        return expand(text, (r["run"] for r in db.runs()))
     except ValueError as e:
         raise _invalid(f"Runs: {e}") from e
 
@@ -1027,7 +1067,14 @@ def build_router(engine: Engine) -> APIRouter:
     @api.post("/annotate")
     def annotate(body: AnnotateBody, request: Request) -> Annotated:
         """Set annotation fields on runs. Empty fields are left unchanged."""
-        run_list = _ranges(body.runs)
+        try:
+            open_from = [r.start for r in parse_run_list(body.runs) if r.end is None]
+            seen = (r["run"] for r in engine.db.runs())
+            run_list = expand(body.runs, seen, allow_empty=bool(open_from))
+        except ValueError as e:
+            raise _invalid(f"Runs: {e}") from e
+        if not run_list and not open_from:
+            raise _invalid("Runs: none given")
         changes: dict[str, Any] = {}
         for field in ("sample", "chip", "notes"):
             value = (getattr(body, field) or "").strip()
@@ -1048,26 +1095,82 @@ def build_router(engine: Engine) -> APIRouter:
             raise _invalid("Nothing to change")
         if changes.get("sample") and changes["sample"] not in engine.config.samples:
             raise _invalid(f"Unknown sample {changes['sample']!r}")
+        by = who(request, body.who)
         engine.db.annotate(
-            run_list,
-            changes,
-            who=who(request, body.who),
-            add_tags=add_tags,
-            remove_tags=remove_tags,
+            run_list, changes, who=by, add_tags=add_tags, remove_tags=remove_tags
         )
+        if open_from:
+            spec = {
+                "from_run": min(open_from),
+                "changes": changes,
+                "add_tags": sorted(add_tags),
+                "remove_tags": sorted(remove_tags),
+            }
+            engine.db.start_auto_annotation(spec, by, time.time())
         engine.invalidate()
-        return Annotated(runs=run_list)
+        return Annotated(runs=run_list, auto=bool(open_from))
+
+    def _auto_out(rule: dict | None) -> AutoAnnotationOut | None:
+        if rule is None:
+            return None
+        spec = rule["spec"]
+        changes = spec.get("changes", {})
+        return AutoAnnotationOut(
+            id=rule["id"],
+            from_run=spec.get("from_run", 0),
+            sample=changes.get("sample"),
+            chip=changes.get("chip"),
+            notes=changes.get("notes"),
+            clear=[k for k, v in changes.items() if v is None or v == []],
+            add_tags=spec.get("add_tags", []),
+            remove_tags=spec.get("remove_tags", []),
+            created_at=rule["created_at"],
+            created_by=rule["created_by"],
+            runs=rule["runs"],
+            ended_at=rule["ended_at"],
+            ended_by=rule["ended_by"],
+            end_reason=rule["end_reason"],
+        )
+
+    @api.get("/auto-annotation")
+    def auto_annotation() -> AutoAnnotationStatus:
+        """The annotations being applied to new runs, and when they will stop."""
+        active = engine.db.auto_annotation()
+        if active is None:
+            return AutoAnnotationStatus(
+                active=None,
+                expiry=None,
+                last=_auto_out(engine.db.last_auto_annotation()),
+            )
+        e = auto_annotate.rule_expiry(engine.db, active)
+        return AutoAnnotationStatus(
+            active=_auto_out(active),
+            expiry=AutoExpiryOut(
+                last_arrival=e.last_arrival,
+                latest_gap=e.latest_gap,
+                mean_gap=e.mean_gap,
+                period=e.period,
+                deadline=e.deadline,
+            ),
+            last=None,
+        )
+
+    @api.post("/auto-annotation/stop")
+    def stop_auto_annotation(body: WhoBody, request: Request) -> AutoAnnotationStatus:
+        engine.db.end_auto_annotation(time.time(), who(request, body.who), "stopped")
+        engine.invalidate()
+        return auto_annotation()
 
     @api.post("/unconfirm")
     def unconfirm(body: RunsBody) -> Annotated:
-        run_list = _ranges(body.runs)
+        run_list = _ranges(body.runs, engine.db)
         engine.db.unconfirm(run_list)
         return Annotated(runs=run_list)
 
     @api.post("/mark")
     def mark(body: MarkBody, request: Request) -> Annotated:
         """Mark runs as not for processing, with a reason, or unmark them."""
-        run_list = _ranges(body.runs)
+        run_list = _ranges(body.runs, engine.db)
         if body.mark is not None and body.mark not in engine.config.marks:
             raise _invalid(
                 f"Unknown mark {body.mark!r}: one of {', '.join(engine.config.marks)}"
@@ -1142,7 +1245,7 @@ def build_router(engine: Engine) -> APIRouter:
         """Confirm runs. Runs with unresolved metadata are refused, never confirmed."""
         candidates = list(body.runs)
         if body.range:
-            candidates.extend(_ranges(body.range))
+            candidates.extend(_ranges(body.range, engine.db))
         ok, refused = [], []
         for run in candidates:
             try:

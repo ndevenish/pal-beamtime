@@ -63,7 +63,7 @@ def test_annotate_and_confirm(app_client):
             "who": "tester",
         },
     )
-    assert r.json() == {"runs": [1, 2]}
+    assert r.json() == {"runs": [1, 2], "auto": False}
     assert engine.db.run(1)["tags"] == ["x"]
     assert engine.db.annotation_log(1)[0]["who"] == "tester"
     item = client.get("/api/pending").json()["items"][0]
@@ -725,3 +725,56 @@ def test_indexed_frames(app_client, factory):
     lattice = result["frames"][0]["lattices"][0]
     assert lattice["unit_cell"] == [80.0, 80.0, 40.0, 90.0, 90.0, 90.0]
     assert lattice["space_group"] == "P 43 21 2"
+
+
+def test_open_ended_runs(app_client):
+    client, engine = app_client
+    r = client.post("/api/mark", json={"runs": "1, 3-", "mark": "bad"})
+    assert r.json()["runs"] == [1, 3]
+    r = client.post("/api/unconfirm", json={"runs": "9-"})
+    assert r.status_code == 400 and "No runs seen from 9" in r.text
+    assert (
+        client.post("/api/annotate", json={"runs": "", "chip": "c"}).status_code == 400
+    )
+
+
+def test_annotating_an_open_range_annotates_new_runs(app_client):
+    client, engine = app_client
+    assert client.get("/api/auto-annotation").json()["active"] is None
+    # A closed range doesn't
+    client.post("/api/annotate", json={"runs": "1-3", "chip": "a"})
+    assert client.get("/api/auto-annotation").json()["active"] is None
+
+    r = client.post(
+        "/api/annotate",
+        json={
+            "runs": "2-",
+            "sample": "cld",
+            "add_tags": ["t"],
+            "clear": ["chip"],
+            "who": "me",
+        },
+    )
+    assert r.json() == {"runs": [2, 3], "auto": True}
+    assert engine.db.run(1)["chip"] == "a" and engine.db.run(2)["chip"] is None
+    status = client.get("/api/auto-annotation").json()
+    active = status["active"]
+    assert active["from_run"] == 2 and active["sample"] == "cld"
+    assert active["add_tags"] == ["t"] and active["clear"] == ["chip"]
+    assert active["created_by"] == "me" and active["runs"] == []
+    assert status["expiry"]["deadline"] > time.time()
+
+    with engine.db.connect() as conn:
+        conn.execute("INSERT INTO runs(run, first_seen) VALUES (4, ?)", (time.time(),))
+    engine.step()
+    assert engine.db.run(4)["sample"] == "cld"
+    assert client.get("/api/auto-annotation").json()["active"]["runs"] == [4]
+
+    status = client.post("/api/auto-annotation/stop", json={"who": "you"}).json()
+    assert status["active"] is None
+    assert status["last"]["end_reason"] == "stopped"
+    assert status["last"]["ended_by"] == "you"
+
+    # Ahead of the runs: nothing yet, but new ones from 50 on will be
+    r = client.post("/api/annotate", json={"runs": "50-", "chip": "z"})
+    assert r.json() == {"runs": [], "auto": True}

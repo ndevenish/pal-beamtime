@@ -24,6 +24,43 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/auto-annotation": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Auto Annotation
+     * @description The annotations being applied to new runs, and when they will stop.
+     */
+    get: operations["auto_annotation_api_auto_annotation_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/auto-annotation/stop": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Stop Auto Annotation */
+    post: operations["stop_auto_annotation_api_auto_annotation_stop_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/config": {
     parameters: {
       query?: never;
@@ -863,7 +900,7 @@ export interface components {
       remove_tags?: string[];
       /**
        * Runs
-       * @description Run ranges, e.g. '2362-2387, 2400'
+       * @description Run ranges, e.g. '2362-2387, 2400'. An open range, '2362-', is every run seen from 2362 on and each new one from 2362 on as it appears, until runs stop arriving (replacing any earlier such annotation).
        */
       runs: string;
       /** Sample */
@@ -881,6 +918,12 @@ export interface components {
     };
     /** Annotated */
     Annotated: {
+      /**
+       * Auto
+       * @description new runs will get the annotation too (open range)
+       * @default false
+       */
+      auto: boolean;
       /** Runs */
       runs: number[];
     };
@@ -979,6 +1022,79 @@ export interface components {
       base_hash: string;
       /** Stages */
       stages: components["schemas"]["StageApproachesOut"][];
+    };
+    /** AutoAnnotationOut */
+    AutoAnnotationOut: {
+      /** Add Tags */
+      add_tags: string[];
+      /** Chip */
+      chip: string | null;
+      /**
+       * Clear
+       * @description fields it clears
+       */
+      clear: string[];
+      /** Created At */
+      created_at: number;
+      /** Created By */
+      created_by: string | null;
+      /**
+       * End Reason
+       * @description expired, stopped or replaced
+       */
+      end_reason: string | null;
+      /** Ended At */
+      ended_at: number | null;
+      /** Ended By */
+      ended_by: string | null;
+      /**
+       * From Run
+       * @description applies to new runs from this one on
+       */
+      from_run: number;
+      /** Id */
+      id: number;
+      /** Notes */
+      notes: string | null;
+      /** Remove Tags */
+      remove_tags: string[];
+      /**
+       * Runs
+       * @description runs it has been applied to
+       */
+      runs: number[];
+      /** Sample */
+      sample: string | null;
+    };
+    /** AutoAnnotationStatus */
+    AutoAnnotationStatus: {
+      active: components["schemas"]["AutoAnnotationOut"] | null;
+      /** @description for the active one */
+      expiry: components["schemas"]["AutoExpiryOut"] | null;
+      /** @description the newest, if not active */
+      last: components["schemas"]["AutoAnnotationOut"] | null;
+    };
+    /** AutoExpiryOut */
+    AutoExpiryOut: {
+      /** Deadline */
+      deadline: number;
+      /** Last Arrival */
+      last_arrival: number | null;
+      /**
+       * Latest Gap
+       * @description s between the last two bursts
+       */
+      latest_gap: number | null;
+      /**
+       * Mean Gap
+       * @description s, mean over the recent bursts
+       */
+      mean_gap: number | null;
+      /**
+       * Period
+       * @description s without new runs before it stops
+       */
+      period: number;
     };
     /** ChangeOut */
     ChangeOut: {
@@ -2050,6 +2166,59 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Annotated"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  auto_annotation_api_auto_annotation_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AutoAnnotationStatus"];
+        };
+      };
+    };
+  };
+  stop_auto_annotation_api_auto_annotation_stop_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["WhoBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AutoAnnotationStatus"];
         };
       };
       /** @description Validation Error */

@@ -16,7 +16,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse
 
-from .. import dcserver
+from .. import auto_annotate, dcserver
 from ..config import Config, load_config
 from ..config_edit import ConfigEditor
 from ..db import Database
@@ -164,6 +164,7 @@ class Engine:
                 before = {r["run"] for r in self.db.runs() if r["ready_at"]}
                 self.watcher.scan()
                 self.last_scan = now
+                auto_annotate.step(self.db, time.time())
                 for row in self.db.runs():
                     if row["ready_at"] and row["run"] not in before:
                         self.publisher.run_ready(row["run"])

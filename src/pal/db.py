@@ -105,6 +105,20 @@ CREATE TABLE IF NOT EXISTS config_edits (
     new_hash TEXT,
     diff TEXT
 );
+-- Annotations applied to each new run as it appears, until expired or stopped.
+-- At most one has ended_at NULL. `spec` is {changes, add_tags, remove_tags} as
+-- Database.annotate takes them; `runs` the runs it has been applied to.
+CREATE TABLE IF NOT EXISTS auto_annotations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    spec TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    created_by TEXT,
+    applied_until REAL NOT NULL,
+    runs TEXT NOT NULL DEFAULT '[]',
+    ended_at REAL,
+    ended_by TEXT,
+    end_reason TEXT
+);
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -476,6 +490,72 @@ class Database:
                     changed = True
             if changed:
                 self.bump(conn)
+
+    # Auto-annotation: one standing set of changes for new runs
+
+    def auto_annotation(self) -> dict | None:
+        """The active auto-annotation, if any."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM auto_annotations WHERE ended_at IS NULL "
+                "ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            return _decode(row, ("spec", "runs"))
+
+    def start_auto_annotation(self, spec: dict, who: str | None, now: float) -> int:
+        """Make `spec` the active auto-annotation, replacing any other."""
+        with self.connect() as conn:
+            self._end_auto(conn, now, who, "replaced")
+            cur = conn.execute(
+                "INSERT INTO auto_annotations(spec, created_at, created_by, "
+                "applied_until) VALUES (?, ?, ?, ?)",
+                (json.dumps(spec), now, who, now),
+            )
+            self.bump(conn)
+            assert cur.lastrowid is not None
+            return cur.lastrowid
+
+    def end_auto_annotation(self, now: float, who: str | None, reason: str) -> bool:
+        with self.connect() as conn:
+            return self._end_auto(conn, now, who, reason)
+
+    def _end_auto(
+        self, conn: sqlite3.Connection, now: float, who: str | None, reason: str
+    ) -> bool:
+        cur = conn.execute(
+            "UPDATE auto_annotations SET ended_at=?, ended_by=?, end_reason=? "
+            "WHERE ended_at IS NULL",
+            (now, who, reason),
+        )
+        if cur.rowcount:
+            self.bump(conn)
+        return cur.rowcount > 0
+
+    def auto_annotation_applied(
+        self, rule_id: int, runs: list[int], applied_until: float
+    ) -> None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT runs FROM auto_annotations WHERE id=?", (rule_id,)
+            ).fetchone()
+            done = sorted(set(json.loads(row[0])) | set(runs))
+            if self._set(
+                conn,
+                "auto_annotations",
+                "id",
+                rule_id,
+                runs=json.dumps(done),
+                applied_until=applied_until,
+            ):
+                self.bump(conn)
+
+    def last_auto_annotation(self) -> dict | None:
+        """The newest auto-annotation, active or not."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM auto_annotations ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            return _decode(row, ("spec", "runs"))
 
     def annotation_log(self, run: int | None = None, limit: int = 200) -> list[dict]:
         with self.connect() as conn:
