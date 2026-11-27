@@ -144,7 +144,7 @@ function ProductRows({ jobId, p }: { jobId: number; p: Product }) {
           )}
         </TableCell>
         <TableCell>{p.label}</TableCell>
-        <TableCell align="right">{fixed(st.d_max, 2)}</TableCell>
+        <TableCell align="right">{fixed(st.d_min, 2)}</TableCell>
         <TableCell align="right">{fixed(st.completeness, 1)}</TableCell>
         <TableCell align="right">{fixed(st.multiplicity, 1)}</TableCell>
         <TableCell align="right">{fixed(st.cc_one_half, 3)}</TableCell>
@@ -182,7 +182,7 @@ function Products({ d, jobId }: { d: Dataset; jobId: number }) {
           <TableRow>
             <TableCell padding="checkbox" />
             <TableCell>Product</TableCell>
-            <TableCell align="right">d_max</TableCell>
+            <TableCell align="right">d_min</TableCell>
             <TableCell align="right">Completeness</TableCell>
             <TableCell align="right">Multiplicity</TableCell>
             <TableCell align="right">CC½</TableCell>

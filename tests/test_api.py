@@ -195,6 +195,16 @@ def test_reduce_products(app_client):
     assert merging["overall"]["cc_one_half"] == 0.98
     assert "merging" not in product["stats"]
 
+    # A product recorded before d_max was parsed: its "d_min" was d_max
+    job_id = cld_a["latest_done"]["id"]
+    old = engine.db.products(job_id)
+    for p in old:
+        p["stats"] = {"d_min": 10.0, "completeness": 95.0}
+    engine.db.replace_products(job_id, "cld_a", old)
+    cld_a = {d["name"]: d for d in client.get("/api/datasets").json()}["cld_a"]
+    stats = cld_a["products"][0]["stats"]
+    assert (stats["d_min"], stats["d_max"]) == (2.0, 10.0)
+
 
 def test_stale_and_reprocess(app_client):
     client, engine = app_client

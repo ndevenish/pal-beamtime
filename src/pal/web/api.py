@@ -1041,7 +1041,8 @@ def _usage_text(usage: dict[str, list]) -> str:
 
 def _product_stats(stats: dict) -> dict:
     """Products recorded before d_max was parsed have a "d_min" that is
-    really d_max (dials' d_star_sq_max is the low-resolution end)."""
+    really d_max (dials' d_star_sq_max is the low-resolution end); their
+    real d_min comes from the merging summary."""
     if "d_min" in stats and "d_max" not in stats:
         stats = {**stats, "d_max": stats["d_min"]}
         del stats["d_min"]
@@ -1511,6 +1512,8 @@ def build_router(engine: Engine) -> APIRouter:
                     pdir = Path(p["path"]).parent.parent
                     stats = _product_stats(p["stats"] or {})
                     merging = stats.pop("merging", None) or merging_summary(pdir)
+                    if "d_min" not in stats and merging:
+                        stats["d_min"] = merging["overall"]["d_min"]
                     products.append(
                         ProductRow(
                             label=p["label"],
