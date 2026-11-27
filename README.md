@@ -73,9 +73,11 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   A suggestion only fills in the sample (one click, or "use the suggested
   sample" for all); a person still confirms. Characterise results are advice,
   so they are never stale and never block anything. At most
-  `characterise.max_per_group` (default 2; `null` for no limit) run at once
-  from one group of runs, a folded block on the Runs page; the rest wait
-  queued.
+  `characterise.max_in_flight` (default no limit) run at once in all, and at most
+  `characterise.max_per_group` (default 2) from one group of runs, a folded
+  block on the Runs page (`null` for no limit); the rest wait queued. Groups
+  follow annotations, so runs given a chip after their jobs started can leave
+  one group over its limit until those finish.
 - **Approaches.** Each stage runs a named approach: a Jinja template for a bash
   script, plus parameters. Every job records an input hash (approach
   fingerprint, resolved parameters, input file identities, upstream job ids).

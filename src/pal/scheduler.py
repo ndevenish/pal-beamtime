@@ -2,7 +2,8 @@
 
 Automatic rules (anything else needs a person):
   - characterise (if enabled): a ready run with no sample that has never had
-    a job. Its result only suggests a sample; a person still confirms.
+    a job (a cancelled one counts). Its result only suggests a sample; a
+    person still confirms.
   - integrate: a confirmed, ready run that has never had a job.
   - reduce: a dataset whose member runs are all complete, unless the reduce
     approach changed since its last job.
@@ -10,8 +11,9 @@ Automatic rules (anything else needs a person):
     changed since its last job.
 Jobs are created `queued`, and submitted only while fewer than
 `backend.max_in_flight` are active, and characterise jobs only while fewer
-than `characterise.max_per_group` from the same group of runs (fold.py) are. The server starts making each run's .nxs
-once the run is ready; a job that reads it waits, queued, until it exists
+than `characterise.max_in_flight` in all, and fewer than
+`characterise.max_per_group` from the same group of runs (fold.py), are
+submitted or running. The server starts making each run's .nxs once the run is ready; a job that reads it waits, queued, until it exists
 (see nexus.py).
 """
 
@@ -223,7 +225,8 @@ class Scheduler:
             if row["ready_at"] is None or row["bad"] or row.get("sample"):
                 continue
             target = run_target(row["run"])
-            if self._has_jobs("characterise", target):
+            # Any job counts, cancelled too: a person's cancel is final.
+            if self.db.jobs(stage="characterise", target=target):
                 continue
             try:
                 plan = plan_characterise(self.config, self.db, row["run"])
@@ -246,29 +249,27 @@ class Scheduler:
     # Submission
 
     def submit_queued(self) -> int:
+        self._cancel_characterise_with_sample()
         slots = self.config.backend.max_in_flight - self.db.count_active()
         if slots <= 0:
             return 0
         submitted = 0
         queued = sorted(self.db.jobs(states=("queued",)), key=lambda j: j["id"])
         group_room = self._characterise_group_room(queued)
+        char_room = self._characterise_room()
         for job in queued:
             if submitted >= slots:
                 break
+            if (
+                job["stage"] == "characterise"
+                and char_room is not None
+                and char_room <= 0
+            ):
+                continue
             group = None
             if group_room is not None and job["stage"] == "characterise":
                 group = group_room[0].get(_target_run(job))
                 if group is not None and group_room[1].get(group, group_room[2]) <= 0:
-                    continue
-            if job["stage"] == "characterise" and job["requested_by"] == "auto":
-                run = self.db.run(int(job["target"].partition(":")[2])) or {}
-                if run.get("sample"):
-                    self.db.update_job(
-                        job["id"],
-                        state="cancelled",
-                        message="sample assigned before it started",
-                        finished_at=time.time(),
-                    )
                     continue
             try:
                 plan = plan_for_target(
@@ -313,10 +314,36 @@ class Scheduler:
                 submitted_at=time.time(),
             )
             submitted += 1
+            if job["stage"] == "characterise" and char_room is not None:
+                char_room -= 1
             if group_room is not None and group is not None:
                 room = group_room[1]
                 room[group] = room.get(group, group_room[2]) - 1
         return submitted
+
+    def _cancel_characterise_with_sample(self) -> None:
+        """Cancel queued automatic characterise jobs whose run has been given
+        a sample, whether or not a limit would let them go yet."""
+        for job in self.db.jobs(stage="characterise", states=("queued",)):
+            if job["requested_by"] != "auto":
+                continue
+            run = self.db.run(_target_run(job)) or {}
+            if run.get("sample"):
+                self.db.update_job(
+                    job["id"],
+                    state="cancelled",
+                    message="sample assigned before it started",
+                    finished_at=time.time(),
+                )
+
+    def _characterise_room(self) -> int | None:
+        """How many more characterise jobs `characterise.max_in_flight`
+        allows to be submitted now, or None for no limit."""
+        limit = self.config.characterise.max_in_flight
+        if limit is None:
+            return None
+        active = self.db.jobs(stage="characterise", states=ACTIVE_STATES)
+        return limit - sum(j["state"] != "queued" for j in active)
 
     def _characterise_group_room(
         self, queued: list[dict]

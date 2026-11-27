@@ -273,8 +273,12 @@ class CharacteriseConfig(Strict):
     # with the same chip, or alike in everything else); the rest wait
     # queued. null for no limit beyond backend.max_in_flight.
     max_per_group: int | None = 2
+    # At most this many characterise jobs submitted or running at once in
+    # all; the rest wait queued. null for no limit beyond max_per_group and
+    # backend.max_in_flight.
+    max_in_flight: int | None = None
 
-    @field_validator("max_images", "max_per_group")
+    @field_validator("max_images", "max_per_group", "max_in_flight")
     @classmethod
     def _positive(cls, value: int | None, info: ValidationInfo) -> int | None:
         if value is not None and value < 1:
