@@ -137,6 +137,13 @@ export default function RunDetail() {
                     </Button>
                   )}
                 </Box>
+                {d.screen?.frames != null && d.screen.hits != null && (
+                  <Typography variant="body2" sx={{ mb: 1 }}>
+                    {d.screen.hits} of {d.screen.frames} frames are hits
+                    {d.screen.hit_rate != null && ` (${(100 * d.screen.hit_rate).toFixed(1)}%)`}
+                    {d.screen.quicken_version && <Muted> · {d.screen.quicken_version}</Muted>}
+                  </Typography>
+                )}
                 <JobTable jobs={d.characterise_jobs} />
               </>
             )}

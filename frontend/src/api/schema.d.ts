@@ -714,7 +714,8 @@ export interface paths {
     };
     /**
      * Runs
-     * @description Every run seen, newest first, with its latest integrate job.
+     * @description Every run seen, newest first, with its latest integrate job and
+     *     characterise screen.
      */
     get: operations["runs_api_runs_get"];
     put?: never;
@@ -1888,6 +1889,7 @@ export interface components {
       /** Problems */
       problems: string[];
       run: components["schemas"]["Run"];
+      screen: components["schemas"]["ScreenSummary"] | null;
       suggestion: components["schemas"]["SuggestionOut"] | null;
     };
     /** RunSummary */
@@ -1928,6 +1930,7 @@ export interface components {
       run: number;
       /** Sample */
       sample: string | null;
+      screen: components["schemas"]["ScreenSummary"] | null;
       /**
        * Tags
        * @default []
@@ -2039,6 +2042,25 @@ export interface components {
       base_hash: string;
       /** Rows */
       rows: components["schemas"]["SampleRow"][];
+    };
+    /**
+     * ScreenSummary
+     * @description A run's newest characterise job, and the hits it found: of every
+     *     frame with quicken, else of the subset DIALS indexed.
+     */
+    ScreenSummary: {
+      /** Frames */
+      frames: number | null;
+      /** Hit Rate */
+      hit_rate: number | null;
+      /** Hits */
+      hits: number | null;
+      /** Job Id */
+      job_id: number;
+      /** Quicken Version */
+      quicken_version: string | null;
+      /** State */
+      state: string;
     };
     /** SplitBody */
     SplitBody: {

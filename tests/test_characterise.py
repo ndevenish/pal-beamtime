@@ -480,3 +480,24 @@ def test_failed_indexing_is_not_zero_matches():
     assert tool.failures(stats) == ["b (exit 135)", "no cell (exit 1)"]
     # With no hits, indexing is expected to fail
     assert tool.failures({**stats, "n_hits": 0}) == []
+
+
+def test_runs_and_run_detail_show_the_screen(factory, clock):
+    factory.write(**ENABLED)
+    factory.add_run(1)
+    factory.add_run(2, writing=True)
+    app = create_app(factory.path, backend=FakeBackend(), background=False)
+    engine = app.state.engine
+    engine.watcher.clock = clock
+    engine.watcher.scan()
+    clock.advance(20)
+    engine.watcher.scan()
+    with TestClient(app) as client:
+        run_until_idle(engine.scheduler)
+        runs = {r["run"]: r for r in client.get("/api/runs").json()}
+        screen = runs[1]["screen"]
+        assert (screen["state"], screen["frames"], screen["hits"]) == ("done", 6, 5)
+        assert screen["hit_rate"] == pytest.approx(5 / 6)
+        assert screen["quicken_version"] == "quicken 0.1.0"
+        assert runs[2]["screen"] is None
+        assert client.get("/api/runs/1").json()["screen"] == screen

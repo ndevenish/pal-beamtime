@@ -150,8 +150,21 @@ class Run(Row):
     notes: str | None = None
 
 
+class ScreenSummary(Model):
+    """A run's newest characterise job, and the hits it found: of every
+    frame with quicken, else of the subset DIALS indexed."""
+
+    job_id: int
+    state: str
+    frames: int | None
+    hits: int | None
+    hit_rate: float | None
+    quicken_version: str | None
+
+
 class RunSummary(Run):
     job: Job | None = None
+    screen: ScreenSummary | None = None
     detectors: dict[str, int] = {}
 
 
@@ -256,6 +269,7 @@ class RunDetail(Model):
     characterise_jobs: list[Job]
     suggestion: SuggestionOut | None
     can_characterise: bool
+    screen: ScreenSummary | None
     log: list[LogEntry]
     has_images: bool = Field(description="has a Rayonix file the viewer can show")
 
@@ -759,6 +773,22 @@ def _job(row: dict | None) -> Job | None:
     return Job.model_validate(row) if row else None
 
 
+def _screen(job: dict | None) -> ScreenSummary | None:
+    if job is None:
+        return None
+    stats = job.get("stats") or {}
+    frames = stats.get("frames", stats.get("n_images"))
+    hits = stats.get("hits", stats.get("n_hits"))
+    return ScreenSummary(
+        job_id=job["id"],
+        state=job["state"],
+        frames=frames,
+        hits=hits,
+        hit_rate=hits / frames if frames and hits is not None else None,
+        quicken_version=stats.get("quicken_version"),
+    )
+
+
 def _suggestion(s: Suggestion | None) -> SuggestionOut | None:
     if s is None:
         return None
@@ -931,8 +961,10 @@ def build_router(engine: Engine) -> APIRouter:
 
     @api.get("/runs")
     def runs() -> list[RunSummary]:
-        """Every run seen, newest first, with its latest integrate job."""
+        """Every run seen, newest first, with its latest integrate job and
+        characterise screen."""
         latest = engine.db.latest_jobs("integrate")
+        screened = engine.db.latest_jobs("characterise")
         counts = engine.db.detector_counts()
         return [
             RunSummary.model_validate(
@@ -940,6 +972,7 @@ def build_router(engine: Engine) -> APIRouter:
                     **row,
                     "tags": row.get("tags") or [],
                     "job": latest.get(f"run:{row['run']}"),
+                    "screen": _screen(screened.get(f"run:{row['run']}")),
                     "detectors": counts.get(row["run"], {}),
                 }
             )
@@ -986,6 +1019,7 @@ def build_router(engine: Engine) -> APIRouter:
                 else None
             ),
             can_characterise=can_characterise,
+            screen=_screen(latest_char),
             log=[LogEntry.model_validate(e) for e in engine.db.annotation_log(run)],
             has_images=any(
                 (det := cfg.detectors.get(f["detector"])) and det.kind == "rayonix"

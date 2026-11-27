@@ -55,6 +55,15 @@ const stat = (row: RunRow, key: string): number | null => {
   return typeof value === "number" ? value : null;
 };
 
+/** Hits over frames from characterise's screen (every frame with quicken,
+ * else the subset DIALS indexed), over a block's runs together. */
+const hitRate = (row: DisplayRow): number | null => {
+  const runs = (row.kind === "run" ? [row.run] : row.runs).filter((r) => r.screen?.hits != null);
+  const hits = sum(runs.map((r) => r.screen?.hits));
+  const frames = sum(runs.map((r) => r.screen?.frames));
+  return hits != null && frames ? hits / frames : null;
+};
+
 // A frozen run isn't reprocessed, but its last result still counts, so it
 // isn't shown as an error like the other marks
 const markState = (mark: string) => (mark === "frozen" ? "frozen" : "bad");
@@ -267,6 +276,17 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
             {approaches.size === 1 && <Muted>{[...approaches][0]}</Muted>}
           </Box>
         );
+      },
+    },
+    {
+      field: "hit_rate",
+      headerName: "Hit rate",
+      minWidth: 80,
+      type: "number",
+      value: hitRate,
+      render: (row) => {
+        const rate = hitRate(row);
+        return rate == null ? null : `${(100 * rate).toFixed(rate < 0.1 ? 1 : 0)}%`;
       },
     },
     summed("hits", "Hits", 80, (r) => stat(r, "n_hits")),
