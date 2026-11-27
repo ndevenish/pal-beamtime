@@ -108,9 +108,11 @@ function SplitForm({ page }: { page: Page }) {
 }
 
 function TableForm({ page }: { page: Page }) {
+  // Newest runs first, with an empty row on top for the next range. The
+  // server sorts the rows by run when it saves, so the file stays ascending.
   const [rows, setRows] = useState<[string, string][]>(() => [
-    ...page.rows.map((r): [string, string] => [r.range, r.path]),
     ["", ""],
+    ...page.rows.map((r): [string, string] => [r.range, r.path]).reverse(),
   ]);
   const info = new Map(page.rows.map((r) => [r.range, r]));
   const edit = useConfigEdit();
@@ -195,7 +197,7 @@ function TableForm({ page }: { page: Page }) {
           </TableBody>
         </Table>
         <Box sx={{ display: "flex", gap: 1, mt: 1 }}>
-          <Button onClick={() => setRows([...rows, ["", ""]])}>Add a row</Button>
+          <Button onClick={() => setRows([["", ""], ...rows])}>Add a row</Button>
           <CheckButton checking={edit.checking} />
         </Box>
       </Box>
