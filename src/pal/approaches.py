@@ -144,6 +144,10 @@ dials.import \
     --max-images {{ max_images }} -o subset.expt
 dials.find_spots subset.expt nproc={{ params.get("nproc", 4) }}
 {%- if params.get("spotfinding_phil") %} spotfinding.phil{% endif %}
+{%- set ssx_index_args -%}
+nproc={{ params.get("nproc", 4) }} min_spots={{ params.get("min_spots", 10) }}
+{%- for m in params.get("methods", []) %} method={{ m }}{% endfor %}
+{%- endset %}
 {%- for c in candidates %}
 mkdir -p "sample_{{ c.key }}"
 (
@@ -151,7 +155,7 @@ mkdir -p "sample_{{ c.key }}"
     dials.ssx_index ../subset.expt ../strong.refl \
         space_group={{ c.space_group }} \
         unit_cell={{ c.unit_cell | join(",") }} \
-        nproc={{ params.get("nproc", 4) }} \
+        {{ ssx_index_args }} \
         || echo "Indexing against {{ c.key }} failed"
 )
 {%- endfor %}
@@ -159,11 +163,12 @@ mkdir -p "sample_{{ c.key }}"
 mkdir -p no_cell
 (
     cd no_cell
-    dials.ssx_index ../subset.expt ../strong.refl nproc={{ params.get("nproc", 4) }} \
+    dials.ssx_index ../subset.expt ../strong.refl {{ ssx_index_args }} \
         || echo "Indexing without a cell failed"
 )
 {%- endif %}
 "{{ dials_python }}" characterise.py summarise . \
+    --hit-threshold {{ params.get("min_spots", 10) }} \
 {%- for c in candidates %}
     --candidate "{{ c.key }}=sample_{{ c.key }}" \
 {%- endfor %}
@@ -176,7 +181,14 @@ mkdir -p no_cell
 
 BUILTIN_APPROACHES: dict[str, dict[str, dict]] = {
     "characterise": {
-        "default-v1": {"script": CHARACTERISE_DEFAULT},
+        # Images with fewer than `min_spots` strong spots are neither indexed
+        # nor counted as hits. Most of a run's images don't index, and a failure
+        # is slowest of all when every method is tried in turn, so only
+        # `methods` (dials.ssx_index's `method`; empty for its default) are.
+        "default-v1": {
+            "script": CHARACTERISE_DEFAULT,
+            "params": {"min_spots": 30, "methods": ["fft1d"]},
+        },
     },
     "integrate": {
         "default-v1": {"script": INTEGRATE_DEFAULT},

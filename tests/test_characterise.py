@@ -78,7 +78,9 @@ def test_plan_and_script(factory, db, clock):
     assert [c["key"] for c in plan.context["candidates"]] == ["ctxm"]
     script = render_script(config, plan)
     assert "convert_sequences_to_stills=True" in script
-    assert "--max-images 1000" in script
+    assert "--max-images 300" in script
+    assert "min_spots=30 method=fft1d \\\n" in script
+    assert "--hit-threshold 30" in script
     assert "space_group=P212121" in script
     assert "unit_cell=44.9,45.4,117.6,90.0,90.0,90.0" in script
     assert script.count("dials.ssx_index") == 2  # ctxm, and without a cell

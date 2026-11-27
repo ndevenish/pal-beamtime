@@ -108,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_subset = sub.add_parser("subset")
     p_subset.add_argument("imported", type=Path)
-    p_subset.add_argument("--max-images", type=int, default=1000)
+    p_subset.add_argument("--max-images", type=int, default=300)
     p_subset.add_argument("-o", "--output", type=Path, default=Path("subset.expt"))
 
     p_sum = sub.add_parser("summarise")

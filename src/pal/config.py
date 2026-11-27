@@ -261,7 +261,7 @@ class CharacteriseConfig(Strict):
     # samples, and suggest one on the Pending page. A person still confirms.
     enabled: bool = False
     samples: list[str] | None = None  # candidates; default: every sample
-    max_images: int = 1000  # spread evenly over the run
+    max_images: int = 300  # spread evenly over the run
     index_without_cell: bool = True  # also index with no cell, to see what's there
     # Suggest the best candidate when it indexes at least this fraction of hits...
     min_indexed_fraction: float = 0.05
