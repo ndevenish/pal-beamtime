@@ -527,7 +527,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Job Log */
+    /**
+     * Job Log
+     * @description The whole log, or its last `lines` lines.
+     */
     get: operations["job_log_api_jobs__job_id__log_get"];
     put?: never;
     post?: never;
@@ -549,8 +552,9 @@ export interface paths {
      * @description The log as server-sent events, following it while the job runs.
      *
      *     Events: `state` ({"state", "exit_code"}) whenever the job's state
-     *     changes; `reset` (text) with the last `lines` lines, at the start or if
-     *     the log is replaced; `append` (text) with new output; `end` once the
+     *     changes; `reset` ({"text", "skipped_bytes", "skipped_lines"}) with the
+     *     last `lines` lines and how much came before them (`skipped_lines` null
+     *     if too much to count), at the start or if the log is replaced; `append` (text) with new output; `end` once the
      *     job has finished and the whole log has been sent. Data is JSON.
      */
     get: operations["job_log_stream_api_jobs__job_id__log_stream_get"];
@@ -3005,7 +3009,7 @@ export interface operations {
   job_log_api_jobs__job_id__log_get: {
     parameters: {
       query?: {
-        lines?: number;
+        lines?: number | null;
       };
       header?: never;
       path: {

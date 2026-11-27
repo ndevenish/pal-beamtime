@@ -1,12 +1,13 @@
 import json
 import threading
 import time
+from typing import Any
 
 import pytest
 from conftest import FakeBackend
 from fastapi.testclient import TestClient
 
-from pal.jobs import LogFollower, log_tail
+from pal.jobs import LogFollower, _tail, log_tail
 from pal.web.app import create_app
 
 
@@ -15,7 +16,9 @@ def test_follower_tails_then_appends(tmp_path):
     follower = LogFollower(tmp_path, lines=2)
     assert follower.poll() == [] and follower.caught_up  # no log yet
     log.write_text("a\nb\nc\n")
-    assert follower.poll() == [("reset", "b\nc\n")]
+    assert follower.poll() == [
+        ("reset", {"text": "b\nc\n", "skipped_bytes": 2, "skipped_lines": 1})
+    ]
     assert follower.poll() == []
     with log.open("ab") as f:
         f.write("d\né".encode()[:-1])  # stops part way through a character
@@ -26,12 +29,53 @@ def test_follower_tails_then_appends(tmp_path):
     assert follower.poll() == [("append", "é\n")]
     # Truncated or replaced: start again from the tail
     log.write_text("new\n")
-    assert follower.poll() == [("reset", "new\n")]
+    assert follower.poll() == [
+        ("reset", {"text": "new\n", "skipped_bytes": 0, "skipped_lines": 0})
+    ]
 
 
 def test_tail_of_a_large_log(tmp_path):
     (tmp_path / "job.log").write_text("".join(f"line {i}\n" for i in range(200_000)))
     assert log_tail({"workdir": str(tmp_path)}, 2) == "line 199998\nline 199999\n"
+    # Counts what came before, beyond the part read for the tail
+    tail = _tail(tmp_path / "job.log", 2)
+    assert tail.skipped_lines == 199_998
+    assert tail.skipped_bytes == (tmp_path / "job.log").stat().st_size - 24
+
+
+def test_tail_counts(tmp_path):
+    log = tmp_path / "job.log"
+    log.write_text("a\nb\nc")  # no final newline
+    tail = _tail(log, 2)
+    assert (tail.text, tail.skipped_bytes, tail.skipped_lines) == ("b\nc", 2, 1)
+    tail = _tail(log, 10)
+    assert (tail.text, tail.skipped_bytes, tail.skipped_lines) == ("a\nb\nc", 0, 0)
+
+
+def test_follower_says_how_much_it_skipped(tmp_path, monkeypatch):
+    monkeypatch.setattr(LogFollower, "MAX_CHUNK", 10)
+    log = tmp_path / "job.log"
+    log.write_text("x\n")
+    follower = LogFollower(tmp_path, lines=5)
+    follower.poll()
+    with log.open("a") as f:
+        f.write("".join(f"{i:04d}\n" for i in range(5)))  # 25 bytes
+    events = follower.poll()
+    assert events[0] == (
+        "append",
+        "\n[... 3 lines, 15 bytes skipped: see plain text ...]\n",
+    )
+    assert events[1] == ("append", "0003\n0004\n")
+
+
+def test_plain_text_is_the_whole_log(client_and_job):
+    client, engine, job_id, log = client_and_job
+    text = "".join(f"line {i}\n" for i in range(1000))
+    log.write_text(text)
+    response = client.get(f"/api/jobs/{job_id}/log")
+    assert response.headers["content-type"].startswith("text/plain")
+    assert response.text == text
+    assert client.get(f"/api/jobs/{job_id}/log?lines=2").text == "line 998\nline 999\n"
 
 
 @pytest.fixture
@@ -54,7 +98,7 @@ def client_and_job(factory, monkeypatch):
         yield client, engine, job_id, workdir / "job.log"
 
 
-def _events(response) -> list[tuple[str, object]]:
+def _events(response) -> list[tuple[str, Any]]:
     out = []
     for block in response.text.strip().split("\n\n"):
         fields = dict(line.split(": ", 1) for line in block.splitlines())
@@ -70,7 +114,7 @@ def test_stream_of_a_finished_job(client_and_job):
     response = client.get(f"/api/jobs/{job_id}/log/stream")
     assert response.headers["content-type"].startswith("text/event-stream")
     assert _events(response) == [
-        ("reset", "done here\n"),
+        ("reset", {"text": "done here\n", "skipped_bytes": 0, "skipped_lines": 0}),
         ("state", {"state": "done", "exit_code": 0}),
         ("end", None),
     ]
@@ -94,9 +138,16 @@ def test_stream_follows_a_running_job(client_and_job):
     thread.start()
     events = _events(client.get(f"/api/jobs/{job_id}/log/stream"))
     thread.join()
-    assert events[0] == ("reset", "start\n")
+    assert events[0] == (
+        "reset",
+        {"text": "start\n", "skipped_bytes": 0, "skipped_lines": 0},
+    )
     assert events[1] == ("state", {"state": "running", "exit_code": None})
-    text = "".join(str(data) for event, data in events if event in ("reset", "append"))
+    text = "".join(
+        data["text"] if event == "reset" else data
+        for event, data in events
+        if event in ("reset", "append")
+    )
     assert text == "start\nstep 0\nstep 1\nstep 2\n"
     assert ("state", {"state": "failed", "exit_code": 2}) in events
     assert events[-1] == ("end", None)

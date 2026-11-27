@@ -23,7 +23,12 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import PlainTextResponse, Response, StreamingResponse
+from fastapi.responses import (
+    FileResponse,
+    PlainTextResponse,
+    Response,
+    StreamingResponse,
+)
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -63,7 +68,7 @@ from ..images import (
     read_frame,
     read_geometry,
 )
-from ..jobs import LogFollower, log_tail
+from ..jobs import LOG_FILE, LogFollower, log_tail
 from ..pipeline import (
     Suggestion,
     TargetState,
@@ -1396,11 +1401,15 @@ def build_router(engine: Engine) -> APIRouter:
         return Job.model_validate(job)
 
     @api.get("/jobs/{job_id}/log", response_class=PlainTextResponse)
-    def job_log(job_id: int, lines: int = 400) -> str:
+    def job_log(job_id: int, lines: int | None = None) -> Response:
+        """The whole log, or its last `lines` lines."""
         job = engine.db.job(job_id)
         if job is None:
             raise HTTPException(404, f"No job {job_id}")
-        return log_tail(job, lines)
+        log = Path(job["workdir"]) / LOG_FILE
+        if lines is None and log.is_file():
+            return FileResponse(log, media_type="text/plain; charset=utf-8")
+        return PlainTextResponse(log_tail(job, lines or 400))
 
     @api.get(
         "/jobs/{job_id}/log/stream",
@@ -1413,8 +1422,9 @@ def build_router(engine: Engine) -> APIRouter:
         """The log as server-sent events, following it while the job runs.
 
         Events: `state` ({"state", "exit_code"}) whenever the job's state
-        changes; `reset` (text) with the last `lines` lines, at the start or if
-        the log is replaced; `append` (text) with new output; `end` once the
+        changes; `reset` ({"text", "skipped_bytes", "skipped_lines"}) with the
+        last `lines` lines and how much came before them (`skipped_lines` null
+        if too much to count), at the start or if the log is replaced; `append` (text) with new output; `end` once the
         job has finished and the whole log has been sent. Data is JSON.
         """
         job = await run_in_threadpool(engine.db.job, job_id)

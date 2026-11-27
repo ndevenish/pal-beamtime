@@ -12,6 +12,7 @@ import subprocess
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -398,31 +399,89 @@ LOG_FILE = "job.log"
 TAIL_BYTES = 512 * 1024
 
 
-def _tail(path: Path, lines: int) -> tuple[str, int]:
-    """The last `lines` lines of a file, and the offset read up to."""
+# Lines before the tail shown are counted only in this much of a log
+COUNT_LINES_BYTES = 256 * 1024 * 1024
+
+
+@dataclass
+class Tail:
+    """The end of a log, and what came before it."""
+
+    text: str
+    skipped_bytes: int  # before `text`
+    skipped_lines: int | None  # likewise; None if too much to count
+    end: int  # the offset read up to
+
+    def event(self) -> dict[str, Any]:
+        return {
+            "text": self.text,
+            "skipped_bytes": self.skipped_bytes,
+            "skipped_lines": self.skipped_lines,
+        }
+
+
+def _count_lines(path: Path, start: int, end: int) -> int | None:
+    """Newlines in the file between two offsets, or None past
+    `COUNT_LINES_BYTES`."""
+    if end - start > COUNT_LINES_BYTES:
+        return None
+    n = 0
+    with path.open("rb") as f:
+        f.seek(start)
+        left = end - start
+        while left > 0:
+            block = f.read(min(left, 1024 * 1024))
+            if not block:
+                break
+            n += block.count(b"\n")
+            left -= len(block)
+    return n
+
+
+def _tail(path: Path, lines: int) -> Tail:
+    """The last `lines` lines of a file."""
+    lines = max(1, lines)
     with path.open("rb") as f:
         size = f.seek(0, 2)
         start = max(0, size - TAIL_BYTES)
         f.seek(start)
         data = f.read(size - start)
-    text = data.decode(errors="replace")
+    # Where the kept lines begin in `data`: after the newline ending the line
+    # before them, or at a whole line if reading began mid-file
+    first = 0
     if start:
-        text = text.split("\n", 1)[-1]  # drop the partial first line
-    kept = text.splitlines(keepends=True)[-lines:]
-    return "".join(kept), size
+        nl = data.find(b"\n")
+        first = len(data) if nl < 0 else nl + 1
+    cut, p = first, len(data) - (1 if data.endswith(b"\n") else 0)
+    for _ in range(lines):
+        j = data.rfind(b"\n", first, p)
+        if j < 0:
+            cut = first
+            break
+        cut, p = j + 1, j
+    skipped_lines = _count_lines(path, 0, start)
+    if skipped_lines is not None:
+        skipped_lines += data[:cut].count(b"\n")
+    return Tail(
+        text=data[cut:].decode(errors="replace"),
+        skipped_bytes=start + cut,
+        skipped_lines=skipped_lines,
+        end=size,
+    )
 
 
 def log_tail(job: dict, lines: int = 200) -> str:
     log = Path(job["workdir"]) / LOG_FILE
     if not log.is_file():
         return "(no log yet)"
-    return _tail(log, lines)[0]
+    return _tail(log, lines).text
 
 
 class LogFollower:
     """Follows a job log as it grows, like `tail -f`.
 
-    Each `poll()` returns ("reset", text) the first time the log is seen or
+    Each `poll()` returns ("reset", `Tail.event()`: the last lines, and how
+    many lines and bytes came before them) the first time the log is seen or
     after it was truncated or replaced, then ("append", text) for new output.
     """
 
@@ -435,25 +494,31 @@ class LogFollower:
         self.inode: int | None = None
         self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
-    def poll(self) -> list[tuple[str, str]]:
+    def poll(self) -> list[tuple[str, Any]]:
         try:
             st = self.path.stat()
         except FileNotFoundError:
             return []
         if self.offset is None or st.st_size < self.offset or st.st_ino != self.inode:
-            text, self.offset = _tail(self.path, self.lines)
+            tail = _tail(self.path, self.lines)
+            self.offset = tail.end
             self.inode = st.st_ino
             self.decoder.reset()
-            return [("reset", text)]
+            return [("reset", tail.event())]
         if st.st_size == self.offset:
             return []
-        events = []
+        events: list[tuple[str, Any]] = []
+        if st.st_size - self.offset > self.MAX_CHUNK:
+            skip_to = st.st_size - self.MAX_CHUNK
+            skipped = skip_to - self.offset
+            n = _count_lines(self.path, self.offset, skip_to)
+            what = (
+                f"{n} lines, {skipped} bytes" if n is not None else f"{skipped} bytes"
+            )
+            events.append(("append", f"\n[... {what} skipped: see plain text ...]\n"))
+            self.offset = skip_to
+            self.decoder.reset()
         with self.path.open("rb") as f:
-            if st.st_size - self.offset > self.MAX_CHUNK:
-                skipped = st.st_size - self.MAX_CHUNK - self.offset
-                events.append(("append", f"\n[... {skipped} bytes skipped ...]\n"))
-                self.offset = st.st_size - self.MAX_CHUNK
-                self.decoder.reset()
             f.seek(self.offset)
             data = f.read(st.st_size - self.offset)
         self.offset += len(data)

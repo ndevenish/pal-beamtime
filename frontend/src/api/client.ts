@@ -55,7 +55,7 @@ export function errorMessages(error: unknown): string[] {
   return error ? [String(error)] : [];
 }
 
-/** The plain-text log (its last lines). */
+/** The whole log as plain text. */
 export function logUrl(jobId: number): string {
   return `/api/jobs/${jobId}/log`;
 }

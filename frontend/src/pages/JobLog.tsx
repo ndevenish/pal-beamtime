@@ -19,26 +19,58 @@ type JobState = { state: string; exit_code: number | null };
 // connected). Each piece starts at the beginning of a line.
 type Chunk = { at: Date | null; text: string };
 
-function trim(chunks: Chunk[]): Chunk[] {
+// What came before the first chunk shown: lines null if the server didn't
+// count them
+type Before = { lines: number | null; bytes: number };
+type Log = { before: Before; chunks: Chunk[] };
+
+const NOTHING_BEFORE: Before = { lines: 0, bytes: 0 };
+const encoder = new TextEncoder();
+
+/** Drop chunks (and lines) from the top past MAX_CHARS, counting them in `before`. */
+function trim(log: Log): Log {
   let total = 0;
-  for (const c of chunks) total += c.text.length;
-  if (total <= MAX_CHARS) return chunks;
-  const out = [...chunks];
+  for (const c of log.chunks) total += c.text.length;
+  if (total <= MAX_CHARS) return log;
+  const out = [...log.chunks];
+  let dropped = "";
   while (out.length > 1 && total - out[0].text.length > MAX_CHARS) {
-    total -= out.shift()!.text.length;
+    const first = out.shift()!;
+    dropped += first.text;
+    total -= first.text.length;
   }
   const first = out[0];
   if (total > MAX_CHARS) {
     const cut = first.text.indexOf("\n", total - MAX_CHARS);
-    out[0] = { ...first, text: cut < 0 ? "" : first.text.slice(cut + 1) };
+    const keep = cut < 0 ? first.text.length : cut + 1;
+    dropped += first.text.slice(0, keep);
+    out[0] = { ...first, text: first.text.slice(keep) };
   }
-  out.unshift({ at: null, text: "[... earlier output not shown ...]\n" });
-  return out;
+  const { lines, bytes } = log.before;
+  return {
+    before: {
+      lines: lines === null ? null : lines + (dropped.match(/\n/g)?.length ?? 0),
+      bytes: bytes + encoder.encode(dropped).length,
+    },
+    chunks: out,
+  };
+}
+
+function fmtBytes(n: number): string {
+  if (n < 1024) return `${n} bytes`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function beforeText({ lines, bytes }: Before): string {
+  const what =
+    lines === null ? fmtBytes(bytes) : `${lines.toLocaleString()} lines (${fmtBytes(bytes)})`;
+  return `[... ${what} before this not shown: plain text has the whole log ...]`;
 }
 
 /** Add new output, continuing an unfinished last line in its own chunk. */
-function append(chunks: Chunk[], more: string, at: Date): Chunk[] {
-  const out = [...chunks];
+function append(log: Log, more: string, at: Date): Log {
+  const out = [...log.chunks];
   const last = out[out.length - 1];
   if (last && last.text && !last.text.endsWith("\n")) {
     const nl = more.indexOf("\n");
@@ -47,7 +79,7 @@ function append(chunks: Chunk[], more: string, at: Date): Chunk[] {
     more = more.slice(head.length);
   }
   if (more) out.push({ at, text: more });
-  return trim(out);
+  return trim({ before: log.before, chunks: out });
 }
 
 const timeFormat = new Intl.DateTimeFormat(undefined, {
@@ -59,20 +91,26 @@ const timeFormat = new Intl.DateTimeFormat(undefined, {
 
 /** Follow a job's log over server-sent events. */
 function useLogStream(jobId: number) {
-  const [chunks, setChunks] = useState<Chunk[]>([]);
+  const [log, setLog] = useState<Log>({ before: NOTHING_BEFORE, chunks: [] });
   const [state, setState] = useState<JobState | null>(null);
   const [status, setStatus] = useState<Status>("connecting");
   useEffect(() => {
     const source = new EventSource(logStreamUrl(jobId));
     const data = (e: Event) => JSON.parse((e as MessageEvent<string>).data) as unknown;
     source.addEventListener("reset", (e) => {
-      setChunks(trim([{ at: null, text: data(e) as string }]));
+      const tail = data(e) as { text: string; skipped_bytes: number; skipped_lines: number | null };
+      setLog(
+        trim({
+          before: { lines: tail.skipped_lines, bytes: tail.skipped_bytes },
+          chunks: [{ at: null, text: tail.text }],
+        }),
+      );
       setStatus("following");
     });
     source.addEventListener("append", (e) => {
       const more = data(e) as string;
       const at = new Date();
-      setChunks((c) => append(c, more, at));
+      setLog((l) => append(l, more, at));
     });
     source.addEventListener("state", (e) => {
       setState(data(e) as JobState);
@@ -88,7 +126,7 @@ function useLogStream(jobId: number) {
       setStatus(source.readyState === EventSource.CLOSED ? "finished" : "reconnecting");
     return () => source.close();
   }, [jobId]);
-  return { chunks, state, status };
+  return { log, state, status };
 }
 
 export default function JobLog() {
@@ -97,7 +135,8 @@ export default function JobLog() {
     queryKey: ["job", jobId],
     queryFn: () => call(client.GET("/api/jobs/{job_id}", { params: { path: { job_id: jobId } } })),
   });
-  const { chunks, state, status } = useLogStream(jobId);
+  const { log, state, status } = useLogStream(jobId);
+  const { before, chunks } = log;
   const pre = useRef<HTMLPreElement>(null);
   const [follow, setFollow] = useState(true);
 
@@ -146,7 +185,7 @@ export default function JobLog() {
           </Button>
         )}
         <MuiLink href={logUrl(jobId)} target="_blank" rel="noreferrer">
-          plain text
+          plain text (whole log)
         </MuiLink>
       </Box>
       <Box
@@ -170,6 +209,11 @@ export default function JobLog() {
           minHeight: 240,
         }}
       >
+        {before.bytes > 0 && (
+          <Box sx={{ color: "text.secondary", fontStyle: "italic", mb: 0.5 }}>
+            {beforeText(before)}
+          </Box>
+        )}
         {chunks.some((c) => c.text)
           ? chunks.map((c, i) => (
               <Box key={i} sx={{ display: "flex" }}>
