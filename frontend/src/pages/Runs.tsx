@@ -1,14 +1,24 @@
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import FormControlLabel from "@mui/material/FormControlLabel";
 import IconButton from "@mui/material/IconButton";
 import InputAdornment from "@mui/material/InputAdornment";
 import MenuItem from "@mui/material/MenuItem";
 import Paper from "@mui/material/Paper";
+import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
-import { DataGrid, type GridColDef, type GridRowSelectionModel } from "@mui/x-data-grid";
+import {
+  DataGrid,
+  type GridColDef,
+  type GridRowId,
+  type GridRowSelectionModel,
+  type GridSortModel,
+} from "@mui/x-data-grid";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import ClearIcon from "@mui/icons-material/Clear";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import SearchIcon from "@mui/icons-material/Search";
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { call, client, type Schemas } from "../api/client";
@@ -26,120 +36,193 @@ import {
   runFilter,
 } from "../format";
 import { useWho } from "../who";
+import { counts, foldKey, foldRuns, groupId, sum } from "./runGroups";
 
 type RunRow = Schemas["RunSummary"];
+
+/** A row of the table: one run (perhaps shown inside an unfolded block), or a block. */
+type DisplayRow =
+  | { kind: "run"; id: number; run: RunRow; member: boolean }
+  | { kind: "group"; id: string; runs: RunRow[]; expanded: boolean };
 
 const stat = (row: RunRow, key: string): number | null => {
   const value = row.job?.stats?.[key];
   return typeof value === "number" ? value : null;
 };
 
-const columns: GridColDef<RunRow>[] = [
-  {
-    field: "run",
-    headerName: "Run",
-    width: 110,
+const detectorText = (row: RunRow) =>
+  Object.entries(row.detectors)
+    .map(([det, n]) => (n > 1 ? `${det}×${n}` : det))
+    .join(" ");
+
+/** The Runs table's columns; `toggle` folds or unfolds a block. */
+function makeColumns(toggle: (id: string) => void): GridColDef<DisplayRow>[] {
+  // A column whose value is the run's, or for a block what its runs share
+  const shared = (
+    field: string,
+    headerName: string,
+    width: number,
+    value: (r: RunRow) => string | null | undefined,
+  ): GridColDef<DisplayRow> => ({
+    field,
+    headerName,
+    width,
+    valueGetter: (_, row) => value(row.kind === "run" ? row.run : row.runs[0]),
+  });
+  // A number column, summed over a block
+  const summed = (
+    field: string,
+    headerName: string,
+    width: number,
+    value: (r: RunRow) => number | null | undefined,
+  ): GridColDef<DisplayRow> => ({
+    field,
+    headerName,
+    width,
     type: "number",
-    align: "left",
-    headerAlign: "left",
-    renderCell: ({ row }) => (
-      <>
-        <Link to={`/runs/${row.run}`}>{row.run}</Link> {row.bad && <StateChip state="bad" />}
-      </>
-    ),
-  },
-  {
-    field: "ready_at",
-    headerName: "Data",
-    width: 90,
-    valueGetter: (_, row) => (row.ready_at ? "ready" : "arriving"),
-    renderCell: ({ row }) =>
-      row.ready_at ? (
-        <StateChip state="ready" title={fmtTime(row.ready_at)} />
-      ) : (
-        <StateChip state="arriving" title={`first seen ${fmtTime(row.first_seen)}`} />
+    valueGetter: (_, row) => (row.kind === "run" ? value(row.run) : sum(row.runs.map(value))),
+  });
+  return [
+    {
+      field: "run",
+      headerName: "Run",
+      width: 150,
+      type: "number",
+      align: "left",
+      headerAlign: "left",
+      valueGetter: (_, row) => (row.kind === "run" ? row.run.run : row.runs[0].run),
+      renderCell: ({ row }) => {
+        if (row.kind === "run") {
+          return (
+            <Box component="span" sx={{ pl: row.member ? 4 : 0 }}>
+              <Link to={`/runs/${row.run.run}`}>{row.run.run}</Link>{" "}
+              {row.run.bad && <StateChip state="bad" />}
+            </Box>
+          );
+        }
+        const runs = row.runs.map((r) => r.run);
+        return (
+          <Box
+            component="span"
+            onClick={() => toggle(row.id)}
+            title={row.expanded ? "Fold" : "Show each run"}
+            sx={{ cursor: "pointer", fontWeight: 500, whiteSpace: "nowrap" }}
+          >
+            {row.expanded ? (
+              <ExpandMoreIcon fontSize="small" sx={{ verticalAlign: "middle" }} />
+            ) : (
+              <ChevronRightIcon fontSize="small" sx={{ verticalAlign: "middle" }} />
+            )}
+            {compressRuns(runs)} <Muted>({row.runs.length})</Muted>{" "}
+            {row.runs[0].bad && <StateChip state="bad" />}
+          </Box>
+        );
+      },
+    },
+    {
+      field: "ready_at",
+      headerName: "Data",
+      width: 90,
+      valueGetter: (_, row) =>
+        (row.kind === "run" ? row.run : row.runs[0]).ready_at ? "ready" : "arriving",
+      renderCell: ({ row }) => {
+        if (row.kind === "group") {
+          return <StateChip state={row.runs[0].ready_at ? "ready" : "arriving"} />;
+        }
+        const r = row.run;
+        return r.ready_at ? (
+          <StateChip state="ready" title={fmtTime(r.ready_at)} />
+        ) : (
+          <StateChip state="arriving" title={`first seen ${fmtTime(r.first_seen)}`} />
+        );
+      },
+    },
+    summed("n_frames", "Frames", 90, (r) => r.n_frames),
+    { ...shared("detectors", "Files", 140, detectorText), sortable: false },
+    shared("sample", "Sample", 100, (r) => r.sample),
+    shared("chip", "Chip", 90, (r) => r.chip),
+    {
+      ...shared("tags", "Tags", 160, (r) => r.tags.join(", ")),
+      renderCell: ({ row }) => (
+        <TagChips tags={(row.kind === "run" ? row.run : row.runs[0]).tags} empty="" />
       ),
-  },
-  { field: "n_frames", headerName: "Frames", type: "number", width: 80 },
-  {
-    field: "detectors",
-    headerName: "Files",
-    width: 140,
-    sortable: false,
-    valueGetter: (_, row) =>
-      Object.entries(row.detectors)
-        .map(([det, n]) => (n > 1 ? `${det}×${n}` : det))
-        .join(" "),
-  },
-  { field: "sample", headerName: "Sample", width: 100 },
-  { field: "chip", headerName: "Chip", width: 90 },
-  {
-    field: "tags",
-    headerName: "Tags",
-    width: 160,
-    valueGetter: (_, row) => row.tags.join(", "),
-    renderCell: ({ row }) => <TagChips tags={row.tags} empty="" />,
-  },
-  {
-    field: "confirmed_at",
-    headerName: "Confirmed",
-    width: 130,
-    valueGetter: (_, row) => row.confirmed_at ?? (row.ready_at && !row.bad ? 0 : null),
-    renderCell: ({ row }) =>
-      row.confirmed_at ? (
-        <Tooltip title={row.confirmed_by ?? ""}>
-          <span>{fmtTime(row.confirmed_at)}</span>
-        </Tooltip>
-      ) : row.ready_at && !row.bad ? (
-        <Link to="/pending">pending</Link>
-      ) : null,
-  },
-  {
-    field: "integrate",
-    headerName: "Integrate",
-    width: 190,
-    valueGetter: (_, row) => row.job?.state ?? "",
-    renderCell: ({ row }) =>
-      row.job && (
-        <>
-          <StateChip state={row.job.state} /> <Muted>{row.job.approach}</Muted>
-        </>
-      ),
-  },
-  {
-    field: "hits",
-    headerName: "Hits",
-    type: "number",
-    width: 80,
-    valueGetter: (_, r) => stat(r, "n_hits"),
-  },
-  {
-    field: "indexed",
-    headerName: "Indexed",
-    type: "number",
-    width: 80,
-    valueGetter: (_, r) => stat(r, "n_indexed_images"),
-  },
-  {
-    field: "integrated",
-    headerName: "Integrated",
-    type: "number",
-    width: 90,
-    valueGetter: (_, r) => stat(r, "n_integrated"),
-  },
-  {
-    field: "log",
-    headerName: "",
-    width: 50,
-    sortable: false,
-    filterable: false,
-    renderCell: ({ row }) => row.job && <LogLink jobId={row.job.id} />,
-  },
-];
+    },
+    {
+      field: "confirmed_at",
+      headerName: "Confirmed",
+      width: 130,
+      valueGetter: (_, row) => {
+        const r = row.kind === "run" ? row.run : row.runs[0];
+        return r.confirmed_at ?? (r.ready_at && !r.bad ? 0 : null);
+      },
+      renderCell: ({ row }) => {
+        const r = row.kind === "run" ? row.run : row.runs[0];
+        if (r.confirmed_at) {
+          return row.kind === "group" ? (
+            <Muted>confirmed</Muted>
+          ) : (
+            <Tooltip title={r.confirmed_by ?? ""}>
+              <span>{fmtTime(r.confirmed_at)}</span>
+            </Tooltip>
+          );
+        }
+        return r.ready_at && !r.bad ? <Link to="/pending">pending</Link> : null;
+      },
+    },
+    {
+      field: "integrate",
+      headerName: "Integrate",
+      width: 220,
+      valueGetter: (_, row) => (row.kind === "run" ? (row.run.job?.state ?? "") : ""),
+      renderCell: ({ row }) => {
+        if (row.kind === "run") {
+          const job = row.run.job;
+          return (
+            job && (
+              <>
+                <StateChip state={job.state} /> <Muted>{job.approach}</Muted>
+              </>
+            )
+          );
+        }
+        const states = counts(row.runs.flatMap((r) => (r.job ? [r.job.state] : [])));
+        const approaches = new Set(row.runs.flatMap((r) => (r.job ? [r.job.approach] : [])));
+        return (
+          <Box component="span" sx={{ display: "inline-flex", gap: 0.5, alignItems: "baseline" }}>
+            {states.map(([state, n]) => (
+              <StateChip key={state} state={state} label={`${n} ${state}`} />
+            ))}
+            {approaches.size === 1 && <Muted>{[...approaches][0]}</Muted>}
+          </Box>
+        );
+      },
+    },
+    summed("hits", "Hits", 80, (r) => stat(r, "n_hits")),
+    summed("indexed", "Indexed", 80, (r) => stat(r, "n_indexed_images")),
+    summed("integrated", "Integrated", 90, (r) => stat(r, "n_integrated")),
+    {
+      field: "log",
+      headerName: "",
+      width: 50,
+      sortable: false,
+      filterable: false,
+      renderCell: ({ row }) =>
+        row.kind === "run" && row.run.job && <LogLink jobId={row.run.job.id} />,
+    },
+  ];
+}
 
 const EMPTY = { sample: "", chip: "", notes: "" };
 
-const NO_SELECTION: GridRowSelectionModel = { type: "include", ids: new Set() };
+const FOLD_KEY = "pal-runs-fold";
+
+function storedFold(): boolean {
+  try {
+    return localStorage.getItem(FOLD_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
 
 /** A text field's ✕ button, and Esc, both calling `onClear`. */
 function clearable(value: string, onClear: () => void, start?: ReactNode) {
@@ -162,9 +245,45 @@ function clearable(value: string, onClear: () => void, start?: ReactNode) {
   };
 }
 
-function selectedRuns(model: GridRowSelectionModel, rows: RunRow[]): number[] {
-  const ids = [...model.ids].map(Number);
-  return model.type === "include" ? ids : rows.map((r) => r.run).filter((r) => !model.ids.has(r));
+/** The table's selection: the selected runs shown as rows, and every block all of whose runs are selected. */
+function gridSelection(display: DisplayRow[], selected: Set<number>): GridRowSelectionModel {
+  const ids = new Set<GridRowId>();
+  for (const d of display) {
+    if (d.kind === "run" ? selected.has(d.run.run) : d.runs.every((r) => selected.has(r.run))) {
+      ids.add(d.id);
+    }
+  }
+  return { type: "include", ids };
+}
+
+/**
+ * The runs selected after the table changed its selection from `before` to
+ * `model`. Ticking a block selects all its runs; runs not shown keep theirs.
+ */
+function applySelection(
+  display: DisplayRow[],
+  selected: Set<number>,
+  before: GridRowSelectionModel,
+  model: GridRowSelectionModel,
+): Set<number> {
+  const has = (id: GridRowId) => (model.type === "include") === model.ids.has(id);
+  const next = new Set(selected);
+  for (const d of display) {
+    if (d.kind === "run") {
+      if (has(d.id)) next.add(d.run.run);
+      else next.delete(d.run.run);
+    }
+  }
+  // After the runs, so a block's tick wins over its unfolded runs' rows
+  for (const d of display) {
+    if (d.kind === "group" && has(d.id) !== before.ids.has(d.id)) {
+      for (const r of d.runs) {
+        if (has(d.id)) next.add(r.run);
+        else next.delete(r.run);
+      }
+    }
+  }
+  return next;
 }
 
 export default function Runs() {
@@ -179,7 +298,7 @@ export default function Runs() {
   const [runsText, setRunsText] = useState("");
   const [fields, setFields] = useState(EMPTY);
   const [tags, setTags] = useState<string[]>([]);
-  const [selection, setSelection] = useState<GridRowSelectionModel>(NO_SELECTION);
+  const [selected, setSelected] = useState<Set<number>>(() => new Set());
   // What was typed in the Runs box, which filters the list. Selecting rows
   // changes the Runs box but not this, so the list doesn't jump.
   const [filterText, setFilterText] = useState("");
@@ -209,15 +328,48 @@ export default function Runs() {
     );
   }, [rows, filterText, search, sampleNames]);
 
+  // Consecutive runs that look alike fold into one row, in the default order
+  // only: sorting by a column shows every run.
+  const [fold, setFold] = useState(storedFold);
+  const [sortModel, setSortModel] = useState<GridSortModel>([]);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const folding = fold && sortModel.length === 0;
+  const display = useMemo((): DisplayRow[] => {
+    const single = (r: RunRow, member = false): DisplayRow => ({
+      kind: "run",
+      id: r.run,
+      run: r,
+      member,
+    });
+    if (!folding) return shown.map((r) => single(r));
+    return foldRuns(shown, foldKey).flatMap((block): DisplayRow[] => {
+      if (block.length === 1) return [single(block[0])];
+      const id = groupId(block);
+      const open = expanded.has(id);
+      return [
+        { kind: "group", id, runs: block, expanded: open },
+        ...(open ? block.map((r) => single(r, true)) : []),
+      ];
+    });
+  }, [shown, folding, expanded]);
+  const columns = useMemo(
+    () =>
+      makeColumns((id) =>
+        setExpanded((e) => {
+          const next = new Set(e);
+          if (!next.delete(id)) next.add(id);
+          return next;
+        }),
+      ),
+    [],
+  );
+  const selection = useMemo(() => gridSelection(display, selected), [display, selected]);
+
   const typeRuns = (text: string) => {
     setRunsText(text);
     setFilterText(text);
     const inRuns = runFilter(text);
-    setSelection(
-      inRuns
-        ? { type: "include", ids: new Set(rows.filter((r) => inRuns(r.run)).map((r) => r.run)) }
-        : NO_SELECTION,
-    );
+    setSelected(new Set(inRuns ? rows.filter((r) => inRuns(r.run)).map((r) => r.run) : []));
   };
   const clearRuns = () => typeRuns("");
 
@@ -372,6 +524,26 @@ export default function Runs() {
             </InputAdornment>,
           )}
         />
+        <FormControlLabel
+          control={
+            <Switch
+              checked={fold}
+              onChange={(e) => {
+                setFold(e.target.checked);
+                try {
+                  localStorage.setItem(FOLD_KEY, String(e.target.checked));
+                } catch {
+                  // no storage: the setting lasts for this page only
+                }
+              }}
+            />
+          }
+          label={
+            <Tooltip title="Show consecutive runs with the same sample, chip, tags and state as one row. Sorting by a column shows every run.">
+              <span>Fold runs</span>
+            </Tooltip>
+          }
+        />
         {shown.length !== rows.length && (
           <Muted>
             showing {shown.length} of {plural(rows.length, "run")}
@@ -379,17 +551,20 @@ export default function Runs() {
         )}
       </Box>
       <DataGrid
-        rows={shown}
-        getRowId={(r) => r.run}
+        rows={display}
         columns={columns}
         loading={runs.isPending}
         checkboxSelection
         disableRowSelectionOnClick
         rowSelectionModel={selection}
         onRowSelectionModelChange={(model) => {
-          setSelection(model);
-          setRunsText(compressRuns(selectedRuns(model, shown)));
+          const next = applySelection(display, selected, selection, model);
+          setSelected(next);
+          setRunsText(compressRuns(next));
         }}
+        sortModel={sortModel}
+        onSortModelChange={setSortModel}
+        getRowClassName={({ row }) => (row.kind === "group" ? "run-block" : "")}
         density="compact"
         autoHeight
         initialState={{ pagination: { paginationModel: { pageSize: 100 } } }}
@@ -399,7 +574,10 @@ export default function Runs() {
             ? "No runs match"
             : `No runs seen yet in ${config.data?.data_paths.join(" or ") ?? "the data directories"}`,
         }}
-        sx={{ bgcolor: "background.paper" }}
+        sx={{
+          bgcolor: "background.paper",
+          "& .run-block": { bgcolor: "action.hover" },
+        }}
       />
     </>
   );
