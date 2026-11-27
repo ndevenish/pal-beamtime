@@ -73,6 +73,23 @@ def test_sample_symmetry_checked():
         set_sample("bad key", {"name": "x", "space_group": "P1", "unit_cell": "1 2 3"})
 
 
+@pytest.mark.parametrize(
+    ("given", "saved"),
+    [("19", "P212121"), ("P 21 21 21", "P212121"), ("c 1 2 1", "C2"), ("5", "C2")],
+)
+def test_space_group_number_saved_as_name(given, saved):
+    doc = load_doc(EXAMPLE.read_text())
+    cell = "40 50 60" if saved == "P212121" else "40 50 60 90 100 90"
+    set_sample("x", {"name": "x", "space_group": given, "unit_cell": cell})(doc)
+    assert config_from_text(dump_doc(doc)).samples["x"].space_group == saved
+
+
+@pytest.mark.parametrize("given", ["0", "231", "P2121"])
+def test_unknown_space_group_refused(given):
+    with pytest.raises(EditError, match="unknown space group"):
+        set_sample("x", {"name": "x", "space_group": given, "unit_cell": "40 50 60"})
+
+
 def test_single_run_range_keys_load():
     text = EXAMPLE.read_text().replace("geometry: {}", "geometry:\n  2362: /x.expt")
     assert config_from_text(text).geometry_for(2362) == Path("/x.expt")

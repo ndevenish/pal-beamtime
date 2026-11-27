@@ -77,7 +77,11 @@ function SampleForm({
           helperText: `Used in annotations and datasets.${original ? " Can only be renamed while unused." : ""}`,
         })}
         {field("name", "Name", { required: true, placeholder: "Chlorite dismutase" })}
-        {field("space_group", "Space group", { required: true, placeholder: "P212121" })}
+        {field("space_group", "Space group", {
+          required: true,
+          placeholder: "P212121",
+          helperText: "Name or number: 19 is saved as P212121.",
+        })}
         {field("unit_cell", "Unit cell", {
           required: true,
           placeholder: "a b c alpha beta gamma",

@@ -30,7 +30,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from .config import STAGES, Config, config_from_text
-from .crystal import check_symmetry
+from .crystal import check_symmetry, space_group_name
 from .db import Database
 from .pipeline import all_targets, plan_integrate, target_state
 from .ranges import RangeMap, RunRange, parse_run_list
@@ -189,7 +189,12 @@ def set_sample(key: str, values: dict[str, Any], original: str | None = None) ->
     problems = check_symmetry(values["space_group"], full)
     if problems:
         raise EditError(problems)
-    values = {**values, "unit_cell": cell}
+    # A number or spaced name is saved as the short name: 19 → P212121
+    values = {
+        **values,
+        "space_group": space_group_name(values["space_group"]),
+        "unit_cell": cell,
+    }
 
     def edit(doc: CommentedMap) -> None:
         samples = _section(doc, "samples")

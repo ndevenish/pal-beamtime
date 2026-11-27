@@ -22,9 +22,22 @@ def _angle(value: float, target: float) -> bool:
 
 
 def find_space_group(name: str):
+    """A space group from a name in any usual form (P212121, P 21 21 21, H3,
+    R3:R), or its number."""
     if gemmi is None:
         return None
-    return gemmi.find_spacegroup_by_name(str(name).strip())
+    text = str(name).strip()
+    # gemmi takes 0 as P1
+    if text.isdigit() and not 1 <= int(text) <= 230:
+        return None
+    return gemmi.find_spacegroup_by_name(text)
+
+
+def space_group_name(name: str) -> str:
+    """The short name (P212121, C2, H3) for a space group given in any form
+    find_space_group takes; unknown ones are returned as given."""
+    sg = find_space_group(name)
+    return sg.short_name() if sg is not None else str(name).strip()
 
 
 def check_symmetry(space_group: str, cell: Sequence[float]) -> list[str]:
