@@ -114,8 +114,10 @@ be viewed while it is still arriving.
 
 The rings use, in order: the run's refined reference geometry (the `geometry`
 table), the measured distance (`nexus.distance`, for the distance only), and
-the run's .nxs. If the integrate job hasn't made the .nxs yet, the server makes
-it, in the same place and the same way, so the job then reuses it. Before a run
+the run's .nxs. If the integrate job hasn't made the .nxs yet (or it's older
+than the h5), the server makes it, in the same place and the same way, so the
+job then reuses it. There is one .nxs per run, with the h5's own geometry;
+jobs apply the measured distance or the refined geometry at import. Before a run
 is ready (or with `nexus.enabled: false`) the h5's own values stand in: pixel
 size from the MarCCD frame header, beam centre from the file's pyFAI
 calibration, distance from the file header. The wavelength is each frame's.

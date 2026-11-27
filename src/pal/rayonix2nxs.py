@@ -2,8 +2,9 @@
 
 Ported from the 2024 xfel-pal tool. Checked against a November 2026 file
 for layout and pixel reading. Pixel size and beam centre come from the file;
-the distance should be the measured one (--distance, which pal passes from
-nexus.distance). A refined reference_geometry overrides all of these.
+the header distance isn't trusted, so --distance can set the measured one. pal
+doesn't pass it: its jobs apply nexus.distance at import, or a refined
+reference_geometry, which overrides all of these.
 """
 
 from __future__ import annotations

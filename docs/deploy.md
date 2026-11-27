@@ -15,8 +15,10 @@
    The converter prints the pixel size, distance and beam centre it used.
    The file's distance is not trusted: set the measured one in
    `nexus.distance` (mm, by run range; the web UI's Config → Distance page),
-   which pal passes as `-d`. `pal nexus RUNS` then makes a run's .nxs exactly
-   as its integrate job would, to check before confirming anything.
+   which jobs give to dials.import (`geometry.detector.distance`) unless a
+   refined `geometry` covers the run; the .nxs keeps the file's own values,
+   so there is one per run. `pal nexus RUNS` makes a run's .nxs exactly as its
+   integrate job would, to check before confirming anything.
    To try another beam centre, `-b FAST,SLOW` sets it in pixels and
    `--beam-shift=DF,DS` moves it from the stored one (`--shift-from panel`
    to move it from the image centre instead).

@@ -1,6 +1,7 @@
 """The JSON API the frontend uses."""
 
 import json
+import os
 import time
 
 import pytest
@@ -506,16 +507,23 @@ def test_image_geometry_sources(app_client, factory):
     assert m["beam_center_source"] == "image centre"
     assert not (factory.root / "visit/raw_data/0000003/0000003.nxs").exists()
 
-    # The measured distance overrides the .nxs's (here, a new one made with it)
+    # The measured distance overrides the .nxs's, which stays the one file
     factory.write(nexus={"distance": {"1-": 147.5}})
     engine.step()
     m = meta()
     assert m["panel_distance_mm"] == 147.5 and m["distance_source"] == "nexus.distance"
-    assert m["beam_center"] == [32, 32]
-    assert m["beam_center_source"] == "0000001_147.5mm.nxs"
-    assert (factory.root / "visit/raw_data/0000001/0000001_147.5mm.nxs").exists()
+    assert m["beam_center"] == [20, 21]
+    assert m["beam_center_source"] == "0000001.nxs"
+    assert [p.name for p in raw.parent.glob("*.nxs")] == ["0000001.nxs"]
     m = meta(3)
     assert m["panel_distance_mm"] == 147.5 and m["beam_center"] == [32, 32]
+
+    # A .nxs older than its h5 is remade
+    old = raw.stat().st_mtime - 10
+    nxs = raw.with_suffix(".nxs")
+    os.utime(nxs, (old, old))
+    assert meta()["beam_center"] == [32, 32]
+    assert nxs.stat().st_mtime > raw.stat().st_mtime
 
     # A refined geometry overrides both
     expt = factory.root / "refined.expt"

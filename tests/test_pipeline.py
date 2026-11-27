@@ -55,16 +55,29 @@ def test_nexus_distance(factory, db, clock):
     with pytest.raises(Unresolvable, match="nexus distance"):
         plan_integrate(config, db, 1)
     plan = plan_integrate(config, db, 5)
-    # Its own .nxs, so a changed distance is never served a stale file
-    assert plan.context["images"][0].endswith("0000005_147.5mm.nxs")
-    assert '-o "' + plan.context["nxs_file"] + '" -d 147.5\n' in render_script(
-        config, plan
-    )
+    # One .nxs per run, with the file's own values; the distance goes to import
+    assert plan.context["images"][0].endswith("/0000005.nxs")
+    script = render_script(config, plan)
+    assert '-o "' + plan.context["nxs_file"] + '"\n' in script
+    assert "geometry.detector.distance = 147.5\n" in script
+    assert "    dials_import.phil=import.phil \\\n" in script
 
     factory.write(nexus={"distance": {"5-": 150}})
     changed = plan_integrate(factory.load(), db, 5)
     assert changed.input_hash != plan.input_hash
-    assert changed.context["images"][0].endswith("0000005_150mm.nxs")
+    assert changed.context["nxs_file"] == plan.context["nxs_file"]
+    assert "geometry.detector.distance = 150" in render_script(factory.load(), changed)
+
+
+def test_refined_geometry_beats_nexus_distance(factory, db, clock, tmp_path):
+    geom = tmp_path / "g.expt"
+    geom.write_text("{}")
+    factory.write(nexus={"distance": {"1-": 147.5}}, geometry={"1-": str(geom)})
+    config = ready_runs(factory, db, clock, [1])
+    db.annotate([1], {"sample": "cld"})
+    script = render_script(config, plan_integrate(config, db, 1))
+    assert f'reference_geometry="{geom}"' in script
+    assert "distance" not in script and "import.phil" not in script
 
 
 def test_plan_and_hash(factory, db, clock):
@@ -133,7 +146,7 @@ def test_pedestal_approach(factory, db, clock):
     config = ready_runs(factory, db, clock, [1])
     db.annotate([1], {"sample": "cld"})
     default = render_script(config, plan_integrate(config, db, 1))
-    assert "detector.phil" not in default
+    assert "import.phil" not in default
 
     factory.write(
         approaches={
@@ -148,7 +161,10 @@ def test_pedestal_approach(factory, db, clock):
     config = factory.load()
     script = render_script(config, plan_integrate(config, db, 1))
     assert "  gain = 0.5\n  pedestal = 10\n  trusted_range = 1 65534\n" in script
-    assert "xia2.ssx \\\n    dials_import.phil=detector.phil \\\n" in script
+    assert "    dials_import.phil=import.phil \\\n" in script
     # Otherwise the same script
-    tail = default[default.index("    multiprocessing.nproc") :]
+    tail = default[default.index("    steps=") :]
     assert script.endswith(tail)
+    assert script.replace("    dials_import.phil=import.phil \\\n", "").endswith(
+        default[default.index("xia2.ssx \\") :]
+    )

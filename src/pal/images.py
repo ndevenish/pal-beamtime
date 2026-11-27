@@ -3,8 +3,8 @@
 Frames are served as raw little-endian u16 with the geometry diffrant needs to
 draw resolution rings, taken from, in order: the run's refined reference
 geometry (the `geometry` table), the measured distance (nexus.distance; the
-distance only), and the run's .nxs, which is made here if the integrate job
-hasn't made it yet. Without a .nxs (nexus disabled, run not ready, or making
+distance only, as jobs give it to dials.import), and the run's .nxs, which is
+made here if the integrate job hasn't made it yet (or it's older than the h5). Without a .nxs (nexus disabled, run not ready, or making
 it failed) the h5's own values stand in, as rayonix2nxs would write them. The
 wavelength is always the h5's, per frame.
 """
@@ -193,7 +193,7 @@ def ensure_nexus(target: NexusTarget) -> Path:
     with _nexus_locks_guard:
         lock = _nexus_locks.setdefault(target.nxs, threading.Lock())
     with lock:
-        if target.nxs.exists():
+        if target.current():
             return target.nxs
         try:
             key = (target.nxs, target.raw.stat().st_mtime)
@@ -260,7 +260,7 @@ def read_geometry(
             beam_source += " (no .nxs)"
             logger.debug("Run %d: %s", run, e)
     if distance := config.nexus_distance_for(run):
-        # Normally what the .nxs has too: it's made with this distance
+        # As the jobs do at import: the .nxs has the h5 header's
         geometry.distance, distance_source = distance, "nexus.distance"
     return FrameGeometry(
         shape,

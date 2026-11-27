@@ -174,11 +174,18 @@ class RunData:
 
 @dataclass
 class NexusTarget:
-    """The .nxs an integrate job makes from a run's Rayonix h5, and how."""
+    """The .nxs a job makes from a run's Rayonix h5: one per run, with the
+    h5's own geometry. Jobs apply the measured distance at import."""
 
     raw: Path
     nxs: Path
-    distance: float | None  # mm, for rayonix2nxs -d; None: the file's own
+
+    def current(self) -> bool:
+        """Whether the .nxs exists and was made after the h5 last changed."""
+        try:
+            return self.nxs.stat().st_mtime > self.raw.stat().st_mtime
+        except OSError:
+            return False
 
 
 def _rayonix_files(config: Config, files: list[dict[str, Any]]) -> list[dict]:
@@ -197,23 +204,17 @@ def _nexus_target(
         )
         return None
     raw = Path(rayonix[0]["path"])
-    distance = config.nexus_distance_for(run)
-    if config.nexus.distance and distance is None:
-        problems.append("no nexus distance covers this run")
-        return None
-    # The .nxs is written once and reused, so a different distance needs
-    # a different file
-    name = raw.stem + (f"_{distance:g}mm" if distance else "") + ".nxs"
+    name = raw.stem + ".nxs"
     if config.nexus.location == "beside_raw":
         nxs = raw.with_name(name)
     else:
         nxs = config.visit.proc_path() / "nexus" / f"{run:07d}" / name
-    return NexusTarget(raw, nxs, distance)
+    return NexusTarget(raw, nxs)
 
 
 def nexus_target(config: Config, db: Database, run: int) -> NexusTarget:
-    """Where and how the integrate job would make this run's .nxs. Needs only
-    the run's files and nexus.distance, not its sample or confirmation."""
+    """Where the integrate job would make this run's .nxs. Needs only the
+    run's files, not its sample or confirmation."""
     row = db.run(run)
     if row is None:
         raise Unresolvable([f"run {run} has not been seen"])
@@ -235,8 +236,6 @@ def write_nexus(target: NexusTarget) -> None:
     from . import rayonix2nxs
 
     argv = [str(target.raw), "-o", str(target.nxs)]
-    if target.distance:
-        argv += ["-d", str(target.distance)]
     try:
         # rayonix2nxs writes under a temporary name and renames
         target.nxs.parent.mkdir(parents=True, exist_ok=True)
@@ -267,12 +266,18 @@ def _run_data(
     images: list[str] = []
     make_nxs = False
     raw_file = nxs_file = None
-    nxs_distance: float | None = None
+    distance: float | None = None
     if _rayonix_files(config, files) and config.nexus.enabled:
         target = _nexus_target(config, run, files, problems)
         if target is None:
             return None
-        nxs_distance = target.distance
+        nexus_distance = config.nexus_distance_for(run)
+        if config.nexus.distance and nexus_distance is None:
+            problems.append("no nexus distance covers this run")
+            return None
+        if geometry is None:
+            # Given to dials.import; a refined reference geometry has its own
+            distance = nexus_distance
         make_nxs, raw_file, nxs_file = True, str(target.raw), str(target.nxs)
         images = [nxs_file]
     else:
@@ -284,9 +289,8 @@ def _run_data(
         "files": sorted([f["path"], f["size"], int(f["mtime"])] for f in files),
         "make_nxs": make_nxs,
     }
-    if nxs_distance is not None:
-        # Only when set, so hashes from before this option are unchanged
-        hash_inputs["nxs_distance"] = nxs_distance
+    if distance is not None:
+        hash_inputs["distance"] = distance
     return RunData(
         context={
             "geometry": str(geometry) if geometry else None,
@@ -295,7 +299,7 @@ def _run_data(
             "make_nxs": make_nxs,
             "raw_file": raw_file,
             "nxs_file": nxs_file,
-            "nxs_distance": nxs_distance,
+            "distance": distance,
         },
         hash_inputs=hash_inputs,
     )

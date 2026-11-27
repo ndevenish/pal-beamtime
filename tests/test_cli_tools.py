@@ -1,4 +1,5 @@
 import json
+import os
 
 import h5py
 import pytest
@@ -156,17 +157,29 @@ def test_nexus_command(factory, db, clock):
     clock.advance(20)
     watcher.scan()
 
-    # No sample or confirmation needed; run 2 has no distance
+    # No sample, confirmation or distance needed
     result = runner.invoke(main, ["nexus", "-c", cfg, "1-2"])
-    assert result.exit_code == 1
-    assert "run 2: no nexus distance covers this run" in result.output
-    (nxs,) = factory.root.rglob("*_147.5mm.nxs")
+    assert result.exit_code == 0, result.output
+    assert sorted(p.name for p in factory.root.rglob("*.nxs")) == [
+        "0000001.nxs",
+        "0000002.nxs",
+    ]
+    (nxs,) = factory.root.rglob("0000001.nxs")
     assert not list(factory.root.rglob(".*.partial"))
     with h5py.File(nxs, "r") as f:
-        assert f["entry/instrument/detector/distance"][()] == pytest.approx(147.5)
+        # The file's own distance: jobs apply nexus.distance at import
+        assert f["entry/instrument/detector/distance"][()] == pytest.approx(120)
 
     result = runner.invoke(main, ["nexus", "-c", cfg, "1"])
     assert result.exit_code == 0 and "exists" in result.output
+
+    # Remade once the h5 is newer
+    raw = next(factory.root.rglob("0000001.h5"))
+    old = raw.stat().st_mtime - 10
+    os.utime(nxs, (old, old))
+    result = runner.invoke(main, ["nexus", "-c", cfg, "1"])
+    assert result.exit_code == 0 and "exists" not in result.output
+    assert nxs.stat().st_mtime > raw.stat().st_mtime
 
     # The same name and distance the integrate job would use
     result = runner.invoke(main, ["annotate", "-c", cfg, "1", "--sample", "cld"])

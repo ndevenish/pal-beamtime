@@ -7,13 +7,36 @@ fingerprint, which makes every result produced by it stale.
 
 from __future__ import annotations
 
-INTEGRATE_DEFAULT = r"""
+# One .nxs per run, written from the h5's own values and remade if the h5 is
+# newer. The measured distance (and any refined geometry) is applied at import.
+MAKE_NXS = r"""
 {%- if make_nxs %}
-if [[ ! -f "{{ nxs_file }}" ]]; then
+if [[ ! "{{ nxs_file }}" -nt "{{ raw_file }}" ]]; then
     echo "Generating {{ nxs_file }}"
     "{{ pal_python }}" -m pal.rayonix2nxs "{{ raw_file }}" -o "{{ nxs_file }}"
-{%- if nxs_distance %} -d {{ nxs_distance }}{% endif %}
 fi
+{%- endif %}"""
+
+# dials.import applies these after any reference geometry. `distance` is only
+# set when there is none. An approach with a `pedestal` param (pedestal-v1)
+# gets detector corrections: spot finding and integration then see
+# (raw - pedestal) / gain, and counts outside the trusted range are masked.
+INTEGRATE_DEFAULT = (
+    MAKE_NXS
+    + r"""
+{%- if distance or "pedestal" in params %}
+cat > import.phil <<EOF
+{%- if distance %}
+geometry.detector.distance = {{ distance }}
+{%- endif %}
+{%- if "pedestal" in params %}
+geometry.detector.panel {
+  gain = {{ params.gain }}
+  pedestal = {{ params.pedestal }}
+  trusted_range = {{ params.trusted_range | join(" ") }}
+}
+{%- endif %}
+EOF
 {%- endif %}
 {%- if params.get("nproc") %}
 NPROC={{ params.get("nproc") }}
@@ -38,6 +61,9 @@ xia2.ssx \
 {%- if mask %}
     mask="{{ mask }}" \
 {%- endif %}
+{%- if distance or "pedestal" in params %}
+    dials_import.phil=import.phil \
+{%- endif %}
 {%- for arg in params.get("extra_args", []) %}
     {{ arg }} \
 {%- endfor %}
@@ -49,23 +75,6 @@ xia2.ssx \
 {%- endif %}
     --file-number-base {{ file_number_base }}
 """
-
-# default-v1 with detector corrections given to dials.import, which applies them
-# after any reference geometry: spot finding and integration then see
-# (raw - pedestal) / gain, and counts outside the trusted range are masked.
-# (Kept as a separate script so default-v1's fingerprint doesn't change.)
-DETECTOR_PHIL = r"""
-cat > detector.phil <<EOF
-geometry.detector.panel {
-  gain = {{ params.gain }}
-  pedestal = {{ params.pedestal }}
-  trusted_range = {{ params.trusted_range | join(" ") }}
-}
-EOF"""
-_XIA2 = "\nxia2.ssx \\\n"
-assert INTEGRATE_DEFAULT.count(_XIA2) == 1
-INTEGRATE_PEDESTAL = INTEGRATE_DEFAULT.replace(
-    _XIA2, DETECTOR_PHIL + _XIA2 + "    dials_import.phil=detector.phil \\\n"
 )
 
 REDUCE_DEFAULT = r"""
@@ -110,14 +119,9 @@ DIMPLE_DEFAULT = r"""
 dimple "{{ mtz }}" "{{ sample.pdb }}" out {{ params.get("extra_args", []) | join(" ") }}
 """
 
-CHARACTERISE_DEFAULT = r"""
-{%- if make_nxs %}
-if [[ ! -f "{{ nxs_file }}" ]]; then
-    echo "Generating {{ nxs_file }}"
-    "{{ pal_python }}" -m pal.rayonix2nxs "{{ raw_file }}" -o "{{ nxs_file }}"
-{%- if nxs_distance %} -d {{ nxs_distance }}{% endif %}
-fi
-{%- endif %}
+CHARACTERISE_DEFAULT = (
+    MAKE_NXS
+    + r"""
 dials.import \
 {%- for image in images %}
     "{{ image }}" \
@@ -127,6 +131,9 @@ dials.import \
 {%- endif %}
 {%- if mask %}
     lookup.mask="{{ mask }}" \
+{%- endif %}
+{%- if distance %}
+    geometry.detector.distance={{ distance }} \
 {%- endif %}
     convert_sequences_to_stills=True
 "{{ dials_python }}" characterise.py subset imported.expt \
@@ -160,6 +167,7 @@ mkdir -p no_cell
 {%- endif %}
     --stats pal_stats.json
 """
+)
 
 BUILTIN_APPROACHES: dict[str, dict[str, dict]] = {
     "characterise": {
@@ -167,13 +175,14 @@ BUILTIN_APPROACHES: dict[str, dict[str, dict]] = {
     },
     "integrate": {
         "default-v1": {"script": INTEGRATE_DEFAULT},
+        # default-v1 with detector corrections (see INTEGRATE_DEFAULT).
         # PAL Rayonix MX225-HS, 4x4 binned: the data are dark-subtracted with
         # a +10 pedestal. 1.29 ADU/photon at 9.5 keV from the facility's
         # 0.136 ADU/keV, but the distortion correction's resampling smooths the
         # noise, so the measured variance/mean is about 0.6. Counts of 0 are
         # padding from the distortion correction; 65535 is saturated.
         "pedestal-v1": {
-            "script": INTEGRATE_PEDESTAL,
+            "script": INTEGRATE_DEFAULT,
             "params": {"pedestal": 10, "gain": 0.6, "trusted_range": [1, 65534]},
         },
     },
