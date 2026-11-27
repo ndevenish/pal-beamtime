@@ -1151,6 +1151,8 @@ export interface components {
     };
     /** CharacteriseInfo */
     CharacteriseInfo: {
+      /** Approach */
+      approach: string;
       /** Candidates */
       candidates: string[];
       /** Enabled */
@@ -1159,6 +1161,11 @@ export interface components {
       index_without_cell: boolean;
       /** Max Images */
       max_images: number;
+      /**
+       * Quicken
+       * @description the approach runs quicken screen
+       */
+      quicken: boolean;
     };
     /** ClearJobsBody */
     ClearJobsBody: {
@@ -1762,7 +1769,7 @@ export interface components {
     Rate: {
       /**
        * Fraction
-       * @description Indexed fraction of hits
+       * @description Score: the posterior probability (quicken), or the indexed fraction of hits (DIALS)
        */
       fraction: number;
       /** Sample */
@@ -2105,7 +2112,7 @@ export interface components {
        * Verdict
        * @enum {string}
        */
-      verdict: "suggested" | "mixed" | "none" | "no_hits";
+      verdict: "suggested" | "uncertain" | "mixed" | "none" | "no_hits";
     };
     /** TargetStateOut */
     TargetStateOut: {

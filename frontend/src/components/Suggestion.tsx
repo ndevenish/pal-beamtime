@@ -2,6 +2,7 @@ import type { Schemas } from "../api/client";
 import { StateChip } from "./common";
 
 const LABELS: Record<string, string> = {
+  uncertain: "not decisive",
   mixed: "possibly mixed",
   none: "no candidate fits",
   no_hits: "no hits",

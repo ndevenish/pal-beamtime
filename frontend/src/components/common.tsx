@@ -61,6 +61,7 @@ const COLOURS: Record<string, ChipProps["color"]> = {
   held: "warning",
   arriving: "warning",
   mixed: "warning",
+  uncertain: "warning",
   incomplete: "warning",
   running: "info",
   submitted: "info",

@@ -134,6 +134,11 @@ class SoftwareConfig(Strict):
     # Shell lines run at the top of every job (e.g. sourcing a DIALS setup)
     setup: str = ""
     dials_python: str = "dials.python"
+    # The quicken binary (../quickening) characterise's quicken approaches run:
+    # a command on PATH, or a path, relative to this file's directory if not
+    # absolute. Point it at a pinned copy, not a build tree's
+    # target/release/quicken, which every rebuild replaces under running jobs.
+    quicken: str = "quicken"
     # No longer used (jobs never make .nxs files); accepted so old configs load
     pal_python: str | None = None
 
@@ -257,10 +262,14 @@ class Sample(Strict):
 
 
 class CharacteriseConfig(Strict):
-    # Index a subset of each ready run that has no sample against candidate
-    # samples, and suggest one on the Pending page. A person still confirms.
+    # Screen each ready run once (hit rate and per-frame values), and for a
+    # run with no sample when its job is made, also say which of the
+    # candidate samples' cells it has, as a suggestion on the Pending page. A
+    # person still confirms.
     enabled: bool = False
-    samples: list[str] | None = None  # candidates; default: every sample
+    # Candidate samples for the cell decision. null: no cell decision.
+    samples: list[str] | None = None
+    # Only for the DIALS approach (default-v1 and those extending it):
     max_images: int = 300  # spread evenly over the run
     index_without_cell: bool = True  # also index with no cell, to see what's there
     # Suggest the best candidate when it indexes at least this fraction of hits...
@@ -470,9 +479,20 @@ class Config(Strict):
         return list(dict.fromkeys(self.detector_path(n) for n in self.detectors))
 
     def characterise_candidates(self) -> list[str]:
-        if self.characterise.samples is not None:
-            return list(self.characterise.samples)
-        return list(self.samples)
+        """The samples a characterise job decides between; none unless
+        `characterise.samples` names them."""
+        return list(self.characterise.samples or [])
+
+    def quicken_command(self) -> str:
+        """software.quicken, with a relative path made absolute against the
+        config file's directory."""
+        value = self.software.quicken
+        if "/" not in value:
+            return value  # a command on PATH
+        path = Path(value).expanduser()
+        if not path.is_absolute() and self.source is not None:
+            path = self.source.parent / path
+        return str(path)
 
     def geometry_for(self, run: int) -> Path | None:
         return RangeMap(self.geometry).get(run)

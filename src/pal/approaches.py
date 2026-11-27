@@ -179,6 +179,47 @@ mkdir -p no_cell
 """
 )
 
+# quicken screen (../quickening): screens every frame of the run, writing
+# screen.json (a row per frame), hits.txt (the frames `select` passes, as
+# inclusive ranges) and, given candidate cells, cells.json (which one the
+# spots fit; schemas/quicken-screen-cells.v1.schema.json). pal reads these
+# itself (jobs.collect_results), so the job needs no Python. `nproc` comes
+# from the context when pal runs the job itself, else the batch allocation.
+CHARACTERISE_QUICKEN = r"""
+{%- if nproc %}
+NPROC={{ nproc }}
+{%- elif params.get("nproc") %}
+NPROC={{ params.nproc }}
+{%- else %}
+NPROC="${OMP_NUM_THREADS:-}"
+if [[ -z "$NPROC" && -n "${_CONDOR_JOB_AD:-}" ]]; then
+    NPROC=$(awk '$1 == "RequestCpus" {print $3}' "$_CONDOR_JOB_AD")
+fi
+{%- endif %}
+"{{ quicken }}" --version > quicken_version.txt
+"{{ quicken }}" screen \
+{%- for image in images %}
+    "{{ image }}" \
+{%- endfor %}
+{%- if mask %}
+    spotfinder.lookup.mask="{{ mask }}" \
+{%- endif %}
+{%- for c in candidates %}
+    cell.candidate="{{ c.key }}: {{ c.unit_cell | join(' ') }} {{ c.space_group }}" \
+{%- endfor %}
+{%- if candidates %}
+    output.cells=cells.json \
+{%- endif %}
+{%- for arg in params.get("extra_args", []) %}
+    {{ arg }} \
+{%- endfor %}
+    select="{{ params.select }}" \
+    output.selected=hits.txt \
+    output.table=screen.json \
+    output.print_table=None \
+    ${NPROC:+--nproc "$NPROC"}
+"""
+
 BUILTIN_APPROACHES: dict[str, dict[str, dict]] = {
     "characterise": {
         # Images with fewer than `min_spots` strong spots are neither indexed
@@ -188,6 +229,12 @@ BUILTIN_APPROACHES: dict[str, dict[str, dict]] = {
         "default-v1": {
             "script": CHARACTERISE_DEFAULT,
             "params": {"min_spots": 30, "methods": ["fft1d"]},
+        },
+        # A frame is a hit if it passes `select` (quicken's own rule: at
+        # least 30 spots). `extra_args`: more quicken screen parameters.
+        "quicken-v1": {
+            "script": CHARACTERISE_QUICKEN,
+            "params": {"select": "n_spots >= 30"},
         },
     },
     "integrate": {
@@ -217,7 +264,7 @@ BUILTIN_APPROACHES: dict[str, dict[str, dict]] = {
 }
 
 BUILTIN_CURRENT = {
-    "characterise": "default-v1",
+    "characterise": "quicken-v1",
     "integrate": "default-v1",
     "reduce": "default-v1",
     "downstream": "dimple-v1",

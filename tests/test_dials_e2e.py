@@ -147,7 +147,12 @@ def test_characterise_suggests_the_right_sample(tmp_path):
                 "unit_cell": [119.2, 77.8, 99.1, 90, 116, 90],
             },
         },
-        "characterise": {"enabled": True, "max_images": 3},
+        "characterise": {
+            "enabled": True,
+            "max_images": 3,
+            "samples": ["cunir", "decoy"],
+        },
+        "approaches": {"characterise": {"current": "default-v1"}},
     }
     (tmp_path / "pal.yaml").write_text(yaml.safe_dump(config_data))
     config = load_config(tmp_path / "pal.yaml")

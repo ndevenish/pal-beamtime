@@ -176,12 +176,15 @@ class LogEntry(Row):
 
 class Rate(Model):
     sample: str
-    fraction: float = Field(description="Indexed fraction of hits")
+    fraction: float = Field(
+        description="Score: the posterior probability (quicken), or the indexed "
+        "fraction of hits (DIALS)"
+    )
 
 
 class SuggestionOut(Model):
     sample: str | None
-    verdict: Literal["suggested", "mixed", "none", "no_hits"]
+    verdict: Literal["suggested", "uncertain", "mixed", "none", "no_hits"]
     summary: str
     rates: list[Rate]
 
@@ -259,6 +262,8 @@ class RunDetail(Model):
 
 class CharacteriseInfo(Model):
     enabled: bool
+    approach: str
+    quicken: bool = Field(description="the approach runs quicken screen")
     max_images: int
     candidates: list[str]
     index_without_cell: bool
@@ -975,7 +980,9 @@ def build_router(engine: Engine) -> APIRouter:
             characterise_jobs=[Job.model_validate(j) for j in char_jobs],
             suggestion=_suggestion(
                 suggest_sample(cfg, latest_char["stats"])
-                if latest_char and latest_char["state"] == "done"
+                if latest_char
+                and latest_char["state"] == "done"
+                and not row.get("sample")
                 else None
             ),
             can_characterise=can_characterise,
@@ -1202,7 +1209,7 @@ def build_router(engine: Engine) -> APIRouter:
             char_job = characterised.get(f"run:{row['run']}")
             suggestion = (
                 suggest_sample(cfg, char_job["stats"])
-                if char_job and char_job["state"] == "done"
+                if char_job and char_job["state"] == "done" and not row.get("sample")
                 else None
             )
             try:
@@ -1223,8 +1230,11 @@ def build_router(engine: Engine) -> APIRouter:
 
     def characterise_info() -> CharacteriseInfo:
         cfg = engine.config
+        approach_name, approach = cfg.approach("characterise")
         return CharacteriseInfo(
             enabled=cfg.characterise.enabled,
+            approach=approach_name,
+            quicken="{{ quicken }}" in (approach.script or ""),
             max_images=cfg.characterise.max_images,
             candidates=cfg.characterise_candidates(),
             index_without_cell=cfg.characterise.index_without_cell,

@@ -109,10 +109,24 @@ export default function Pending() {
             </PageTitle>
             {ch.enabled && (
               <Typography color="text.secondary" sx={{ mb: 2, maxWidth: "80ch" }}>
-                Runs with no sample are characterised: a subset of {ch.max_images} images is indexed
-                against {ch.candidates.join(", ") || "no samples"}
-                {ch.index_without_cell && " and without a cell"}. A suggestion only fills in the
-                sample; you still confirm.
+                {ch.quicken ? (
+                  <>
+                    Every ready run is screened once with quicken (hits per frame). Runs with no
+                    sample then are also matched against the cells of{" "}
+                    {ch.candidates.join(", ") || "no samples (set characterise.samples)"}.
+                  </>
+                ) : (
+                  <>
+                    Every ready run is characterised once: a subset of {ch.max_images} images is
+                    indexed{" "}
+                    {ch.candidates.length > 0 &&
+                      `against ${ch.candidates.join(", ")} for runs with no sample`}
+                    {ch.index_without_cell &&
+                      (ch.candidates.length > 0 ? " and without a cell" : "without a cell")}
+                    .
+                  </>
+                )}{" "}
+                A suggestion only fills in the sample; you still confirm.
               </Typography>
             )}
             <ErrorAlert error={confirm.error ?? assignSample.error ?? applyAll.error} />

@@ -344,10 +344,92 @@ def parse_dimple_log(text: str) -> dict | None:
     return {"r_work": float(r_work), "r_free": float(r_free)}
 
 
+CELLS_SCHEMA = "https://github.com/ndevenish/quickening/schemas/quicken-screen-cells.v1.schema.json"
+
+
+def count_ranges(text: str) -> int:
+    """How many image numbers quicken's output.selected lists: inclusive
+    ranges (`12`, `15-20`), one per line; `path:` lines name files."""
+    n = 0
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.endswith(":"):
+            continue
+        first, _, last = line.partition("-")
+        n += int(last or first) - int(first) + 1
+    return n
+
+
+def _cells_summary(path: Path) -> tuple[dict | None, str | None]:
+    """The parts of quicken's output.cells pal keeps, or why it can't be read."""
+    if not path.is_file():
+        return None, None
+    data = json.loads(path.read_text())
+    if data.get("$schema") != CELLS_SCHEMA or data.get("schema_version") != 1:
+        return None, (
+            f"{path.name}: unknown format {data.get('$schema')!r} "
+            f"version {data.get('schema_version')!r}"
+        )
+    candidates = data.get("candidates") or []
+    return {
+        "status": data["status"],
+        "summary": data["summary"],
+        "warnings": [w["message"] for w in data.get("warnings", [])],
+        "frames": data.get("frames"),
+        "best": data.get("best"),
+        "runner_up": data.get("runner_up"),
+        "ln_bayes_factor": data.get("ln_bayes_factor"),
+        "ln_bayes_factor_bootstrap_5pct": data.get("ln_bayes_factor_bootstrap_5pct"),
+        "candidates": [
+            {
+                "name": c["name"],
+                "posterior": c["posterior"],
+                "ln_lr": c["ln_lr"],
+                "implied_unit_cell": c["implied_unit_cell"],
+            }
+            for c in candidates
+            if not c["decoy"]
+        ],
+        "decoy_ln_lr": next((c["ln_lr"] for c in candidates if c["decoy"]), None),
+    }, None
+
+
+def screen_stats(workdir: Path) -> dict[str, Any]:
+    """A quicken characterise job's results: the hits `select` passed, and
+    the cell decision if it made one. The per-frame table (screen.json) stays
+    in the workdir; for now only its length is read."""
+    # TODO: summarise the per-frame table (quicken-screen-table.v1) for plots
+    table = workdir / "screen.json"
+    frames = len(json.loads(table.read_text())) if table.is_file() else None
+    hits = count_ranges((workdir / "hits.txt").read_text())
+    version = workdir / "quicken_version.txt"
+    cells, error = _cells_summary(workdir / "cells.json")
+    stats: dict[str, Any] = {
+        "quicken_version": version.read_text().strip() if version.is_file() else None,
+        "frames": frames,
+        "hits": hits,
+        "hit_rate": hits / frames if frames else None,
+        "table": table.name if table.is_file() else None,
+        "cells": cells,
+    }
+    if error:
+        stats["cells_error"] = error
+    return stats
+
+
 def collect_results(config: Config, db: Database, job: dict) -> tuple[bool, str | None]:
     """Read a finished job's outputs into the database. Returns (ok, message)."""
     workdir = Path(job["workdir"])
     stage = job["stage"]
+    if stage == "characterise" and (workdir / "hits.txt").is_file():
+        stats = screen_stats(workdir)
+        db.update_job(job["id"], stats=stats)
+        if stats.get("cells_error"):
+            return False, stats["cells_error"]
+        wanted = (job.get("inputs") or {}).get("context", {}).get("candidates")
+        if wanted and stats["cells"] is None:
+            return False, "cells.json missing"
+        return True, None
     if stage in ("characterise", "integrate"):
         stats_file = workdir / "pal_stats.json"
         if not stats_file.is_file():

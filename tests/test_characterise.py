@@ -1,19 +1,22 @@
 import importlib.util
+import json
 from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import FakeBackend
+from conftest import QUICKEN_DATA, FakeBackend, quicken_cells
 from fastapi.testclient import TestClient
 from test_scheduler import run_until_idle, setup
 
 from pal.config import Config
 from pal.fold import fold_groups
-from pal.jobs import render_script
+from pal.jobs import count_ranges, render_script, screen_stats
 from pal.pipeline import plan_characterise, plan_integrate, suggest_sample
 from pal.web.app import create_app
 
-ENABLED = {"characterise": {"enabled": True}}
+ENABLED = {"characterise": {"enabled": True, "samples": ["cld", "ctxm"]}}
+# The DIALS approach (subset, then dials.ssx_index against each candidate)
+DIALS = {"approaches": {"characterise": {"current": "default-v1"}}}
 
 
 def _stats(rates: dict[str, int], n_hits: int = 100, no_cell=None) -> dict:
@@ -34,52 +37,179 @@ def test_disabled_by_default(factory, db, clock):
     assert backend.submitted == []
 
 
-def test_runs_once_for_ready_runs_without_a_sample(factory, db, clock):
+def test_runs_once_on_every_ready_run(factory, db, clock):
     config, scheduler, backend = setup(factory, db, clock, [1, 2], updates=ENABLED)
     db.annotate([2], {"sample": "ctxm"})
     run_until_idle(scheduler)
     assert [(j["stage"], j["target"]) for j in backend.submitted] == [
-        ("characterise", "run:1")
+        ("characterise", "run:1"),
+        ("characterise", "run:2"),
     ]
-    job = db.jobs(stage="characterise")[0]
-    assert job["state"] == "done"
-    suggestion = suggest_sample(config, job["stats"])
+    jobs = {j["target"]: j for j in db.jobs(stage="characterise")}
+    assert all(j["state"] == "done" for j in jobs.values())
+    # Run 1 had no sample, so it got a cell decision; run 2 only a screen
+    assert jobs["run:1"]["inputs"]["cells"] is True
+    assert jobs["run:2"]["inputs"]["cells"] is False
+    assert jobs["run:2"]["stats"]["cells"] is None
+    assert jobs["run:2"]["stats"]["hits"] == 5
+    suggestion = suggest_sample(config, jobs["run:1"]["stats"])
     assert suggestion is not None and suggestion.sample == "cld"
+    assert suggest_sample(config, jobs["run:2"]["stats"]) is None
 
     run_until_idle(scheduler)
-    assert len(backend.submitted) == 1  # not repeated
+    assert len(backend.submitted) == 2  # not repeated
 
     # Assigning the sample and confirming integrates as usual
     db.annotate([1], {"sample": "cld"})
     db.confirm([1], "test")
     run_until_idle(scheduler)
-    assert [j["stage"] for j in backend.submitted] == ["characterise", "integrate"]
+    assert [j["stage"] for j in backend.submitted] == [
+        "characterise",
+        "characterise",
+        "integrate",
+    ]
 
 
-def test_queued_job_cancelled_once_sample_assigned(factory, db, clock):
+def test_queued_job_keeps_its_cell_decision_once_sample_assigned(factory, db, clock):
     config, scheduler, backend = setup(factory, db, clock, [1], updates=ENABLED)
     assert scheduler.auto_create() == 1
     db.annotate([1], {"sample": "cld"})
-    scheduler.submit_queued()
+    assert scheduler.submit_queued() == 1
     job = db.jobs(stage="characterise")[0]
-    assert job["state"] == "cancelled"
-    assert backend.submitted == []
+    assert job["state"] == "submitted" and job["inputs"]["cells"] is True
+    script = (Path(job["workdir"]) / "run.sh").read_text()
+    assert "output.cells=cells.json" in script
 
 
-def test_queued_job_cancelled_while_held_back_by_a_limit(factory, db, clock):
+def test_no_cell_decision_without_characterise_samples(factory, db, clock):
+    config, scheduler, backend = setup(
+        factory, db, clock, [1], updates={"characterise": {"enabled": True}}
+    )
+    plan = plan_characterise(config, db, 1)
+    assert plan.inputs == {"cells": True} and plan.context["candidates"] == []
+    script = render_script(config, plan)
+    assert "cell.candidate" not in script and "output.cells" not in script
+    run_until_idle(scheduler)
+    job = db.jobs(stage="characterise")[0]
+    assert job["state"] == "done" and job["stats"]["cells"] is None
+
+
+def test_quicken_script(factory, db, clock):
+    mask = factory.root / "test.mask"
+    mask.write_bytes(b"mask")
+    factory.data["mask"] = {"1-": str(mask)}
+    factory.data["software"] = {"quicken": "bin/quicken"}
     config, scheduler, backend = setup(
         factory,
         db,
         clock,
-        [1, 2, 3],
-        updates={"characterise": {"enabled": True, "max_per_group": 2}},
+        [1],
+        updates={"characterise": {"enabled": True, "samples": ["ctxm", "cld"]}},
     )
-    scheduler.auto_create()
-    assert scheduler.submit_queued() == 2
-    db.annotate([3], {"sample": "cld"})
-    scheduler.submit_queued()
-    job = db.jobs(stage="characterise", target="run:3")[0]
-    assert job["state"] == "cancelled"
+    plan = plan_characterise(config, db, 1)
+    assert plan.approach_name == "quicken-v1"
+    script = render_script(config, plan)
+    quicken = factory.root / "bin" / "quicken"
+    assert f'"{quicken}" --version > quicken_version.txt' in script
+    assert f'"{quicken}" screen \\\n' in script
+    assert plan.context["nxs_file"] and f'"{plan.context["nxs_file"]}"' in script
+    assert f'spotfinder.lookup.mask="{mask}"' in script
+    assert 'cell.candidate="ctxm: 44.9 45.4 117.6 90.0 90.0 90.0 P212121"' in script
+    assert 'cell.candidate="cld: 52.6 53.1 55.2 107.2 98.4 110.1 P1"' in script
+    assert 'select="n_spots >= 30"' in script
+    assert "output.cells=cells.json" in script
+    # No nproc from pal: the batch system's allocation, or quicken's default
+    assert "_CONDOR_JOB_AD" in script
+    assert '${NPROC:+--nproc "$NPROC"}' in script
+
+
+def test_count_ranges():
+    assert count_ranges("1-24\n26\n28-31\n") == 24 + 1 + 4
+    assert count_ranges("") == 0
+    assert count_ranges("a.nxs:\n1-2\nb.nxs:\n5\n") == 3
+
+
+def test_screen_stats(tmp_path):
+    for name in ("screen.json", "hits.txt"):
+        (tmp_path / name).write_text((QUICKEN_DATA / name).read_text())
+    (tmp_path / "cells.json").write_text((QUICKEN_DATA / "cells.json").read_text())
+    stats = screen_stats(tmp_path)
+    assert (stats["frames"], stats["hits"], stats["hit_rate"]) == (6, 5, 5 / 6)
+    cells = stats["cells"]
+    assert cells["status"] == "decisive" and cells["best"] == "TDO_31"
+    assert [c["name"] for c in cells["candidates"]] == ["TDO_21", "TDO_31"]
+    assert cells["decoy_ln_lr"] == pytest.approx(305.92, abs=0.01)
+    assert cells["warnings"] and "decoy" in cells["warnings"][0]
+
+    data = json.loads((tmp_path / "cells.json").read_text())
+    data["schema_version"] = 2
+    (tmp_path / "cells.json").write_text(json.dumps(data))
+    stats = screen_stats(tmp_path)
+    assert stats["cells"] is None and "unknown format" in stats["cells_error"]
+
+
+@pytest.mark.parametrize(
+    ("status", "best", "verdict", "sample"),
+    [
+        ("decisive", "cld", "suggested", "cld"),
+        ("decisive", "gone", "none", None),  # no longer a sample
+        ("not_decisive", "cld", "uncertain", None),
+        ("no_fit", "cld", "none", None),
+        ("too_few_frames", None, "none", None),
+        ("no_spots", None, "no_hits", None),
+    ],
+)
+def test_suggest_from_cells(factory, tmp_path, status, best, verdict, sample):
+    config = factory.load()
+    for name in ("screen.json", "hits.txt"):
+        (tmp_path / name).write_text((QUICKEN_DATA / name).read_text())
+    cells = quicken_cells(best="cld", status=status)
+    cells["best"] = best
+    (tmp_path / "cells.json").write_text(json.dumps(cells))
+    suggestion = suggest_sample(config, screen_stats(tmp_path))
+    assert suggestion is not None
+    assert (suggestion.verdict, suggestion.sample) == (verdict, sample)
+    assert suggestion.summary.startswith("5 hits in 6 frames; ")
+    assert suggestion.rates[0] == ("cld", 1.0)
+
+
+def test_unreadable_cells_fail_the_job(factory, db, clock):
+    cells = quicken_cells()
+    cells["$schema"] = "something else"
+    backend = FakeBackend(cells=cells)
+    config, scheduler, backend = setup(
+        factory, db, clock, [1], backend=backend, updates=ENABLED
+    )
+    run_until_idle(scheduler)
+    job = db.jobs(stage="characterise")[0]
+    assert job["state"] == "failed" and "unknown format" in job["message"]
+
+
+def test_cells_fixture_matches_quickens_schema():
+    """The fixture has every field quicken's schema requires, as far as pal
+    reads them. Skipped without a quickening checkout beside this one."""
+    schema_path = (
+        Path(__file__).parents[2]
+        / "quickening"
+        / "schemas"
+        / "quicken-screen-cells.v1.schema.json"
+    )
+    if not schema_path.is_file():
+        pytest.skip("no ../quickening checkout")
+    schema = json.loads(schema_path.read_text())
+    data = json.loads((QUICKEN_DATA / "cells.json").read_text())
+    assert data["$schema"] == schema["$id"]
+    assert set(schema.get("required", [])) <= set(data)
+    fit = schema["$defs"]["CandidateFit"]["required"]
+    assert all(set(fit) <= set(c) for c in data["candidates"])
+    statuses = {s["const"] for s in schema["$defs"]["Status"]["oneOf"]}
+    assert statuses == {
+        "decisive",
+        "not_decisive",
+        "no_fit",
+        "too_few_frames",
+        "no_spots",
+    }
 
 
 def test_cancelled_job_is_not_recreated(factory, db, clock):
@@ -104,7 +234,7 @@ def test_plan_and_script(factory, db, clock):
         db,
         clock,
         [1],
-        updates={"characterise": {"enabled": True, "samples": ["ctxm"]}},
+        updates={"characterise": {"enabled": True, "samples": ["ctxm"]}, **DIALS},
     )
     plan = plan_characterise(config, db, 1)
     assert [c["key"] for c in plan.context["candidates"]] == ["ctxm"]
@@ -129,7 +259,9 @@ def test_plan_and_script(factory, db, clock):
 
 
 def test_spotfinding_phil(factory, db, clock):
-    config, scheduler, backend = setup(factory, db, clock, [1], updates=ENABLED)
+    config, scheduler, backend = setup(
+        factory, db, clock, [1], updates={**ENABLED, **DIALS}
+    )
     default = render_script(config, plan_characterise(config, db, 1))
     assert "spotfinding.phil" not in default
 
@@ -162,12 +294,17 @@ def test_spotfinding_phil(factory, db, clock):
 
 def test_candidates_change_hash_not_integrate(factory, db, clock):
     config, scheduler, backend = setup(factory, db, clock, [1], updates=ENABLED)
-    db.annotate([1], {"sample": "cld"})
     before = plan_characterise(config, db, 1).input_hash
+    db.annotate([1], {"sample": "cld"})
+    assert plan_characterise(config, db, 1).input_hash != before  # no cells now
+    assert plan_characterise(config, db, 1, cells=True).input_hash == before
     integrate_before = plan_integrate(config, db, 1).input_hash
     factory.write(characterise={"enabled": True, "samples": ["cld"]})
     config = factory.load()
-    assert plan_characterise(config, db, 1).input_hash != before
+    assert plan_characterise(config, db, 1, cells=True).input_hash != before
+    factory.write(characterise={"enabled": True, "samples": ["cld", "ctxm"]})
+    config = factory.load()
+    assert plan_characterise(config, db, 1, cells=True).input_hash == before
     assert plan_integrate(config, db, 1).input_hash == integrate_before
 
 
@@ -224,7 +361,7 @@ def test_pending_page_suggests_and_applies(factory, clock):
         items = client.get("/api/pending").json()["items"]
         suggestion = items[0]["suggestion"]
         assert suggestion["verdict"] == "suggested" and suggestion["sample"] == "cld"
-        assert suggestion["rates"][0] == {"sample": "cld", "fraction": 0.6}
+        assert suggestion["rates"][0] == {"sample": "cld", "fraction": 1.0}
         run = client.get("/api/runs/1").json()
         assert run["characterise_enabled"] and run["suggestion"]["sample"] == "cld"
 
@@ -232,6 +369,10 @@ def test_pending_page_suggests_and_applies(factory, clock):
         assert response.json()["applied"] == {"cld": [1]}
         assert (engine.db.run(1) or {}).get("sample") == "cld"
         assert engine.db.annotation_log(1)[0]["who"] == "tester"
+        # A run with a sample shows no suggestion, though its result stays
+        assert client.get("/api/runs/1").json()["suggestion"] is None
+        engine.db.annotate([1], {"sample": None})
+        assert client.get("/api/runs/1").json()["suggestion"]["sample"] == "cld"
         jobs = client.get("/api/jobs?stage=characterise").json()
         assert jobs and all(j["stage"] == "characterise" for j in jobs)
 

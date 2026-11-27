@@ -66,10 +66,20 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   the Pending page with their resolved parameters; a run whose sample,
   geometry or mask can't be resolved cannot be confirmed.
 - **Characterise (optional).** With `characterise.enabled`, each ready run
-  that has no sample yet is indexed once on a subset of `max_images` images
-  against each candidate sample (`characterise.samples`, default all), and
-  without a cell. The Pending page then suggests a sample, or flags the run as
-  possibly mixed when two candidates both index well, or says that none fit.
+  is characterised once. The built-in approach `quicken-v1` runs
+  `quicken screen` (`software.quicken`, from ../quickening) on every frame:
+  its hits (frames passing the approach's `select`, by default
+  `n_spots >= 30`) give the run's hit rate, and its per-frame table stays in
+  the job's directory. A run that has no sample when its job is made also
+  gets a cell decision between the candidate samples
+  (`characterise.samples`; unset means no cell decision, as quicken decides
+  between a few cells only). A sample assigned while the job waits doesn't
+  change it; its cell result is just not shown while the run has a sample.
+  The Pending page then suggests the sample quicken found decisive, or says
+  it wasn't decisive (with the top two), or that none fit. The older DIALS
+  approach `default-v1` (a subset of `max_images` images indexed against each
+  candidate and without a cell; possibly mixed when two candidates both index
+  well) can still be chosen as `approaches.characterise.current`.
   A suggestion only fills in the sample (one click, or "use the suggested
   sample" for all); a person still confirms. Characterise results are advice,
   so they are never stale and never block anything. At most
@@ -178,7 +188,7 @@ All can be switched off; processing never depends on them.
 
 | Part | Config | What it does |
 | --- | --- | --- |
-| Characterise | `characterise.enabled` | Suggest the sample for runs with none, by indexing a subset against each candidate |
+| Characterise | `characterise.enabled` | Screen every run with quicken (hit rate), and suggest the sample for runs with none from their cell |
 | Results files | `visit.hitfind_results` | Each integrate job writes `pia.json` / `index.json` (ssx-live's format) |
 | DCServer + Expeye API | `features.dcserver_api` | `/dcserver/...` and `/expeye/samples` so ssx-live reads runs, samples and results from pal, and its sample picker writes pal annotations |
 | RabbitMQ | `features.rabbitmq.enabled` | Publishes collection, PIA and index messages for live ssx-live updates |

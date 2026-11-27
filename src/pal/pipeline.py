@@ -359,11 +359,16 @@ def _run_data(
 # Characterise
 
 
-def plan_characterise(config: Config, db: Database, run: int) -> Plan:
-    """Index a subset of a run against each candidate sample.
+def plan_characterise(
+    config: Config, db: Database, run: int, cells: bool | None = None
+) -> Plan:
+    """Screen a run and, with `cells`, decide between the candidate samples'
+    cells. `cells` defaults to whether the run has no sample now; a job keeps
+    the choice it was made with (`inputs["cells"]`), so a sample assigned
+    while it waits doesn't change it, and its cell result is then ignored.
 
-    Doesn't depend on the run's annotations, so it can run before anyone has
-    said which sample it is."""
+    Doesn't depend on the run's annotations otherwise, so it can run before
+    anyone has said which sample it is."""
     problems: list[str] = []
     row = db.run(run)
     if row is None:
@@ -371,9 +376,9 @@ def plan_characterise(config: Config, db: Database, run: int) -> Plan:
     if row["ready_at"] is None:
         problems.append("data not ready")
     settings = config.characterise
-    candidates = config.characterise_candidates()
-    if not candidates and not settings.index_without_cell:
-        problems.append("no candidate samples")
+    if cells is None:
+        cells = not row.get("sample")
+    candidates = config.characterise_candidates() if cells else []
     data = _run_data(config, db, run, problems)
     if problems:
         raise Unresolvable(problems)
@@ -386,6 +391,8 @@ def plan_characterise(config: Config, db: Database, run: int) -> Plan:
         **data.context,
         "max_images": settings.max_images,
         "index_without_cell": settings.index_without_cell,
+        "quicken": config.quicken_command(),
+        "nproc": None,
         **_software_context(config),
     }
     hash_inputs: dict[str, Any] = {
@@ -397,7 +404,13 @@ def plan_characterise(config: Config, db: Database, run: int) -> Plan:
         **data.hash_inputs,
     }
     return Plan(
-        "characterise", run_target(run), approach_name, approach, context, hash_inputs
+        "characterise",
+        run_target(run),
+        approach_name,
+        approach,
+        context,
+        hash_inputs,
+        inputs={"cells": cells},
     )
 
 
@@ -406,13 +419,21 @@ class Suggestion:
     """What a characterise result says about a run's sample."""
 
     sample: str | None  # the suggested sample, if there is a clear one
-    verdict: str  # suggested | mixed | none | no_hits
+    verdict: str  # suggested | uncertain | mixed | none | no_hits
     summary: str
-    rates: list[tuple[str, float]]  # (sample, indexed fraction of hits), best first
+    # (sample, score), best first: the posterior probability from quicken,
+    # or the indexed fraction of hits from DIALS
+    rates: list[tuple[str, float]]
 
 
 def suggest_sample(config: Config, stats: dict | None) -> Suggestion | None:
-    if not stats or "candidates" not in stats:
+    """What a characterise job's stats say about its run's sample; None if
+    it decided nothing. Callers ignore it for a run that has a sample."""
+    if not stats:
+        return None
+    if "cells" in stats:
+        return _suggest_from_cells(config, stats)
+    if "candidates" not in stats:
         return None
     settings = config.characterise
     n_hits = stats.get("n_hits") or 0
@@ -446,6 +467,28 @@ def suggest_sample(config: Config, stats: dict | None) -> Suggestion | None:
         ):
             return Suggestion(None, "mixed", summary + cell_note, rates)
     return Suggestion(best_key, "suggested", summary, rates)
+
+
+def _suggest_from_cells(config: Config, stats: dict) -> Suggestion | None:
+    """From quicken's cell decision (jobs.screen_stats)."""
+    cells = stats.get("cells")
+    if not cells:
+        return None  # screened without candidates
+    hits = stats.get("hits") or 0
+    summary = f"{hits} hits in {stats.get('frames') or 0} frames; {cells['summary']}"
+    rates = sorted(
+        ((c["name"], c.get("posterior") or 0.0) for c in cells.get("candidates", [])),
+        key=lambda kv: -kv[1],
+    )
+    status = cells["status"]
+    best = cells.get("best")
+    if status == "decisive" and best in config.samples:
+        return Suggestion(best, "suggested", summary, rates)
+    if status == "not_decisive":
+        return Suggestion(None, "uncertain", summary, rates)
+    if not hits or status == "no_spots":
+        return Suggestion(None, "no_hits", summary, rates)
+    return Suggestion(None, "none", summary, rates)
 
 
 def current_done(db: Database, plan: Plan) -> dict | None:
@@ -625,10 +668,17 @@ def current_products(config: Config, db: Database) -> list[tuple[str, str]]:
     return out
 
 
-def plan_for_target(config: Config, db: Database, stage: str, target: str) -> Plan:
+def plan_for_target(
+    config: Config,
+    db: Database,
+    stage: str,
+    target: str,
+    cells: bool | None = None,
+) -> Plan:
+    """`cells`: for characterise, see plan_characterise."""
     kind, name = parse_target(target)
     if stage == "characterise" and kind == "run":
-        return plan_characterise(config, db, int(name))
+        return plan_characterise(config, db, int(name), cells)
     if stage == "integrate" and kind == "run":
         return plan_integrate(config, db, int(name))
     if stage == "reduce" and kind == "dataset":

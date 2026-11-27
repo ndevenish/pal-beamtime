@@ -119,6 +119,35 @@ def clock() -> Clock:
     return Clock()
 
 
+QUICKEN_DATA = Path(__file__).parent / "data" / "quicken"
+
+
+def quicken_cells(
+    best: str = "cld", runner_up: str = "ctxm", status: str = "decisive"
+) -> dict:
+    """A real cells.json (quicken screen on PAL run 340, TDO_31 decisive over
+    TDO_21), with its candidates renamed to `best` and `runner_up`."""
+    data = json.loads((QUICKEN_DATA / "cells.json").read_text())
+    names = {"TDO_31": best, "TDO_21": runner_up}
+    for c in data["candidates"]:
+        c["name"] = names.get(c["name"], c["name"])
+    data["best"], data["runner_up"] = best, runner_up
+    data["status"] = status
+    data["summary"] = f"{best}: {status}"
+    return data
+
+
+def write_quicken_outputs(workdir: Path, cells: dict | None = None) -> None:
+    """What the quicken-v1 characterise script leaves: the table and hits,
+    and cells.json if it was given candidates."""
+    for name in ("screen.json", "hits.txt"):
+        (workdir / name).write_text((QUICKEN_DATA / name).read_text())
+    (workdir / "quicken_version.txt").write_text("quicken 0.1.0\n")
+    context = json.loads((workdir / "job.json").read_text())["context"]
+    if context["candidates"]:
+        (workdir / "cells.json").write_text(json.dumps(cells or quicken_cells()))
+
+
 class FakeBackend:
     """Completes jobs immediately by writing plausible output files."""
 
@@ -128,7 +157,9 @@ class FakeBackend:
         self,
         fail_targets: set[str] | None = None,
         characterise_stats: dict | None = None,
+        cells: dict | None = None,
     ):
+        self.cells = cells
         self.submitted: list[dict] = []
         self.fail_targets = fail_targets or set()
         self.characterise_stats = characterise_stats or {
@@ -147,7 +178,9 @@ class FakeBackend:
         if job["target"] in self.fail_targets:
             (workdir / EXIT_FILE).write_text("1")
             return f"fake-{job['id']}"
-        if job["stage"] == "characterise":
+        if job["stage"] == "characterise" and job["approach"] == "quicken-v1":
+            write_quicken_outputs(workdir, self.cells)
+        elif job["stage"] == "characterise":
             (workdir / "pal_stats.json").write_text(json.dumps(self.characterise_stats))
         elif job["stage"] == "integrate":
             (workdir / "pal_stats.json").write_text(

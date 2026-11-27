@@ -44,6 +44,20 @@ it, copy the submodule's files across. After each `git pull`, run
 isn't possible on site, build it elsewhere and copy `src/pal/web/dist/` across:
 nothing at runtime needs Node.
 
+Characterise runs `quicken screen` (../quickening). Build it there
+(`pixi run build`, which links HDF5 statically for RHEL 7), then copy the
+binary somewhere it won't change, named by its commit, and point
+`software.quicken` at the copy:
+
+```sh
+cd ../quickening && pixi run build
+mkdir -p ../bin && cp target/release/quicken ../bin/quicken-$(git rev-parse --short HEAD)
+```
+
+`target/release/quicken` itself is replaced by every build, including under
+running jobs. Each characterise job records the version it ran
+(`quicken_version.txt`, and the job's stats).
+
 Keep `pal.yaml` in git and the SQLite database on local disk (not NFS/GPFS).
 Run the server in tmux or under supervisord:
 
