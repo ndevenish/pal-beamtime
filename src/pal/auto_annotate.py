@@ -4,7 +4,7 @@ Annotating an open range of runs ("156-") applies the annotations (sample,
 chip, tags, notes) to the runs seen so far from 156 on, and also to each run
 from 156 on first seen after that. It stops by itself once runs stop
 arriving: when nothing new has appeared for longer than the latest gap between
-arrivals plus the average gap. Runs often arrive in bursts (a transfer brings
+arrivals plus the median gap. Runs often arrive in bursts (a transfer brings
 many at once), so arrivals are counted per burst, not per run: runs first seen
 within BURST_GAP of the previous one belong to its burst, and gaps are measured
 between burst starts.
@@ -13,6 +13,7 @@ between burst starts.
 from __future__ import annotations
 
 import logging
+import statistics
 from dataclasses import dataclass
 
 from .db import Database
@@ -21,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 # Runs first seen within this of the one before are one arrival
 BURST_GAP = 120.0
-# Average over this many of the latest gaps between bursts
+# The median of this many of the latest gaps between bursts
 N_GAPS = 10
 # Never expire sooner than this after the latest arrival
 MIN_PERIOD = 10 * 60.0
@@ -45,7 +46,7 @@ class Expiry:
     last_arrival: float | None  # newest first_seen of any run
     since: float  # what the period counts from: last arrival, or when set if later
     latest_gap: float | None  # between the last two bursts
-    mean_gap: float | None  # over the last N_GAPS
+    median_gap: float | None  # over the last N_GAPS
     period: float
     deadline: float
 
@@ -56,15 +57,15 @@ def expiry(first_seen: list[float], created_at: float) -> Expiry:
     starts = bursts(first_seen)
     gaps = [b - a for a, b in zip(starts, starts[1:], strict=False)][-N_GAPS:]
     latest = gaps[-1] if gaps else None
-    mean = sum(gaps) / len(gaps) if gaps else None
+    median = statistics.median(gaps) if gaps else None
     period = (
-        max(MIN_PERIOD, latest + mean)
-        if latest is not None and mean is not None
+        max(MIN_PERIOD, latest + median)
+        if latest is not None and median is not None
         else DEFAULT_PERIOD
     )
     last = max(first_seen) if first_seen else None
     since = max(created_at, last) if last is not None else created_at
-    return Expiry(last, since, latest, mean, period, since + period)
+    return Expiry(last, since, latest, median, period, since + period)
 
 
 def rule_expiry(db: Database, rule: dict) -> Expiry:

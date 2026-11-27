@@ -59,7 +59,7 @@ export function AutoAnnotationBanner() {
         <br />
         Stops at {fmtTime(expiry.deadline)} unless more runs arrive
         {expiry.latest_gap != null
-          ? ` (${minutes(expiry.period)} after the latest: its gap of ${minutes(expiry.latest_gap)} + the average ${minutes(expiry.mean_gap)})`
+          ? ` (${minutes(expiry.period)} after the latest: its gap of ${minutes(expiry.latest_gap)} + the median ${minutes(expiry.median_gap)})`
           : ` (${minutes(expiry.period)}: too few arrivals yet to measure the gap)`}
         .
       </Alert>

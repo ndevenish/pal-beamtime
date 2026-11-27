@@ -31,14 +31,14 @@ def test_bursts_group_runs_arriving_together():
     assert bursts([0, BURST_GAP + 1]) == [0, BURST_GAP + 1]
 
 
-def test_expiry_is_latest_gap_plus_mean_gap():
+def test_expiry_is_latest_gap_plus_median_gap():
     # Bursts 10 min apart, then one that took 20 min
     times = _burst(0) + _burst(10 * MIN) + _burst(20 * MIN) + _burst(40 * MIN)
     e = expiry(times, created_at=0)
     assert e.latest_gap == 20 * MIN
-    assert e.mean_gap == pytest.approx((10 + 10 + 20) / 3 * MIN)
+    assert e.median_gap == 10 * MIN
     assert e.last_arrival == max(times)
-    assert e.deadline == pytest.approx(max(times) + (40 / 3 + 20) * MIN)
+    assert e.deadline == pytest.approx(max(times) + (10 + 20) * MIN)
 
 
 def test_expiry_floor_default_and_counting_from_when_set():
@@ -83,7 +83,7 @@ def test_applies_to_new_runs_until_they_stop(tmp_path):
     # Applied once
     assert auto_annotate.step(db, 31 * MIN) == []
 
-    # The 30-min arrival pushed the deadline to 30 + 10 (latest) + 10 (mean)
+    # The 30-min arrival pushed the deadline to 30 + 10 (latest) + 10 (median)
     assert auto_annotate.step(db, 49 * MIN) == []
     assert db.auto_annotation() is not None
     assert auto_annotate.step(db, 51 * MIN) == []

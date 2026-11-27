@@ -1086,10 +1086,10 @@ export interface components {
        */
       latest_gap: number | null;
       /**
-       * Mean Gap
-       * @description s, mean over the recent bursts
+       * Median Gap
+       * @description s, median over the recent bursts
        */
-      mean_gap: number | null;
+      median_gap: number | null;
       /**
        * Period
        * @description s without new runs before it stops

@@ -424,7 +424,7 @@ class AutoAnnotationOut(Model):
 class AutoExpiryOut(Model):
     last_arrival: float | None
     latest_gap: float | None = Field(description="s between the last two bursts")
-    mean_gap: float | None = Field(description="s, mean over the recent bursts")
+    median_gap: float | None = Field(description="s, median over the recent bursts")
     period: float = Field(description="s without new runs before it stops")
     deadline: float
 
@@ -1148,7 +1148,7 @@ def build_router(engine: Engine) -> APIRouter:
             expiry=AutoExpiryOut(
                 last_arrival=e.last_arrival,
                 latest_gap=e.latest_gap,
-                mean_gap=e.mean_gap,
+                median_gap=e.median_gap,
                 period=e.period,
                 deadline=e.deadline,
             ),
