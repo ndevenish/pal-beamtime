@@ -1293,6 +1293,11 @@ export interface components {
        * @constant
        */
       image_depth: 16;
+      /**
+       * Mask
+       * @description the run's assigned mask, whose pixels frames are served as masked
+       */
+      mask: string | null;
       /** Panel Distance Mm */
       panel_distance_mm: number;
       /** Panel Size Fast Slow */

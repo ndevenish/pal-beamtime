@@ -54,6 +54,7 @@ from ..db import ACTIVE_STATES
 from ..images import (
     TRUSTED_MAX,
     ImageError,
+    apply_mask,
     energy_kev,
     frame_count,
     indexed_frames,
@@ -295,6 +296,9 @@ class ImageMetadata(Model):
     wavelength: float | None
     distance_source: str
     beam_center_source: str
+    mask: str | None = Field(
+        description="the run's assigned mask, whose pixels frames are served as masked"
+    )
 
 
 class PendingItem(Model):
@@ -994,6 +998,7 @@ def build_router(engine: Engine) -> APIRouter:
             wavelength=g.wavelength,
             distance_source=g.distance_source,
             beam_center_source=g.beam_centre_source,
+            mask=str(m) if (m := engine.config.mask_for(run)) else None,
         )
 
     @api.get(
@@ -1007,6 +1012,8 @@ def build_router(engine: Engine) -> APIRouter:
         path = image_file(run)
         try:
             pixels = read_frame(path, frame)
+            # Above the trusted range, so diffrant shows them as masked
+            apply_mask(engine.config, run, pixels)
         except ImageError as e:
             raise HTTPException(e.status, str(e)) from e
         body = pixels.tobytes()

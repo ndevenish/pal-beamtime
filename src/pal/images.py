@@ -12,9 +12,11 @@ wavelength is always the h5's, per frame.
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import math
+import pickle
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -37,6 +39,9 @@ logger = logging.getLogger(__name__)
 HC = 12.398419843320026
 # dxtbx's highest trusted count for these files (see rayonix2nxs); 65535 is saturated
 TRUSTED_MAX = 65534
+# What masked pixels are served as: above TRUSTED_MAX, so diffrant draws them as
+# masked (red with "Show mask") and leaves them out of its histogram
+MASKED = 65535
 
 
 class ImageError(Exception):
@@ -205,6 +210,77 @@ def read_frame(path: Path, frame: int) -> np.ndarray:
         except OSError as e:
             raise ImageError(f"Can't read frame {frame}: {e}", 409) from e
     return np.ascontiguousarray(pixels, dtype="<u2")
+
+
+class _Flex:
+    """Stands in for scitbx's flex.bool and flex.grid when unpickling a mask."""
+
+    def __init__(self, *args: object) -> None:
+        self.args = args
+        self.state: object = None
+
+    def __setstate__(self, state: object) -> None:
+        self.state = state
+
+
+class _MaskUnpickler(pickle.Unpickler):
+    def find_class(self, module: str, name: str) -> type:
+        if module == "scitbx_array_family_flex_ext" and name in ("bool", "grid"):
+            return type(name, (_Flex,), {})
+        raise pickle.UnpicklingError(f"{module}.{name} isn't part of a mask")
+
+
+@lru_cache(maxsize=8)
+def _read_mask(path: str, mtime_ns: int) -> np.ndarray:
+    with open(path, "rb") as f:
+        panels = _MaskUnpickler(io.BytesIO(f.read())).load()
+    if not isinstance(panels, tuple) or len(panels) != 1:
+        raise ValueError("not a single-panel mask")
+    grid, data = panels[0].state
+    (slow0, fast0), (slow1, fast1), _ = grid.args
+    shape = (slow1 - slow0, fast1 - fast0)
+    # flex.bool pickles as a size header then one b"0"/b"1" per pixel
+    n = shape[0] * shape[1]
+    if not isinstance(data, bytes) or len(data) < n:
+        raise ValueError("pixel data too short")
+    good = np.frombuffer(data[-n:], dtype=np.uint8)
+    if not np.isin(good, (ord("0"), ord("1"))).all():
+        raise ValueError("pixel data isn't a flex.bool")
+    masked = (good == ord("0")).reshape(shape)
+    masked.flags.writeable = False  # shared by the cache
+    return masked
+
+
+def read_mask(path: Path) -> np.ndarray:
+    """A DIALS .mask (a pickled tuple of flex.bool, True = good) as a (slow, fast)
+    array that is True where pixels are masked. Read without cctbx."""
+    try:
+        return _read_mask(str(path), path.stat().st_mtime_ns)
+    except (
+        OSError,
+        pickle.UnpicklingError,
+        ValueError,
+        TypeError,
+        AttributeError,
+    ) as e:
+        raise ImageError(f"Can't read mask {path.name}: {e}", 409) from e
+
+
+def apply_mask(config: Config, run: int, pixels: np.ndarray) -> Path | None:
+    """Set the pixels the run's assigned mask excludes to MASKED, in place.
+    Returns the mask applied, if any."""
+    path = config.mask_for(run)
+    if path is None:
+        return None
+    mask = read_mask(path)
+    if mask.shape != pixels.shape:
+        raise ImageError(
+            f"Mask {path.name} is for {mask.shape[1]}x{mask.shape[0]} images, "
+            f"not {pixels.shape[1]}x{pixels.shape[0]}",
+            409,
+        )
+    pixels[mask] = MASKED
+    return path
 
 
 def energy_kev(wavelength: float | None) -> float | None:

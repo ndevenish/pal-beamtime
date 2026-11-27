@@ -121,6 +121,7 @@ export default function ImageViewer() {
             {m.beam_center_source !== m.distance_source && ` (${m.beam_center_source})`}
           </span>
         )}
+        {m?.mask && <span title={m.mask}>mask {m.mask.split("/").pop()}</span>}
         {lattices.length > 0 && (
           <span title={`From integrate job ${indexed.data?.job_id}`}>
             {lattices

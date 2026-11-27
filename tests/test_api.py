@@ -2,6 +2,8 @@
 
 import json
 import os
+import pickle
+import sys
 import time
 
 import pytest
@@ -574,6 +576,68 @@ def test_image_nexus_disabled(app_client, factory):
     m = client.get("/api/runs/1/images/1/metadata").json()
     assert m["distance_source"] == "file header"
     assert not (factory.root / "visit/raw_data/0000001/0000001.nxs").exists()
+
+
+def _write_mask(path, good, monkeypatch):
+    """A DIALS .mask: a pickled 1-tuple of flex.bool, pickled here through
+    stand-ins for scitbx's classes, as cctbx isn't installed."""
+    import types
+
+    module = types.ModuleType("scitbx_array_family_flex_ext")
+
+    class grid:  # noqa: N801 - scitbx's name
+        def __init__(self, *args):
+            self.args = args
+
+        def __reduce__(self):
+            return (grid, self.args)
+
+    class bool:  # noqa: A001, N801
+        def __init__(self, state=None):
+            self.state = state
+
+        def __reduce__(self):
+            return (bool, (), self.state)
+
+    for cls in (grid, bool):
+        cls.__module__ = module.__name__
+        cls.__qualname__ = cls.__name__
+        setattr(module, cls.__name__, cls)
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    slow, fast = good.shape
+    data = b"\x04\x00\xa4\x1f" + b"".join(b"1" if g else b"0" for g in good.flat)
+    flags = bool((grid((0, 0), (slow, fast), True), data))
+    path.write_bytes(pickle.dumps((flags,), protocol=5))
+
+
+def test_image_mask(app_client, factory, monkeypatch):
+    import numpy as np
+
+    client, engine = app_client
+    good = np.ones((64, 64), dtype=np.bool_)
+    good[:4, :] = False
+    good[10, 20] = False
+    mask = factory.root / "test.mask"
+    _write_mask(mask, good, monkeypatch)
+    plain = np.frombuffer(client.get("/api/runs/1/images/1").content, "<u2")
+    factory.write(mask={"1-": str(mask)})
+    engine.step()
+
+    assert client.get("/api/runs/1/images/1/metadata").json()["mask"] == str(mask)
+    r = client.get("/api/runs/1/images/1")
+    assert r.status_code == 200, r.text
+    pixels = np.frombuffer(r.content, "<u2")
+    masked = ~good.ravel()
+    assert (pixels[masked] == 65535).all()
+    assert np.array_equal(pixels[~masked], plain[~masked])
+
+    # A mask for other images is refused
+    _write_mask(mask, np.ones((32, 32), dtype=np.bool_), monkeypatch)
+    r = client.get("/api/runs/1/images/1")
+    assert r.status_code == 409 and "32x32" in r.text
+    # As is anything but a flex.bool pickle
+    mask.write_bytes(pickle.dumps(os.system, protocol=5))
+    assert client.get("/api/runs/1/images/1").status_code == 409
 
 
 def test_clear_failed_jobs(app_client):
