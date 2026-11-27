@@ -106,6 +106,7 @@ export default function ImageViewer() {
             {m.panel_distance_mm.toFixed(1)} mm ({m.distance_source}) ·{" "}
             {m.wavelength ? `${m.wavelength.toFixed(4)} Å` : "no wavelength"} · beam{" "}
             {m.beam_center[0].toFixed(1)}, {m.beam_center[1].toFixed(1)} px
+            {m.beam_center_source !== m.distance_source && ` (${m.beam_center_source})`}
           </span>
         )}
         {series.data && (

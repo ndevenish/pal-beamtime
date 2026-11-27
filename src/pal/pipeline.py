@@ -230,6 +230,21 @@ def nexus_target(config: Config, db: Database, run: int) -> NexusTarget:
     return target
 
 
+def write_nexus(target: NexusTarget) -> None:
+    """Make the .nxs here, as the integrate job would. Raises RuntimeError."""
+    from . import rayonix2nxs
+
+    argv = [str(target.raw), "-o", str(target.nxs)]
+    if target.distance:
+        argv += ["-d", str(target.distance)]
+    try:
+        # rayonix2nxs writes under a temporary name and renames
+        target.nxs.parent.mkdir(parents=True, exist_ok=True)
+        rayonix2nxs.main(argv)
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        raise RuntimeError(str(e) or type(e).__name__) from e
+
+
 def _run_data(
     config: Config, db: Database, run: int, problems: list[str]
 ) -> RunData | None:

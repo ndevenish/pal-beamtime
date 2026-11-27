@@ -1196,7 +1196,7 @@ export interface components {
     /**
      * ImageMetadata
      * @description A frame's geometry, in the shape diffrant's `ImageMetadata` takes, plus
-     *     where the distance came from.
+     *     where the distance and beam centre came from.
      */
     ImageMetadata: {
       /**
@@ -1204,6 +1204,8 @@ export interface components {
        * @description fast, slow; pixels
        */
       beam_center: [number, number];
+      /** Beam Center Source */
+      beam_center_source: string;
       /** Beam Energy Kev */
       beam_energy_kev: number | null;
       /** Distance Source */

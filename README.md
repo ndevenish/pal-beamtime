@@ -112,10 +112,14 @@ resolution rings. No NeXus file or X forwarding is needed; each frame is sent
 gzipped (about 1.3 MB for 1440×1440), so it works over an ssh tunnel. A run can
 be viewed while it is still arriving.
 
-The rings use the geometry rayonix2nxs writes without a refined reference
-geometry: pixel size from the MarCCD frame header, beam centre from the file's
-pyFAI calibration, distance from `nexus.distance` (else the file header) and
-each frame's wavelength. A `geometry` reference experiment isn't applied.
+The rings use, in order: the run's refined reference geometry (the `geometry`
+table), the measured distance (`nexus.distance`, for the distance only), and
+the run's .nxs. If the integrate job hasn't made the .nxs yet, the server makes
+it, in the same place and the same way, so the job then reuses it. Before a run
+is ready (or with `nexus.enabled: false`) the h5's own values stand in: pixel
+size from the MarCCD frame header, beam centre from the file's pyFAI
+calibration, distance from the file header. The wavelength is each frame's.
+The header line says where the distance and beam centre came from.
 
 ## Editing the config in the UI
 

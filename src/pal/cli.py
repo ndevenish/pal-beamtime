@@ -251,8 +251,7 @@ def nexus(config_path: Path, runs: str, force: bool, dry_run: bool) -> None:
     from nexus.distance, so the job then uses it rather than making its own.
     Needs only the run's files, not a sample or confirmation.
     """
-    from . import rayonix2nxs
-    from .pipeline import Unresolvable, nexus_target
+    from .pipeline import Unresolvable, nexus_target, write_nexus
 
     config, db = _load(config_path)
     failed = 0
@@ -270,14 +269,9 @@ def nexus(config_path: Path, runs: str, force: bool, dry_run: bool) -> None:
         click.echo(f"run {run}: {target.raw} -> {target.nxs} (distance {distance})")
         if dry_run:
             continue
-        argv = [str(target.raw), "-o", str(target.nxs)]
-        if target.distance:
-            argv += ["-d", str(target.distance)]
         try:
-            # rayonix2nxs writes under a temporary name and renames
-            target.nxs.parent.mkdir(parents=True, exist_ok=True)
-            rayonix2nxs.main(argv)
-        except (Exception, SystemExit) as e:  # noqa: BLE001
+            write_nexus(target)
+        except RuntimeError as e:
             click.secho(f"run {run}: failed: {e}", fg="red", err=True)
             failed += 1
     if failed:

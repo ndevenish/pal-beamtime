@@ -1,5 +1,6 @@
 """The JSON API the frontend uses."""
 
+import json
 import time
 
 import pytest
@@ -451,7 +452,10 @@ def test_images(app_client, factory):
     meta = client.get("/api/runs/1/images/2/metadata").json()
     assert meta["panel_size_fast_slow"] == [64, 64]
     assert meta["beam_center"] == [32, 32]  # no pyFAI calibration: image centre
-    assert meta["panel_distance_mm"] == 120 and meta["distance_source"] == "file header"
+    # Made the .nxs where the integrate job would, and read it
+    assert (factory.root / "visit/raw_data/0000001/0000001.nxs").exists()
+    assert meta["panel_distance_mm"] == 120 and meta["distance_source"] == "0000001.nxs"
+    assert meta["beam_center_source"] == "0000001.nxs"
     assert meta["beam_energy_kev"] == pytest.approx(12.3984 / 1.2, rel=1e-4)
     assert meta["trusted_range_max"] == 65534 and meta["image_depth"] == 16
 
@@ -478,10 +482,73 @@ def test_images(app_client, factory):
     assert client.get("/api/runs/3/images").status_code == 409
 
 
-def test_image_distance_from_config(app_client, factory):
+def test_image_geometry_sources(app_client, factory):
     client, engine = app_client
+    from pal.rayonix2nxs import main as rayonix2nxs
+
+    def meta(run=1):
+        r = client.get(f"/api/runs/{run}/images/1/metadata")
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    # An existing .nxs is used as it is
+    raw = factory.root / "visit/raw_data/0000001/0000001.h5"
+    rayonix2nxs(
+        [str(raw), "-o", str(raw.with_suffix(".nxs")), "-d", "130", "-b", "20,21"]
+    )
+    m = meta()
+    assert m["beam_center"] == [20, 21] and m["panel_distance_mm"] == 130
+    assert m["distance_source"] == "0000001.nxs"
+
+    # Not ready: no .nxs is made, the h5's values stand in
+    m = meta(3)
+    assert m["distance_source"] == "file header"
+    assert m["beam_center_source"] == "image centre"
+    assert not (factory.root / "visit/raw_data/0000003/0000003.nxs").exists()
+
+    # The measured distance overrides the .nxs's (here, a new one made with it)
     factory.write(nexus={"distance": {"1-": 147.5}})
     engine.step()
-    meta = client.get("/api/runs/1/images/1/metadata").json()
-    assert meta["panel_distance_mm"] == 147.5
-    assert meta["distance_source"] == "nexus.distance"
+    m = meta()
+    assert m["panel_distance_mm"] == 147.5 and m["distance_source"] == "nexus.distance"
+    assert m["beam_center"] == [32, 32]
+    assert m["beam_center_source"] == "0000001_147.5mm.nxs"
+    assert (factory.root / "visit/raw_data/0000001/0000001_147.5mm.nxs").exists()
+    m = meta(3)
+    assert m["panel_distance_mm"] == 147.5 and m["beam_center"] == [32, 32]
+
+    # A refined geometry overrides both
+    expt = factory.root / "refined.expt"
+    panel = {
+        "fast_axis": [1, 0, 0],
+        "slow_axis": [0, -1, 0],
+        "origin": [-10, 12, -100],
+        "pixel_size": [0.5, 0.5],
+        "image_size": [64, 64],
+    }
+    expt.write_text(
+        json.dumps(
+            {"detector": [{"panels": [panel]}], "beam": [{"direction": [0, 0, 1]}]}
+        )
+    )
+    factory.write(geometry={"1-": str(expt)})
+    engine.step()
+    m = meta()
+    assert m["panel_distance_mm"] == pytest.approx(100)
+    assert m["beam_center"] == pytest.approx([20, 24]) and m["pixel_size"] == 0.5
+    assert m["distance_source"] == m["beam_center_source"] == "refined refined.expt"
+
+    # ...but must match the images
+    panel["image_size"] = [128, 64]
+    expt.write_text(json.dumps({"detector": [{"panels": [panel]}]}))
+    r = client.get("/api/runs/1/images/1/metadata")
+    assert r.status_code == 409 and "128x64" in r.text
+
+
+def test_image_nexus_disabled(app_client, factory):
+    client, engine = app_client
+    factory.write(nexus={"enabled": False})
+    engine.step()
+    m = client.get("/api/runs/1/images/1/metadata").json()
+    assert m["distance_source"] == "file header"
+    assert not (factory.root / "visit/raw_data/0000001/0000001.nxs").exists()

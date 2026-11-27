@@ -259,7 +259,7 @@ class ImageSeries(Model):
 
 class ImageMetadata(Model):
     """A frame's geometry, in the shape diffrant's `ImageMetadata` takes, plus
-    where the distance came from."""
+    where the distance and beam centre came from."""
 
     panel_distance_mm: float
     beam_center: tuple[float, float] = Field(description="fast, slow; pixels")
@@ -270,6 +270,7 @@ class ImageMetadata(Model):
     beam_energy_kev: float | None
     wavelength: float | None
     distance_source: str
+    beam_center_source: str
 
 
 class PendingItem(Model):
@@ -917,7 +918,7 @@ def build_router(engine: Engine) -> APIRouter:
         """Frames are numbered from 1."""
         path = image_file(run)
         try:
-            g = read_geometry(path, frame, engine.config.nexus_distance_for(run))
+            g = read_geometry(engine.config, engine.db, run, path, frame)
         except ImageError as e:
             raise HTTPException(e.status, str(e)) from e
         return ImageMetadata(
@@ -930,6 +931,7 @@ def build_router(engine: Engine) -> APIRouter:
             beam_energy_kev=energy_kev(g.wavelength),
             wavelength=g.wavelength,
             distance_source=g.distance_source,
+            beam_center_source=g.beam_centre_source,
         )
 
     @api.get(
