@@ -156,7 +156,7 @@ mkdir -p "sample_{{ c.key }}"
         space_group={{ c.space_group }} \
         unit_cell={{ c.unit_cell | join(",") }} \
         {{ ssx_index_args }} \
-        || echo "Indexing against {{ c.key }} failed"
+        || { echo $? > exit_code; echo "Indexing against {{ c.key }} failed"; }
 )
 {%- endfor %}
 {%- if index_without_cell %}
@@ -164,7 +164,7 @@ mkdir -p no_cell
 (
     cd no_cell
     dials.ssx_index ../subset.expt ../strong.refl {{ ssx_index_args }} \
-        || echo "Indexing without a cell failed"
+        || { echo $? > exit_code; echo "Indexing without a cell failed"; }
 )
 {%- endif %}
 "{{ dials_python }}" characterise.py summarise . \

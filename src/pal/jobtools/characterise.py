@@ -51,6 +51,18 @@ def _image_key(experiment) -> tuple[str, int]:
     return (iset.paths()[0], int(iset.indices()[0]))
 
 
+def _exit_code(directory: Path) -> int | None:
+    """The exit code dials.ssx_index failed with, which the job script
+    writes; None if it succeeded. (It exits 0 when nothing indexes.)"""
+    path = directory / "exit_code"
+    if not path.is_file():
+        return None
+    try:
+        return int(path.read_text().strip())
+    except ValueError:
+        return -1
+
+
 def _indexed(directory: Path) -> tuple[set[tuple[str, int]], list]:
     expt = directory / "indexed.expt"
     if not expt.is_file():
@@ -85,6 +97,7 @@ def summarise(
         stats["candidates"][key] = {
             "n_indexed_images": len(indexed),
             "n_lattices": len(crystals),
+            "exit_code": _exit_code(workdir / directory),
         }
     if no_cell is not None:
         indexed, crystals = _indexed(workdir / no_cell)
@@ -92,6 +105,7 @@ def summarise(
         stats["no_cell"] = {
             "n_indexed_images": len(indexed),
             "n_lattices": len(crystals),
+            "exit_code": _exit_code(workdir / no_cell),
             # Rough: the median of each reduced cell parameter
             "median_cell": (
                 [round(statistics.median(c[i] for c in cells), 2) for i in range(6)]
@@ -132,7 +146,28 @@ def main(argv: list[str] | None = None) -> int:
     stats = summarise(args.workdir, candidates, args.no_cell, args.hit_threshold)
     args.stats.write_text(json.dumps(stats, indent=2))
     print(json.dumps(stats))
+    failed = failures(stats)
+    if failed:
+        # A crash would otherwise read as "nothing indexed"
+        print("Indexing failed: " + ", ".join(failed), file=sys.stderr)
+        return 1
     return 0
+
+
+def failures(stats: dict) -> list[str]:
+    """Which indexing runs failed, when there were hits for them to index
+    (with none, dials.ssx_index failing to find a max cell is expected)."""
+    if not stats["n_hits"]:
+        return []
+    out = [
+        f"{key} (exit {c['exit_code']})"
+        for key, c in stats["candidates"].items()
+        if c["exit_code"] is not None
+    ]
+    no_cell = stats["no_cell"]
+    if no_cell and no_cell["exit_code"] is not None:
+        out.append(f"no cell (exit {no_cell['exit_code']})")
+    return out
 
 
 if __name__ == "__main__":

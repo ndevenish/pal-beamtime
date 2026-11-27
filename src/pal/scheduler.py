@@ -2,7 +2,7 @@
 
 Automatic rules (anything else needs a person):
   - characterise (if enabled): a ready run with no sample that has never had
-    a job (a cancelled one counts). Its result only suggests a sample; a
+    a job (one a person cancelled counts). Its result only suggests a sample; a
     person still confirms.
   - integrate: a confirmed, ready run that has never had a job.
   - reduce: a dataset whose member runs are all complete, unless the reduce
@@ -225,8 +225,11 @@ class Scheduler:
             if row["ready_at"] is None or row["bad"] or row.get("sample"):
                 continue
             target = run_target(row["run"])
-            # Any job counts, cancelled too: a person's cancel is final.
-            if self.db.jobs(stage="characterise", target=target):
+            # A person's cancel is final; one by the scheduler isn't
+            if any(
+                j["state"] != "cancelled" or is_cancelled_by_person(j)
+                for j in self.db.jobs(stage="characterise", target=target)
+            ):
                 continue
             try:
                 plan = plan_characterise(self.config, self.db, row["run"])
@@ -449,7 +452,7 @@ class Scheduler:
         self.db.update_job(
             job_id,
             state="cancelled",
-            message=f"cancelled by {who or 'user'}",
+            message=f"{CANCELLED_BY}{who or 'user'}",
             finished_at=time.time(),
         )
         return True
@@ -480,6 +483,15 @@ class Scheduler:
 
     def reduce_now(self, dataset: str, who: str | None) -> dict[str, str]:
         return self.request("reduce", [dataset_target(dataset)], who)
+
+
+CANCELLED_BY = "cancelled by "
+
+
+def is_cancelled_by_person(job: dict) -> bool:
+    return job["state"] == "cancelled" and (job.get("message") or "").startswith(
+        CANCELLED_BY
+    )
 
 
 def _target_run(job: dict) -> int:

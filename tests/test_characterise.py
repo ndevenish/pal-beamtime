@@ -90,6 +90,14 @@ def test_cancelled_job_is_not_recreated(factory, db, clock):
     assert scheduler.auto_create() == 0
 
 
+def test_job_cancelled_by_the_scheduler_is_recreated(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1], updates=ENABLED)
+    assert scheduler.auto_create() == 1
+    job = db.jobs(stage="characterise")[0]
+    db.update_job(job["id"], state="cancelled", message="inputs changed")
+    assert scheduler.auto_create() == 1
+
+
 def test_plan_and_script(factory, db, clock):
     config, scheduler, backend = setup(
         factory,
@@ -319,3 +327,15 @@ def test_max_in_flight_caps_all_groups(factory, db, clock):
     assert scheduler.submit_queued() == 0  # three active already
     run_until_idle(scheduler)
     assert len(backend.submitted) == 6
+
+
+def test_failed_indexing_is_not_zero_matches():
+    tool = _load_jobtool()
+    ok: dict = {"n_indexed_images": 0, "n_lattices": 0, "exit_code": None}
+    crashed = {**ok, "exit_code": 135}
+    stats: dict = {"n_hits": 5, "candidates": {"a": ok, "b": crashed}, "no_cell": None}
+    assert tool.failures(stats) == ["b (exit 135)"]
+    stats["no_cell"] = {**crashed, "exit_code": 1}
+    assert tool.failures(stats) == ["b (exit 135)", "no cell (exit 1)"]
+    # With no hits, indexing is expected to fail
+    assert tool.failures({**stats, "n_hits": 0}) == []
