@@ -370,7 +370,8 @@ class Scheduler:
 
     def retry(self, job_id: int, who: str | None) -> str:
         """Run a held or failed job's target again with its current inputs.
-        A held job is removed from the queue first. Returns the outcome."""
+        A held job is removed from the queue first. Unless the target couldn't
+        be queued, the old job is cleared. Returns the outcome."""
         job = self.db.job(job_id)
         if job is None:
             return "no such job"
@@ -385,7 +386,11 @@ class Scheduler:
                 message=f"removed to retry; was held: {reason}",
                 finished_at=time.time(),
             )
-        return self.request(job["stage"], [job["target"]], who)[job["target"]]
+        result = self.request(job["stage"], [job["target"]], who)[job["target"]]
+        # The new attempt supersedes this one, so it leaves the failed list
+        if not result.startswith("not queued"):
+            self.db.set_cleared([job_id], who, True)
+        return result
 
     def reduce_now(self, dataset: str, who: str | None) -> dict[str, str]:
         return self.request("reduce", [dataset_target(dataset)], who)

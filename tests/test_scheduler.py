@@ -238,8 +238,34 @@ def test_retry_a_held_job(factory, db, clock):
     assert [j["id"] for j in cancelled] == [job["id"]]
     old = db.job(job["id"])
     assert old["state"] == "cancelled" and "Permission denied" in old["message"]
+    assert old["cleared_by"] == "me"
     assert [j["state"] for j in db.jobs(stage="integrate")].count("queued") == 1
     assert scheduler.retry(job["id"], "me") == "not retried: cancelled"
+
+
+def test_retry_a_failed_job_clears_it(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1])
+    db.annotate([1], {"sample": "cld"})
+    db.confirm([1], "test")
+    scheduler.auto_create()
+    (job,) = db.jobs(stage="integrate")
+    db.update_job(job["id"], state="failed", message="boom")
+
+    assert scheduler.retry(job["id"], "me").startswith("queued")
+    assert db.job(job["id"])["cleared_by"] == "me"
+
+
+def test_retry_that_cannot_queue_leaves_the_job(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1])
+    db.annotate([1], {"sample": "cld"})
+    db.confirm([1], "test")
+    scheduler.auto_create()
+    (job,) = db.jobs(stage="integrate")
+    db.update_job(job["id"], state="failed", message="boom")
+    db.annotate([1], {"sample": None})
+
+    assert scheduler.retry(job["id"], "me").startswith("not queued")
+    assert db.job(job["id"])["cleared_at"] is None
 
 
 def test_frozen_runs_keep_their_result_in_reduce(factory, db, clock):

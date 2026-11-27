@@ -17,7 +17,6 @@ import { useSearchParams } from "react-router";
 import { call, client, type Job } from "../api/client";
 import { DataTable, type Column, type Selection } from "../components/DataTable";
 import { ErrorAlert, LogLink, Muted, PageTitle, StateChip, TargetLink } from "../components/common";
-import { useQueue } from "../components/useQueue";
 import { useNotify } from "../components/notify";
 import { fmtTime, plural } from "../format";
 import { useWho } from "../who";
@@ -53,7 +52,6 @@ export default function Jobs() {
       call(client.POST("/api/jobs/{job_id}/cancel", { params: { path: { job_id: id } } })),
     onSuccess: () => queryClient.invalidateQueries(),
   });
-  const { queue, error, dialog } = useQueue();
   const { who } = useWho();
   const notify = useNotify();
   const clear = useMutation({
@@ -67,7 +65,8 @@ export default function Jobs() {
   const clearable = (jobs.data ?? []).filter(
     (j) => (j.state === "failed" || j.state === "cancelled") && !j.cleared_at,
   );
-  // A held job is removed from condor and queued again (a failed one too)
+  // A held job is removed from condor and queued again (a failed one too);
+  // the old job is cleared unless its target couldn't be queued
   const retry = useMutation({
     mutationFn: async (ids: number[]) => {
       const outcomes: string[] = [];
@@ -85,9 +84,17 @@ export default function Jobs() {
     onSuccess: (outcomes) => {
       setSelected(new Set());
       const queued = outcomes.filter((o) => o.startsWith("queued")).length;
+      const notQueued = outcomes.filter((o) => o.startsWith("not queued"));
+      const already = outcomes.length - queued - notQueued.length;
       notify(
-        `Retried ${plural(queued, "job")}` +
-          (queued < outcomes.length ? `; ${outcomes.length - queued} not queued` : ""),
+        [
+          `Retried ${plural(queued, "job")}`,
+          already && `${already} already queued or done`,
+          notQueued.length === 1 && notQueued[0],
+          notQueued.length > 1 && `${notQueued.length} not queued, e.g. ${notQueued[0]}`,
+        ]
+          .filter(Boolean)
+          .join("; "),
       );
       queryClient.invalidateQueries();
     },
@@ -220,7 +227,8 @@ export default function Jobs() {
               <IconButton
                 size="small"
                 aria-label="Retry"
-                onClick={() => queue({ kind: "resubmit", stage: row.stage, targets: [row.target] })}
+                disabled={retry.isPending}
+                onClick={() => retry.mutate([row.id])}
               >
                 <ReplayIcon fontSize="small" />
               </IconButton>
@@ -308,7 +316,7 @@ export default function Jobs() {
           set <code>backend.condor.avoid_hosts</code> first if a node is to blame.
         </Alert>
       )}
-      <ErrorAlert error={cancel.error ?? retry.error ?? error} />
+      <ErrorAlert error={cancel.error ?? retry.error} />
       <ErrorAlert error={jobs.error} title="Not refreshed:" />
       <DataTable
         rows={jobs.data ?? []}
@@ -320,7 +328,6 @@ export default function Jobs() {
         noRows="No jobs."
         rowSx={(j) => (j.cleared_at ? { opacity: 0.5 } : undefined)}
       />
-      {dialog}
     </>
   );
 }
