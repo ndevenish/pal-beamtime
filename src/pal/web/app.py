@@ -141,6 +141,10 @@ class Engine:
             self.config = config
             self.config_error = None
             self.scheduler.config = config
+            # The backend keeps its own settings (condor memory, avoid_hosts):
+            # a change of backend kind still needs a restart
+            if reconfigure := getattr(self.scheduler.backend, "reconfigure", None):
+                reconfigure(config)
             self.watcher = Watcher(config, self.db)
             self.publisher.config = config
             self.editor.git_commit = config.server.config_git_commit

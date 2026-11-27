@@ -211,6 +211,10 @@ class CondorBackend:
     def __init__(self, config: Config):
         self.config = config.backend.condor
 
+    def reconfigure(self, config: Config) -> None:
+        """Use a reloaded config's condor settings for later submissions."""
+        self.config = config.backend.condor
+
     def submit(self, job: dict, workdir: Path) -> str:
         cpus = self.config.request_cpus.get(job["stage"], 4)
         _, name = parse_target(job["target"])

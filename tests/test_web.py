@@ -210,3 +210,20 @@ def test_ssx_live_sample_picker_flow(app_client):
     assert engine.db.run(3)["sample"] == "cld"
     assert client.post("/expeye/samples", json={"crystalId": 999}).status_code == 400
     assert client.post("/expeye/proposals/x/proteins", json={}).status_code == 501
+
+
+def test_config_reload_reaches_the_condor_backend(factory):
+    import time
+
+    from pal.jobs import CondorBackend
+
+    factory.write(backend={"kind": "condor"})
+    app = create_app(
+        factory.path, backend=CondorBackend(factory.load()), background=False
+    )
+    engine = app.state.engine
+    assert engine.scheduler.backend.config.avoid_hosts == []
+    factory.write(backend={"kind": "condor", "condor": {"avoid_hosts": ["wn5"]}})
+    os.utime(factory.path, (time.time() + 5, time.time() + 5))
+    engine.maybe_reload()
+    assert engine.scheduler.backend.config.avoid_hosts == ["wn5"]
