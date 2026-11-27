@@ -249,12 +249,12 @@ export default function Ranges() {
           <Typography color="text.secondary" sx={{ mb: 1.5 }}>
             {KINDS[kind].changeHint}: ranges that overlap are cut back to make room.
           </Typography>
-          <SplitForm key={p.base_hash} page={p} />
+          <SplitForm key={`split-${p.base_hash}`} page={p} />
           <SectionTitle>Edit the table</SectionTitle>
           <Typography color="text.secondary" sx={{ mb: 1 }}>
             Remove a row, or clear both its cells, to drop it.
           </Typography>
-          <TableForm key={p.base_hash} page={p} />
+          <TableForm key={`table-${p.base_hash}`} page={p} />
         </>
       )}
     </Loaded>
