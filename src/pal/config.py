@@ -102,9 +102,10 @@ class NexusConfig(Strict):
     # beside_raw: write next to the h5 (relative link); proc: under proc/nexus
     location: Literal["beside_raw", "proc"] = "beside_raw"
     # Measured sample-detector distance in mm, by run range. Jobs give it to
-    # dials.import in place of the file's own value; the .nxs keeps the
-    # file's, so there is one per run. Once set, a run no range covers can't
-    # be processed. A refined reference geometry still overrides it.
+    # dials.import in place of the file's own value, and it is written into
+    # a run's .nxs when pal makes it (once; see pipeline.NexusTarget). Once
+    # set, a run no range covers can't be processed. A refined reference
+    # geometry still overrides it.
     distance: dict[str, float] = {}
 
     @field_validator("distance", mode="before")

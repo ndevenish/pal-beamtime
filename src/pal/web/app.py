@@ -83,7 +83,12 @@ class Engine:
         )
         self.publisher = Publisher(self.config, self.db)
         self.scheduler = Scheduler(
-            self.config, self.db, backend, listeners=[self.publisher]
+            self.config,
+            self.db,
+            backend,
+            listeners=[self.publisher],
+            # Without a background loop (tests), make them as each tick needs
+            nexus="background" if background else "inline",
         )
         self.watcher = Watcher(self.config, self.db)
         self.background = background

@@ -9,7 +9,8 @@ Automatic rules (anything else needs a person):
   - downstream: a current reduce product, unless the downstream approach
     changed since its last job.
 Jobs are created `queued`, and submitted only while fewer than
-`backend.max_in_flight` are active.
+`backend.max_in_flight` are active. A job that reads a run's .nxs waits,
+queued, until pal has made it (see nexus.py).
 """
 
 from __future__ import annotations
@@ -17,8 +18,9 @@ from __future__ import annotations
 import logging
 import time
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
+from . import nexus
 from .config import Config
 from .db import ACTIVE_STATES, Database
 from .jobs import (
@@ -34,6 +36,7 @@ from .pipeline import (
     Unresolvable,
     current_products,
     dataset_target,
+    nexus_target,
     plan_characterise,
     plan_downstream,
     plan_for_target,
@@ -44,6 +47,8 @@ from .pipeline import (
 )
 
 logger = logging.getLogger(__name__)
+
+MAKING_NXS = "waiting for its .nxs"
 
 
 class Listener(Protocol):
@@ -59,11 +64,16 @@ class Scheduler:
         db: Database,
         backend: Backend | None = None,
         listeners: list[Listener] | None = None,
+        nexus: Literal["background", "inline", "off"] = "inline",
     ):
+        """`nexus`: how to make a run's .nxs before submitting a job that
+        reads it. The server makes them in the `background`; one-off commands
+        `inline`; `off` leaves it to the job script."""
         self.config = config
         self.db = db
         self.backend = backend or make_backend(config)
         self.listeners = listeners or []
+        self.nexus = nexus
 
     # The loop
 
@@ -230,9 +240,9 @@ class Scheduler:
         if slots <= 0:
             return 0
         submitted = 0
-        for job in sorted(self.db.jobs(states=("queued",)), key=lambda j: j["id"])[
-            :slots
-        ]:
+        for job in sorted(self.db.jobs(states=("queued",)), key=lambda j: j["id"]):
+            if submitted >= slots:
+                break
             if job["stage"] == "characterise" and job["requested_by"] == "auto":
                 run = self.db.run(int(job["target"].partition(":")[2])) or {}
                 if run.get("sample"):
@@ -263,6 +273,8 @@ class Scheduler:
                     finished_at=time.time(),
                 )
                 continue
+            if not self._nexus_ready(job, plan):
+                continue
             try:
                 workdir = prepare_workdir(self.config, plan, job["id"])
                 backend_id = self.backend.submit(job, workdir)
@@ -278,12 +290,33 @@ class Scheduler:
             self.db.update_job(
                 job["id"],
                 state="submitted",
+                **({"message": None} if job.get("message") == MAKING_NXS else {}),
                 backend=self.backend.name,
                 backend_id=backend_id,
                 submitted_at=time.time(),
             )
             submitted += 1
         return submitted
+
+    def _nexus_ready(self, job: dict, plan: Plan) -> bool:
+        """Whether the job can go: its run's .nxs is made, or it reads none,
+        or making it failed (the job script then tries, and reports why)."""
+        if self.nexus == "off" or not plan.context.get("make_nxs"):
+            return True
+        try:
+            target = nexus_target(self.config, self.db, int(plan.context["run"]))
+        except Unresolvable:
+            return True
+        state, message = nexus.status(target, background=self.nexus == "background")
+        if state == "making":
+            if job.get("message") != MAKING_NXS:
+                self.db.update_job(job["id"], message=MAKING_NXS)
+            return False
+        if state == "failed":
+            logger.warning(
+                "Job %s: %s; submitting it to try itself", job["id"], message
+            )
+        return True
 
     # Human actions
 

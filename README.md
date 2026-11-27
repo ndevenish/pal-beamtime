@@ -114,10 +114,14 @@ be viewed while it is still arriving.
 
 The rings use, in order: the run's refined reference geometry (the `geometry`
 table), the measured distance (`nexus.distance`, for the distance only), and
-the run's .nxs. If the integrate job hasn't made the .nxs yet (or it's older
-than the h5), the server makes it, in the same place and the same way, so the
-job then reuses it. There is one .nxs per run, with the h5's own geometry;
-jobs apply the measured distance or the refined geometry at import. Before a run
+the run's .nxs. pal makes each run's .nxs itself, once (and again only if the
+h5 changes): when the viewer or `pal nexus` first needs it, or before
+submitting the first job that reads it (the job waits, queued, "waiting for
+its .nxs"). It is made with the best geometry known at that moment: the
+refined geometry's distance and beam centre, else the measured distance, else
+the h5's own values. It isn't remade when those tables change later: jobs
+apply the refined geometry or measured distance at import, so results never
+depend on what the file was made with. Before a run
 is ready (or with `nexus.enabled: false`) the h5's own values stand in: pixel
 size from the MarCCD frame header, beam centre from the file's pyFAI
 calibration, distance from the file header. The wavelength is each frame's.
@@ -167,7 +171,7 @@ All can be switched off; processing never depends on them.
 | `pal annotate RUNS --sample ... --chip ... --tags ...` | Set metadata |
 | `pal confirm RUNS` | Approve runs for processing |
 | `pal render STAGE TARGET` | Print the job script, e.g. `pal render integrate run:2362` |
-| `pal nexus RUNS [--force]` | Make ready runs' .nxs files where (and as) integrate would, for jobs to reuse |
+| `pal nexus RUNS [--force]` | Make ready runs' .nxs files now, as the server would, with the best geometry known |
 | `pal rayonix2nxs FILE.h5 [-o OUT] [-d MM] ...` | Convert any Rayonix h5 to NeXus |
 | `pal reprocess STAGE [--yes]` | Show (then queue) stale targets |
 | `pal tick` | One watcher + scheduler pass, for cron instead of `serve` |

@@ -247,10 +247,11 @@ def resolve(config_path: Path, run: int) -> None:
 def nexus(config_path: Path, runs: str, force: bool, dry_run: bool) -> None:
     """Make the .nxs files for RUNS (e.g. 2362-2387,2400) from their Rayonix h5.
 
-    Each file goes where the integrate job would make it, with the h5's own
-    geometry, so the job then uses it rather than making its own (jobs apply
-    nexus.distance at import). A file older than its h5 is remade. Needs only
-    the run's files, not a sample or confirmation.
+    Each file goes where jobs read it, made as the server would: with the
+    refined geometry's distance and beam centre, else nexus.distance, else the
+    h5's own values. A file older than its h5 is remade; --force remakes it
+    with the geometry known now. Needs only the run's files, not a sample or
+    confirmation.
     """
     from .pipeline import Unresolvable, nexus_target, write_nexus
 
@@ -266,7 +267,7 @@ def nexus(config_path: Path, runs: str, force: bool, dry_run: bool) -> None:
         if target.current() and not force:
             click.echo(f"run {run}: {target.nxs} exists")
             continue
-        click.echo(f"run {run}: {target.raw} -> {target.nxs}")
+        click.echo(f"run {run}: {target.raw} -> {target.nxs} ({target.source})")
         if dry_run:
             continue
         try:

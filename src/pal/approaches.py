@@ -7,8 +7,9 @@ fingerprint, which makes every result produced by it stale.
 
 from __future__ import annotations
 
-# One .nxs per run, written from the h5's own values and remade if the h5 is
-# newer. The measured distance (and any refined geometry) is applied at import.
+# One .nxs per run, which the server normally makes before submitting the job
+# (nexus.py); this only makes it if it is missing. The measured distance (and
+# any refined geometry) is applied at import either way.
 MAKE_NXS = r"""
 {%- if make_nxs %}
 if [[ ! "{{ nxs_file }}" -nt "{{ raw_file }}" ]]; then

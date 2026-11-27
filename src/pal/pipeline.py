@@ -9,12 +9,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from .config import Approach, Config, DatasetRule
 from .db import Database
+from .geometry import GeometryError, read_refined
+
+logger = logging.getLogger(__name__)
 
 
 class Unresolvable(Exception):
@@ -174,11 +178,28 @@ class RunData:
 
 @dataclass
 class NexusTarget:
-    """The .nxs a job makes from a run's Rayonix h5: one per run, with the
-    h5's own geometry. Jobs apply the measured distance at import."""
+    """A run's .nxs, made once from its Rayonix h5 (and remade only if the h5
+    changes) by pal itself, with the best geometry known when it is made: the
+    refined reference geometry's distance and beam centre, else the measured
+    distance (nexus.distance), else the h5's own values. Jobs still apply the
+    refined geometry or distance at import, so their results never depend on
+    what the file was made with."""
 
     raw: Path
     nxs: Path
+    distance: float | None = None  # mm
+    beam_centre: tuple[float, float] | None = None  # fast, slow, pixels
+    source: str = "file header"
+
+    def args(self) -> list[str]:
+        """rayonix2nxs options for the corrections."""
+        out = []
+        if self.distance is not None:
+            out.append(f"--distance={self.distance:g}")
+        if self.beam_centre is not None:
+            fast, slow = self.beam_centre
+            out.append(f"--beam-centre={fast:.3f},{slow:.3f}")
+        return out
 
     def current(self) -> bool:
         """Whether the .nxs exists and was made after the h5 last changed."""
@@ -209,7 +230,24 @@ def _nexus_target(
         nxs = raw.with_name(name)
     else:
         nxs = config.visit.proc_path() / "nexus" / f"{run:07d}" / name
-    return NexusTarget(raw, nxs)
+    return NexusTarget(raw, nxs, **_nexus_corrections(config, run))
+
+
+def _nexus_corrections(config: Config, run: int) -> dict[str, Any]:
+    """The best geometry known now for a run's .nxs (see NexusTarget)."""
+    if refined := config.geometry_for(run):
+        try:
+            g = read_refined(refined)
+            return {
+                "distance": g.distance,
+                "beam_centre": g.beam_centre,
+                "source": f"refined {refined.name}",
+            }
+        except GeometryError as e:
+            logger.debug("Run %d: not using refined geometry for the .nxs: %s", run, e)
+    if (distance := config.nexus_distance_for(run)) is not None:
+        return {"distance": distance, "source": "nexus.distance"}
+    return {}
 
 
 def nexus_target(config: Config, db: Database, run: int) -> NexusTarget:
@@ -235,7 +273,7 @@ def write_nexus(target: NexusTarget) -> None:
     """Make the .nxs here, as the integrate job would. Raises RuntimeError."""
     from . import rayonix2nxs
 
-    argv = [str(target.raw), "-o", str(target.nxs)]
+    argv = [str(target.raw), "-o", str(target.nxs), *target.args()]
     try:
         # rayonix2nxs writes under a temporary name and renames
         target.nxs.parent.mkdir(parents=True, exist_ok=True)

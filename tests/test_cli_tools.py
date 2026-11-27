@@ -167,8 +167,9 @@ def test_nexus_command(factory, db, clock):
     (nxs,) = factory.root.rglob("0000001.nxs")
     assert not list(factory.root.rglob(".*.partial"))
     with h5py.File(nxs, "r") as f:
-        # The file's own distance: jobs apply nexus.distance at import
-        assert f["entry/instrument/detector/distance"][()] == pytest.approx(120)
+        # The measured distance (nexus.distance), not the h5's 120 mm. Jobs
+        # still apply it at import too.
+        assert f["entry/instrument/detector/distance"][()] == pytest.approx(147.5)
 
     result = runner.invoke(main, ["nexus", "-c", cfg, "1"])
     assert result.exit_code == 0 and "exists" in result.output

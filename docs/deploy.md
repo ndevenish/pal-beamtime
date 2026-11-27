@@ -16,9 +16,10 @@
    The file's distance is not trusted: set the measured one in
    `nexus.distance` (mm, by run range; the web UI's Config → Distance page),
    which jobs give to dials.import (`geometry.detector.distance`) unless a
-   refined `geometry` covers the run; the .nxs keeps the file's own values,
-   so there is one per run. `pal nexus RUNS` makes a run's .nxs exactly as its
-   integrate job would, to check before confirming anything.
+   refined `geometry` covers the run. pal makes each run's .nxs once, before
+   its first job, with the best values known then (refined geometry, else
+   `nexus.distance`, else the file's); `pal nexus RUNS` makes it now, to check
+   before confirming anything.
    To try another beam centre, `-b FAST,SLOW` sets it in pixels and
    `--beam-shift=DF,DS` moves it from the stored one (`--shift-from panel`
    to move it from the image centre instead).
@@ -28,8 +29,8 @@
 ## Running pal
 
 pal needs Python 3.12+ and `uv`. Install it somewhere the condor nodes can
-also read, because NeXus generation runs `software.pal_python -m pal.rayonix2nxs`
-inside jobs:
+also read: the server makes the .nxs files, but job scripts still run
+`software.pal_python -m pal.rayonix2nxs` as a fallback if one is missing:
 
 ```sh
 git clone --recurse-submodules <repo> /pal/data/orville/SOFTWARE/pal-beamtime
