@@ -27,6 +27,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 T = TypeVar("T")
 
+# pint's application registry loads its unit definitions lazily, on first use,
+# and not thread-safely: a second thread using it meanwhile sees a half-loaded
+# registry ("'Hz' is not defined in the unit registry"). The server converts
+# in more than one thread, so load it now, under the import lock.
+pint.Quantity(1, "Hz")
+
 BOLD = "\033[1m"
 NC = "\033[0m"
 
