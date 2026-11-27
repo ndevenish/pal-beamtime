@@ -378,16 +378,20 @@ class Scheduler:
 
     def _queue_order(self, queued: list[dict]) -> list[dict]:
         """Oldest first, except that a characterise rerun (of a run that has
-        had one before) waits behind every first one, so rerunning old runs
-        never holds up new data."""
+        had one submitted before) waits behind every first one, so rerunning
+        old runs never holds up new data."""
         first: dict[str, int] = {}
         if any(j["stage"] == "characterise" for j in queued):
             for job in self.db.jobs(stage="characterise"):
-                t = job["target"]
-                first[t] = min(first.get(t, job["id"]), job["id"])
+                if job["submitted_at"] is not None:
+                    t = job["target"]
+                    first[t] = min(first.get(t, job["id"]), job["id"])
 
         def key(job: dict) -> tuple[bool, int]:
-            rerun = job["stage"] == "characterise" and first[job["target"]] < job["id"]
+            rerun = (
+                job["stage"] == "characterise"
+                and first.get(job["target"], job["id"]) < job["id"]
+            )
             return rerun, job["id"]
 
         return sorted(queued, key=key)

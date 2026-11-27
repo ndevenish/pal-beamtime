@@ -93,6 +93,18 @@ def test_reruns_wait_behind_first_characterisations(factory, db, clock):
     ]
 
 
+def test_a_job_cancelled_before_it_ran_doesnt_make_a_rerun(factory, db, clock):
+    config, scheduler, backend, frontend = _scheduler(factory, db, clock, [1, 2])
+    scheduler.auto_create()
+    first = db.jobs(stage="characterise", target="run:2")[0]
+    db.update_job(first["id"], state="cancelled", message="inputs changed")
+    scheduler.auto_create()  # run 2's again, now newest
+    scheduler.tick()
+    frontend.finish(frontend.submitted[0]["id"])
+    scheduler.tick()
+    assert [j["target"] for j in frontend.submitted] == ["run:1", "run:2"]
+
+
 def test_frontend_jobs_leave_the_backend_free(factory, db, clock):
     factory.data["backend"] = {"kind": "dry-run", "max_in_flight": 1}
     config, scheduler, backend, frontend = _scheduler(factory, db, clock, [1, 2])
