@@ -118,7 +118,6 @@ def sample_context(config: Config, key: str) -> dict[str, Any]:
 def _software_context(config: Config) -> dict[str, Any]:
     return {
         "dials_python": config.software.dials_python,
-        "pal_python": config.software.pal_python,
         "file_number_base": config.features.file_number_base,
     }
 
@@ -302,8 +301,7 @@ def _run_data(
         return None
 
     images: list[str] = []
-    make_nxs = False
-    raw_file = nxs_file = None
+    nxs_file: str | None = None
     distance: float | None = None
     if _rayonix_files(config, files) and config.nexus.enabled:
         target = _nexus_target(config, run, files, problems)
@@ -316,7 +314,7 @@ def _run_data(
         if geometry is None:
             # Given to dials.import; a refined reference geometry has its own
             distance = nexus_distance
-        make_nxs, raw_file, nxs_file = True, str(target.raw), str(target.nxs)
+        nxs_file = str(target.nxs)
         images = [nxs_file]
     else:
         images = sorted(f["path"] for f in files)
@@ -325,7 +323,7 @@ def _run_data(
         "geometry": file_identity(geometry),
         "mask": file_identity(mask),
         "files": sorted([f["path"], f["size"], int(f["mtime"])] for f in files),
-        "make_nxs": make_nxs,
+        "nexus": nxs_file is not None,
     }
     if distance is not None:
         hash_inputs["distance"] = distance
@@ -334,8 +332,6 @@ def _run_data(
             "geometry": str(geometry) if geometry else None,
             "mask": str(mask) if mask else None,
             "images": images,
-            "make_nxs": make_nxs,
-            "raw_file": raw_file,
             "nxs_file": nxs_file,
             "distance": distance,
         },

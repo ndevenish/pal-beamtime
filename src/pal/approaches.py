@@ -7,24 +7,11 @@ fingerprint, which makes every result produced by it stale.
 
 from __future__ import annotations
 
-# One .nxs per run, which the server normally makes before submitting the job
-# (nexus.py); this only makes it if it is missing. The measured distance (and
-# any refined geometry) is applied at import either way.
-MAKE_NXS = r"""
-{%- if make_nxs %}
-if [[ ! "{{ nxs_file }}" -nt "{{ raw_file }}" ]]; then
-    echo "Generating {{ nxs_file }}"
-    "{{ pal_python }}" -m pal.rayonix2nxs "{{ raw_file }}" -o "{{ nxs_file }}"
-fi
-{%- endif %}"""
-
 # dials.import applies these after any reference geometry. `distance` is only
 # set when there is none. An approach with a `pedestal` param (pedestal-v1)
 # gets detector corrections: spot finding and integration then see
 # (raw - pedestal) / gain, and counts outside the trusted range are masked.
-INTEGRATE_DEFAULT = (
-    MAKE_NXS
-    + r"""
+INTEGRATE_DEFAULT = r"""
 {%- if distance or "pedestal" in params %}
 cat > import.phil <<EOF
 {%- if distance %}
@@ -76,7 +63,6 @@ xia2.ssx \
 {%- endif %}
     --file-number-base {{ file_number_base }}
 """
-)
 
 REDUCE_DEFAULT = r"""
 INPUTS=(
@@ -120,9 +106,7 @@ DIMPLE_DEFAULT = r"""
 dimple "{{ mtz }}" "{{ sample.pdb }}" out {{ params.get("extra_args", []) | join(" ") }}
 """
 
-CHARACTERISE_DEFAULT = (
-    MAKE_NXS
-    + r"""
+CHARACTERISE_DEFAULT = r"""
 dials.import \
 {%- for image in images %}
     "{{ image }}" \
@@ -168,7 +152,6 @@ mkdir -p no_cell
 {%- endif %}
     --stats pal_stats.json
 """
-)
 
 BUILTIN_APPROACHES: dict[str, dict[str, dict]] = {
     "characterise": {

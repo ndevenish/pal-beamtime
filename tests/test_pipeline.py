@@ -58,7 +58,7 @@ def test_nexus_distance(factory, db, clock):
     # One .nxs per run, with the file's own values; the distance goes to import
     assert plan.context["images"][0].endswith("/0000005.nxs")
     script = render_script(config, plan)
-    assert '-o "' + plan.context["nxs_file"] + '"\n' in script
+    assert plan.context["images"] == [plan.context["nxs_file"]]
     assert "geometry.detector.distance = 147.5\n" in script
     assert "    dials_import.phil=import.phil \\\n" in script
 
@@ -84,12 +84,12 @@ def test_plan_and_hash(factory, db, clock):
     config = ready_runs(factory, db, clock, [1])
     db.annotate([1], {"sample": "cld", "chip": "alpha"})
     plan = plan_integrate(config, db, 1)
-    assert plan.context["make_nxs"] is True
+    assert plan.context["nxs_file"] == plan.context["images"][0]
     assert plan.context["images"][0].endswith("0000001.nxs")
     assert plan.context["sample"]["space_group"] == "P1"
     script = render_script(config, plan)
     assert "xia2.ssx" in script and "space_group=P1" in script
-    assert "pal.rayonix2nxs" in script
+    assert "rayonix2nxs" not in script  # the server makes the .nxs
     assert "ssx_results.py" in script
 
     # Chip and notes do not change processing; sample does

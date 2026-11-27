@@ -28,9 +28,7 @@
 
 ## Running pal
 
-pal needs Python 3.12+ and `uv`. Install it somewhere the condor nodes can
-also read: the server makes the .nxs files, but job scripts still run
-`software.pal_python -m pal.rayonix2nxs` as a fallback if one is missing:
+pal needs Python 3.12+ and `uv`:
 
 ```sh
 git clone --recurse-submodules <repo> /pal/data/orville/SOFTWARE/pal-beamtime

@@ -722,7 +722,7 @@ def _plan_summary(plan: Any, root: str) -> PlanSummary:
         geometry=short(ctx.get("geometry")),
         mask=short(ctx.get("mask")),
         n_images=len(ctx.get("images") or []),
-        make_nxs=bool(ctx.get("make_nxs")),
+        make_nxs=bool(ctx.get("nxs_file")),
     )
 
 

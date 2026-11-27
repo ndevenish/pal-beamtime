@@ -82,7 +82,7 @@ def test_plan_and_script(factory, db, clock):
     assert script.count("dials.ssx_index") == 2  # ctxm, and without a cell
     assert '--candidate "ctxm=sample_ctxm"' in script
     assert "--no-cell no_cell" in script
-    assert "pal.rayonix2nxs" in script
+    assert "rayonix2nxs" not in script
 
     # Its own workdir, and the helper is copied in
     run_until_idle(scheduler)

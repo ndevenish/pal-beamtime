@@ -197,7 +197,7 @@ export default function Pending() {
                             <TableCell>
                               <Muted>
                                 {plan.n_images}{" "}
-                                {plan.make_nxs && "(NeXus, converted from h5 at integrate)"}
+                                {plan.make_nxs && "(NeXus, made from the h5 by pal)"}
                               </Muted>
                             </TableCell>
                             <TableCell />

@@ -52,7 +52,6 @@ software:
   setup: |
     source /pal/data/orville/SOFTWARE/setup.sh
   dials_python: dials.python
-  # pal_python: /path/to/pal/.venv/bin/python   # defaults to the server's python
 
 backend:
   kind: condor                # condor | local | dry-run

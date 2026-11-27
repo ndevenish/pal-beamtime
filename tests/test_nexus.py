@@ -107,7 +107,7 @@ def test_job_waits_for_its_nxs(factory, db, clock, monkeypatch):
     assert job["state"] != "queued" and job["message"] != MAKING_NXS
 
 
-def test_failed_nxs_lets_the_job_try(factory, db, clock, monkeypatch):
+def test_failed_nxs_fails_the_job(factory, db, clock, monkeypatch):
     config = ready_runs(factory, db, clock, [1])
 
     def broken(target):
@@ -119,4 +119,6 @@ def test_failed_nxs_lets_the_job_try(factory, db, clock, monkeypatch):
     db.annotate([1], {"sample": "cld"})
     db.confirm([1], "test")
     scheduler.tick()
-    assert [j["target"] for j in backend.submitted] == ["run:1"]
+    assert backend.submitted == []
+    (job,) = db.jobs(stage="integrate")
+    assert job["state"] == "failed" and "bad h5" in job["message"]

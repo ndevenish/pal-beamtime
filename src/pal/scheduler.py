@@ -64,11 +64,11 @@ class Scheduler:
         db: Database,
         backend: Backend | None = None,
         listeners: list[Listener] | None = None,
-        nexus: Literal["background", "inline", "off"] = "inline",
+        nexus: Literal["background", "inline"] = "inline",
     ):
         """`nexus`: how to make a run's .nxs before submitting a job that
         reads it. The server makes them in the `background`; one-off commands
-        `inline`; `off` leaves it to the job script."""
+        `inline`. Job scripts never make it themselves."""
         self.config = config
         self.db = db
         self.backend = backend or make_backend(config)
@@ -299,23 +299,26 @@ class Scheduler:
         return submitted
 
     def _nexus_ready(self, job: dict, plan: Plan) -> bool:
-        """Whether the job can go: its run's .nxs is made, or it reads none,
-        or making it failed (the job script then tries, and reports why)."""
-        if self.nexus == "off" or not plan.context.get("make_nxs"):
+        """Whether the job can go: its run's .nxs is made, or it reads none.
+        A job whose .nxs can't be made fails here, since its script won't
+        make it."""
+        if not plan.context.get("nxs_file"):
             return True
         try:
             target = nexus_target(self.config, self.db, int(plan.context["run"]))
-        except Unresolvable:
-            return True
-        state, message = nexus.status(target, background=self.nexus == "background")
+            state, message = nexus.status(target, background=self.nexus == "background")
+        except Unresolvable as e:
+            state, message = "failed", f"no .nxs: {e}"
         if state == "making":
             if job.get("message") != MAKING_NXS:
                 self.db.update_job(job["id"], message=MAKING_NXS)
             return False
         if state == "failed":
-            logger.warning(
-                "Job %s: %s; submitting it to try itself", job["id"], message
+            logger.warning("Job %s: %s", job["id"], message)
+            self.db.update_job(
+                job["id"], state="failed", message=message, finished_at=time.time()
             )
+            return False
         return True
 
     # Human actions

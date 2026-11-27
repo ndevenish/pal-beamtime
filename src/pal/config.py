@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import sys
 from pathlib import Path
 from typing import Any, Literal
 
@@ -129,7 +128,8 @@ class SoftwareConfig(Strict):
     # Shell lines run at the top of every job (e.g. sourcing a DIALS setup)
     setup: str = ""
     dials_python: str = "dials.python"
-    pal_python: str = Field(default_factory=lambda: sys.executable)
+    # No longer used (jobs never make .nxs files); accepted so old configs load
+    pal_python: str | None = None
 
 
 DEFAULT_REQUEST_MEMORY = "20000M"
