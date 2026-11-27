@@ -136,8 +136,9 @@ class SoftwareConfig(Strict):
     dials_python: str = "dials.python"
     # The quicken binary (../quickening) characterise's quicken approaches run:
     # a command on PATH, or a path, relative to this file's directory if not
-    # absolute. Point it at a pinned copy, not a build tree's
-    # target/release/quicken, which every rebuild replaces under running jobs.
+    # absolute. One under a target/<something> directory (a build tree, which
+    # every rebuild replaces) is copied, once per build, and jobs run the copy
+    # (binaries.py).
     quicken: str = "quicken"
     # No longer used (jobs never make .nxs files); accepted so old configs load
     pal_python: str | None = None

@@ -45,18 +45,16 @@ isn't possible on site, build it elsewhere and copy `src/pal/web/dist/` across:
 nothing at runtime needs Node.
 
 Characterise runs `quicken screen` (../quickening). Build it there
-(`pixi run build`, which links HDF5 statically for RHEL 7), then copy the
-binary somewhere it won't change, named by its commit, and point
-`software.quicken` at the copy:
-
-```sh
-cd ../quickening && pixi run build
-mkdir -p ../bin && cp target/release/quicken ../bin/quicken-$(git rev-parse --short HEAD)
-```
-
-`target/release/quicken` itself is replaced by every build, including under
-running jobs. Each characterise job records the version it ran
-(`quicken_version.txt`, and the job's stats).
+(`pixi run build`, which links HDF5 statically for RHEL 7) and point
+`software.quicken` at it, e.g. `../quickening/target/release/quicken`
+(relative to `pal.yaml`). Because that path is under a `target/<something>`
+directory, which every rebuild replaces, pal doesn't run it directly: before
+submitting a job it copies it to `proc/.pal-bin/quicken-<hash>` (once per
+build, logged), waits while the file is still changing (a build under way),
+and checks the copy runs. Running jobs keep their copy, so quicken can be
+rebuilt at any time. Delete old copies there by hand when no job uses them.
+A quicken anywhere else is run as it is. Each job records its build
+(`inputs.quicken`) and version (`quicken_version.txt`).
 
 Keep `pal.yaml` in git and the SQLite database on local disk (not NFS/GPFS).
 Run the server in tmux or under supervisord:

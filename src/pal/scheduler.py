@@ -24,12 +24,14 @@ submitted or running; frontend jobs only while fewer than
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from pathlib import Path
 from typing import Literal, Protocol
 
 from . import nexus
+from .binaries import CopyFailed, NotReady, Pinner
 from .config import Config
 from .db import ACTIVE_STATES, Database, read_started
 from .fold import fold_groups
@@ -60,6 +62,7 @@ from .pipeline import (
 logger = logging.getLogger(__name__)
 
 MAKING_NXS = "waiting for its .nxs"
+BUILDING = "waiting for its program to finish building"
 
 
 class Listener(Protocol):
@@ -86,6 +89,8 @@ class Scheduler:
         self.db = db
         self.backend = backend or make_backend(config)
         self.frontend = frontend or make_frontend(config)
+        # Copies of programs in a build tree (binaries.py)
+        self.pinner = Pinner(self._pin_dir())
         self.listeners = listeners or []
         self.nexus = nexus
         # Runs whose .nxs has been asked for since this scheduler started
@@ -343,6 +348,8 @@ class Scheduler:
                 continue
             if not self._nexus_ready(job, plan):
                 continue
+            if not self._program_ready(job, plan):
+                continue
             backend = self.frontend if on_frontend else self.backend
             try:
                 workdir = prepare_workdir(self.config, plan, job["id"])
@@ -359,7 +366,11 @@ class Scheduler:
             self.db.update_job(
                 job["id"],
                 state="submitted",
-                **({"message": None} if job.get("message") == MAKING_NXS else {}),
+                **(
+                    {"message": None}
+                    if job.get("message") in (MAKING_NXS, BUILDING)
+                    else {}
+                ),
                 backend=backend.name,
                 backend_id=backend_id,
                 submitted_at=time.time(),
@@ -449,6 +460,38 @@ class Scheduler:
                 continue  # not a Rayonix run
             started += state == "making"
         return started
+
+    def _pin_dir(self) -> Path:
+        return self.config.visit.proc_path() / ".pal-bin"
+
+    def _program_ready(self, job: dict, plan: Plan) -> bool:
+        """Whether the job can go as far as quicken is concerned. If the
+        approach runs quicken from a build tree, the job runs a copy (made
+        here, logged), and waits while a build is under way. A copy that
+        doesn't run fails the job."""
+        command = plan.context.get("quicken")
+        if not command or "{{ quicken }}" not in (plan.approach.script or ""):
+            return True
+        self.pinner.cache_dir = self._pin_dir()
+        try:
+            program, record = self.pinner.program(command)
+        except NotReady as e:
+            logger.info("Job %s waits: %s", job["id"], e)
+            if job.get("message") != BUILDING:
+                self.db.update_job(job["id"], message=BUILDING)
+            return False
+        except CopyFailed as e:
+            logger.warning("Job %s: %s", job["id"], e)
+            self.db.update_job(
+                job["id"], state="failed", message=str(e), finished_at=time.time()
+            )
+            return False
+        if record is not None:
+            plan.context["quicken"] = program
+            plan.context["quicken_copy"] = record
+            inputs = {**(job.get("inputs") or {}), "quicken": record}
+            self.db.update_job(job["id"], inputs=json.dumps(inputs, default=str))
+        return True
 
     def _nexus_ready(self, job: dict, plan: Plan) -> bool:
         """Whether the job can go: its run's .nxs is made, or it reads none.

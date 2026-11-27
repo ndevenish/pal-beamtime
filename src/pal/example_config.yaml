@@ -52,8 +52,9 @@ software:
   setup: |
     source /pal/data/orville/SOFTWARE/setup.sh
   dials_python: dials.python
-  # quicken (../quickening), for characterise: a pinned copy, not the build
-  # tree's target/release/quicken, which a rebuild replaces under running jobs
+  # quicken (../quickening), for characterise. One in a build tree
+  # (target/<profile>/quicken) is copied per build for jobs to run, so it can
+  # be rebuilt while they run.
   quicken: quicken
 
 # Jobs run on this machine rather than the backend (characterise.cluster:

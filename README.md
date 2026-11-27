@@ -67,7 +67,9 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   geometry or mask can't be resolved cannot be confirmed.
 - **Characterise (optional).** With `characterise.enabled`, each ready run
   is characterised once. The built-in approach `quicken-v1` runs
-  `quicken screen` (`software.quicken`, from ../quickening) on every frame:
+  `quicken screen` (`software.quicken`, from ../quickening; one under a
+  `target/<something>` build directory is copied once per build and jobs run
+  the copy, so it can be rebuilt meanwhile) on every frame:
   its hits (frames passing the approach's `select`, by default
   `n_spots >= 30`) give the run's hit rate, and its per-frame table stays in
   the job's directory. A run that has no sample when its job is made also
