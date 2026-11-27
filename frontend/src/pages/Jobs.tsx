@@ -194,6 +194,7 @@ export default function Jobs() {
       minWidth: 120,
       render: (row) => fmtTime(row.finished_at),
     },
+    { field: "backend", headerName: "Ran on", minWidth: 80 },
     { field: "backend_id", headerName: "Backend id", minWidth: 90 },
     {
       field: "message",

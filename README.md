@@ -87,7 +87,15 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   `characterise.max_per_group` (default 2) from one group of runs, a folded
   block on the Runs page (`null` for no limit); the rest wait queued. Groups
   follow annotations, so runs given a chip after their jobs started can leave
-  one group over its limit until those finish.
+  one group over its limit until those finish. These two limits are for the
+  backend only.
+  With `characterise.cluster: frontend`, characterise jobs run on the
+  server's own machine instead of the backend: oldest first, at most
+  `frontend.max_in_flight` (default 1) at once, each with `frontend.nproc`
+  threads (default 8), and not counted in `backend.max_in_flight`. pal starts
+  them as detached processes and records `host:pid:start` as the job's
+  backend id, so they keep running through a server restart, `pal tick` can
+  start them too, and any pal process on that host follows them.
 - **Approaches.** Each stage runs a named approach: a Jinja template for a bash
   script, plus parameters. Every job records an input hash (approach
   fingerprint, resolved parameters, input file identities, upstream job ids).

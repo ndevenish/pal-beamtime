@@ -392,7 +392,12 @@ def plan_characterise(
         "max_images": settings.max_images,
         "index_without_cell": settings.index_without_cell,
         "quicken": config.quicken_command(),
-        "nproc": None,
+        # Threads, when pal runs the job itself; else the batch allocation
+        "nproc": (
+            config.frontend.nproc
+            if config.cluster_for("characterise") == "frontend"
+            else None
+        ),
         **_software_context(config),
     }
     hash_inputs: dict[str, Any] = {

@@ -56,6 +56,12 @@ software:
   # tree's target/release/quicken, which a rebuild replaces under running jobs
   quicken: quicken
 
+# Jobs run on this machine rather than the backend (characterise.cluster:
+# frontend), detached so they outlive a server restart; oldest first.
+frontend:
+  max_in_flight: 1            # at once; not counted in backend.max_in_flight
+  nproc: 8                    # threads each; null for all cores
+
 backend:
   kind: condor                # condor | local | dry-run
   max_in_flight: 50
@@ -106,6 +112,7 @@ samples:
 characterise:
   enabled: false
   samples: null               # candidate sample keys; null: no cell decision
+  cluster: backend            # or frontend: run on this machine (see below)
   # The rest are for the DIALS approach (approaches.characterise: default-v1)
   max_images: 1000            # spread evenly over the run
   index_without_cell: true    # also index with no cell, to hint at what's there

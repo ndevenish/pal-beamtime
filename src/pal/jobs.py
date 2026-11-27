@@ -5,9 +5,12 @@ from __future__ import annotations
 import codecs
 import json
 import logging
+import os
 import re
 import shlex
 import shutil
+import signal
+import socket
 import subprocess
 import threading
 import time
@@ -196,6 +199,98 @@ class LocalBackend:
             proc.terminate()
 
 
+def _proc_start_time(pid: int) -> int | None:
+    """A live process's start time (clock ticks since boot, from
+    /proc/PID/stat), or None if there's no such process or it has exited
+    (a zombie). With the pid, it names the process: pids are reused."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return None
+    # The command name, in parentheses, may itself contain spaces
+    fields = stat[stat.rindex(")") + 2 :].split()
+    if fields[0] == "Z":
+        return None
+    return int(fields[19])
+
+
+class DetachedBackend:
+    """Runs jobs on this machine as detached processes, in their own session,
+    so they outlive the pal process that started them (a server restart, or
+    `pal tick`). The backend id is `host:pid:start`; any pal process on the
+    same host can follow or cancel the job from it."""
+
+    name = "frontend"
+
+    def __init__(self) -> None:
+        self.host = socket.gethostname()
+        # Started by this process: reaped here, so they don't linger as zombies
+        self._procs: dict[int, subprocess.Popen] = {}
+
+    def submit(self, job: dict, workdir: Path) -> str:
+        with (workdir / "job.log").open("wb") as log:
+            proc = subprocess.Popen(
+                ["bash", str(workdir / "run.sh")],
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        self._procs[job["id"]] = proc
+        start = _proc_start_time(proc.pid)
+        return f"{self.host}:{proc.pid}:{start}"
+
+    def _parse(self, job: dict) -> tuple[str, int, int | None] | None:
+        try:
+            host, pid, start = (job.get("backend_id") or "").rsplit(":", 2)
+            return host, int(pid), None if start == "None" else int(start)
+        except ValueError:
+            return None
+
+    def _alive(self, pid: int, start: int | None) -> bool:
+        now = _proc_start_time(pid)
+        return now is not None and (start is None or now == start)
+
+    def poll(self, jobs: list[dict]) -> dict[int, tuple[str, str | None]]:
+        out: dict[int, tuple[str, str | None]] = {}
+        for job in jobs:
+            proc = self._procs.get(job["id"])
+            if proc is not None:
+                if proc.poll() is None:
+                    out[job["id"]] = ("running", None)
+                    continue
+                del self._procs[job["id"]]
+                workdir = Path(job["workdir"])
+                if read_exit_code(workdir) is None:
+                    # Killed before the trap could run
+                    (workdir / EXIT_FILE).write_text(str(proc.returncode))
+                out[job["id"]] = ("lost", "its process ended without an exit code")
+                continue
+            parsed = self._parse(job)
+            if parsed is None:
+                out[job["id"]] = ("lost", f"bad runner id {job.get('backend_id')!r}")
+            elif parsed[0] != self.host:
+                # Only a pal process on that machine can see it
+                out[job["id"]] = ("running", f"on {parsed[0]}")
+            elif self._alive(parsed[1], parsed[2]):
+                out[job["id"]] = ("running", None)
+            else:
+                out[job["id"]] = ("lost", "its process ended without an exit code")
+        return out
+
+    def cancel(self, job: dict) -> None:
+        parsed = self._parse(job)
+        if parsed is None or parsed[0] != self.host:
+            return
+        _, pid, start = parsed
+        if self._alive(pid, start):
+            # Its own session and process group: the job's children too
+            try:
+                os.killpg(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+
+
 class CondorBackend:
     name = "condor"
 
@@ -292,6 +387,14 @@ class CondorBackend:
             subprocess.run(
                 ["condor_rm", job["backend_id"].split(".")[0]], capture_output=True
             )
+
+
+def make_frontend(config: Config) -> Backend:
+    """What runs `frontend` jobs: detached processes here, except that a
+    dry run never runs anything."""
+    if config.backend.kind == "dry-run":
+        return DryRunBackend()
+    return DetachedBackend()
 
 
 def make_backend(config: Config) -> Backend:

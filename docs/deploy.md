@@ -73,10 +73,11 @@ It binds to 127.0.0.1; reach it with `ssh -L 8000:localhost:8000 <host>`.
 
 If a long-running process isn't possible, run `pal tick -c pal.yaml` from cron
 every minute instead (condor backend only) and use the CLI for everything
-else.
+else. Frontend jobs (`characterise.cluster: frontend`) work there too: a tick
+starts them detached and a later tick on the same host picks up the result.
 
-Restarting the server is safe: condor jobs keep running and are picked up
-again. Jobs of the `local` backend are marked failed on restart.
+Restarting the server is safe: condor and frontend jobs keep running and are
+picked up again. Jobs of the `local` backend are marked failed on restart.
 
 ## ssx-live (optional)
 

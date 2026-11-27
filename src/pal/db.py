@@ -736,14 +736,24 @@ class Database:
             ).fetchone()
             return _decode(row, ("inputs", "stats"))
 
-    def count_active(self) -> int:
+    def count_active(
+        self, backend: str | None = None, exclude_backend: str | None = None
+    ) -> int:
+        """Jobs submitted, running or held, optionally only those on one
+        backend, or those not on one."""
+        states = [s for s in ACTIVE_STATES if s != "queued"]
+        sql = (
+            f"SELECT COUNT(*) FROM jobs WHERE state IN ({','.join('?' * len(states))})"
+        )
+        args: list[Any] = list(states)
+        if backend is not None:
+            sql += " AND backend = ?"
+            args.append(backend)
+        if exclude_backend is not None:
+            sql += " AND backend IS NOT ?"
+            args.append(exclude_backend)
         with self.connect() as conn:
-            row = conn.execute(
-                f"SELECT COUNT(*) FROM jobs WHERE state IN "
-                f"({','.join('?' * (len(ACTIVE_STATES) - 1))})",
-                [s for s in ACTIVE_STATES if s != "queued"],
-            ).fetchone()
-            return int(row[0])
+            return int(conn.execute(sql, args).fetchone()[0])
 
     # Products
 

@@ -217,6 +217,23 @@ class BackendConfig(Strict):
     condor: CondorConfig = CondorConfig()
 
 
+class FrontendConfig(Strict):
+    # Jobs pal runs itself on the server machine, outside the backend
+    # (`characterise.cluster: frontend`): started detached, so they survive a
+    # server restart and `pal tick` doesn't wait for them, and taken oldest
+    # first. They don't count towards backend.max_in_flight.
+    max_in_flight: int = 1
+    # Threads each one may use; null: the program's own default (all cores)
+    nproc: int | None = 8
+
+    @field_validator("max_in_flight", "nproc")
+    @classmethod
+    def _positive(cls, value: int | None, info: ValidationInfo) -> int | None:
+        if value is not None and value < 1:
+            raise ValueError(f"{info.field_name} must be at least 1")
+        return value
+
+
 class RabbitMQConfig(Strict):
     enabled: bool = False
     # Prefer url_file: the config file is shown in the web UI, backed up to
@@ -269,6 +286,9 @@ class CharacteriseConfig(Strict):
     enabled: bool = False
     # Candidate samples for the cell decision. null: no cell decision.
     samples: list[str] | None = None
+    # Where the jobs run: `backend` (the configured one, e.g. condor) or
+    # `frontend` (on the server machine itself; see the `frontend` section)
+    cluster: Literal["backend", "frontend"] = "backend"
     # Only for the DIALS approach (default-v1 and those extending it):
     max_images: int = 300  # spread evenly over the run
     index_without_cell: bool = True  # also index with no cell, to see what's there
@@ -277,13 +297,13 @@ class CharacteriseConfig(Strict):
     # ...unless the runner-up indexes at least this fraction of the best's rate,
     # which flags the run as possibly mixed instead
     mixed_ratio: float = 0.25
-    # At most this many characterise jobs submitted or running at once from
-    # one group of runs (a folded block on the Runs page: consecutive runs
+    # Backend only: at most this many characterise jobs submitted or running
+    # at once from one group of runs (a folded block on the Runs page: consecutive runs
     # with the same chip, or alike in everything else); the rest wait
     # queued. null for no limit beyond backend.max_in_flight.
     max_per_group: int | None = 2
-    # At most this many characterise jobs submitted or running at once in
-    # all; the rest wait queued. null for no limit beyond max_per_group and
+    # Backend only: at most this many characterise jobs submitted or running
+    # at once in all; the rest wait queued. null for no limit beyond max_per_group and
     # backend.max_in_flight.
     max_in_flight: int | None = None
 
@@ -378,6 +398,7 @@ class Config(Strict):
     nexus: NexusConfig = NexusConfig()
     software: SoftwareConfig = SoftwareConfig()
     backend: BackendConfig = BackendConfig()
+    frontend: FrontendConfig = FrontendConfig()
     features: FeaturesConfig = FeaturesConfig()
     samples: dict[str, Sample] = {}
     geometry: dict[str, Path] = {}
@@ -477,6 +498,10 @@ class Config(Strict):
     def data_paths(self) -> list[Path]:
         """Every detector data directory, without repeats."""
         return list(dict.fromkeys(self.detector_path(n) for n in self.detectors))
+
+    def cluster_for(self, stage: str) -> Literal["backend", "frontend"]:
+        """Where a stage's jobs run."""
+        return self.characterise.cluster if stage == "characterise" else "backend"
 
     def characterise_candidates(self) -> list[str]:
         """The samples a characterise job decides between; none unless

@@ -10,11 +10,14 @@ Automatic rules (anything else needs a person):
     approach changed since its last job.
   - downstream: a current reduce product, unless the downstream approach
     changed since its last job.
-Jobs are created `queued`, and submitted only while fewer than
-`backend.max_in_flight` are active, and characterise jobs only while fewer
-than `characterise.max_in_flight` in all, and fewer than
+Jobs are created `queued`, oldest first. Each stage's jobs run on the
+backend or, for characterise with `characterise.cluster: frontend`, on this
+machine (jobs.DetachedBackend). Backend jobs are submitted only while fewer
+than `backend.max_in_flight` are active, and characterise ones only while
+fewer than `characterise.max_in_flight` in all, and fewer than
 `characterise.max_per_group` from the same group of runs (fold.py), are
-submitted or running. The server starts making each run's .nxs once the run is ready; a job that reads it waits, queued, until it exists
+submitted or running; frontend jobs only while fewer than
+`frontend.max_in_flight` are. The server starts making each run's .nxs once the run is ready; a job that reads it waits, queued, until it exists
 (see nexus.py).
 """
 
@@ -34,6 +37,7 @@ from .jobs import (
     collect_results,
     create_job,
     make_backend,
+    make_frontend,
     prepare_workdir,
     read_exit_code,
 )
@@ -71,13 +75,16 @@ class Scheduler:
         backend: Backend | None = None,
         listeners: list[Listener] | None = None,
         nexus: Literal["background", "inline"] = "inline",
+        frontend: Backend | None = None,
     ):
         """`nexus`: how to make a run's .nxs before submitting a job that
         reads it. The server makes them in the `background`; one-off commands
-        `inline`. Job scripts never make it themselves."""
+        `inline`. Job scripts never make it themselves. `frontend` runs the
+        jobs of stages whose cluster is `frontend`."""
         self.config = config
         self.db = db
         self.backend = backend or make_backend(config)
+        self.frontend = frontend or make_frontend(config)
         self.listeners = listeners or []
         self.nexus = nexus
         # Runs whose .nxs has been asked for since this scheduler started
@@ -107,8 +114,11 @@ class Scheduler:
                 continue
             self._finish(job, code)
             finished += 1
+        polled: dict[int, tuple[str, str | None]] = {}
+        for backend, jobs in self._by_backend(pending_poll):
+            polled.update(backend.poll(jobs))
         if pending_poll:
-            for job_id, (state, message) in self.backend.poll(pending_poll).items():
+            for job_id, (state, message) in polled.items():
                 job = next(j for j in pending_poll if j["id"] == job_id)
                 if state == "lost":
                     # One last look: it may have just finished
@@ -134,6 +144,22 @@ class Scheduler:
                 elif state != job["state"] or message != job.get("message"):
                     self.db.update_job(job_id, state=state, message=message)
         return finished
+
+    def _backend_for(self, job: dict) -> Backend:
+        """The backend a submitted job is on, from the name it recorded."""
+        if (
+            job.get("backend") == self.frontend.name
+            and self.frontend is not self.backend
+        ):
+            return self.frontend
+        return self.backend
+
+    def _by_backend(self, jobs: list[dict]) -> list[tuple[Backend, list[dict]]]:
+        groups: dict[int, tuple[Backend, list[dict]]] = {}
+        for job in jobs:
+            backend = self._backend_for(job)
+            groups.setdefault(id(backend), (backend, []))[1].append(job)
+        return list(groups.values())
 
     def _finish(self, job: dict, code: int) -> None:
         now = time.time()
@@ -253,24 +279,40 @@ class Scheduler:
     # Submission
 
     def submit_queued(self) -> int:
-        slots = self.config.backend.max_in_flight - self.db.count_active()
-        if slots <= 0:
-            return 0
+        front = self.frontend.name
+        separate = front != self.backend.name
+        slots = self.config.backend.max_in_flight - self.db.count_active(
+            exclude_backend=front if separate else None
+        )
+        front_slots = self.config.frontend.max_in_flight - (
+            self.db.count_active(backend=front) if separate else 0
+        )
         submitted = 0
         queued = sorted(self.db.jobs(states=("queued",)), key=lambda j: j["id"])
         group_room = self._characterise_group_room(queued)
         char_room = self._characterise_room()
         for job in queued:
-            if submitted >= slots:
+            if slots <= 0 and front_slots <= 0:
                 break
+            on_frontend = self.config.cluster_for(job["stage"]) == "frontend"
+            if on_frontend:
+                if front_slots <= 0:
+                    continue
+            elif slots <= 0:
+                continue
             if (
-                job["stage"] == "characterise"
+                not on_frontend
+                and job["stage"] == "characterise"
                 and char_room is not None
                 and char_room <= 0
             ):
                 continue
             group = None
-            if group_room is not None and job["stage"] == "characterise":
+            if (
+                not on_frontend
+                and group_room is not None
+                and job["stage"] == "characterise"
+            ):
                 group = group_room[0].get(_target_run(job))
                 if group is not None and group_room[1].get(group, group_room[2]) <= 0:
                     continue
@@ -300,9 +342,10 @@ class Scheduler:
                 continue
             if not self._nexus_ready(job, plan):
                 continue
+            backend = self.frontend if on_frontend else self.backend
             try:
                 workdir = prepare_workdir(self.config, plan, job["id"])
-                backend_id = self.backend.submit(job, workdir)
+                backend_id = backend.submit(job, workdir)
             except Exception as e:  # noqa: BLE001
                 logger.exception("Submitting job %s", job["id"])
                 self.db.update_job(
@@ -316,11 +359,15 @@ class Scheduler:
                 job["id"],
                 state="submitted",
                 **({"message": None} if job.get("message") == MAKING_NXS else {}),
-                backend=self.backend.name,
+                backend=backend.name,
                 backend_id=backend_id,
                 submitted_at=time.time(),
             )
             submitted += 1
+            if on_frontend:
+                front_slots -= 1
+                continue
+            slots -= 1
             if job["stage"] == "characterise" and char_room is not None:
                 char_room -= 1
             if group_room is not None and group is not None:
@@ -334,8 +381,16 @@ class Scheduler:
         limit = self.config.characterise.max_in_flight
         if limit is None:
             return None
-        active = self.db.jobs(stage="characterise", states=ACTIVE_STATES)
+        active = self._backend_characterise_jobs()
         return limit - sum(j["state"] != "queued" for j in active)
+
+    def _backend_characterise_jobs(self) -> list[dict]:
+        """Active characterise jobs, but not those on the frontend."""
+        return [
+            j
+            for j in self.db.jobs(stage="characterise", states=ACTIVE_STATES)
+            if self.frontend is self.backend or j.get("backend") != self.frontend.name
+        ]
 
     def _characterise_group_room(
         self, queued: list[dict]
@@ -348,7 +403,7 @@ class Scheduler:
             return None
         groups = fold_groups(self.db.runs(), self.db.detector_counts())
         room: dict[int, int] = {}
-        for job in self.db.jobs(stage="characterise", states=ACTIVE_STATES):
+        for job in self._backend_characterise_jobs():
             group = groups.get(_target_run(job))
             if job["state"] != "queued" and group is not None:
                 room[group] = room.get(group, limit) - 1
@@ -437,7 +492,7 @@ class Scheduler:
         if job is None or job["state"] not in ACTIVE_STATES:
             return False
         if job["state"] != "queued":
-            self.backend.cancel(job)
+            self._backend_for(job).cancel(job)
         self.db.update_job(
             job_id,
             state="cancelled",
@@ -456,7 +511,7 @@ class Scheduler:
         if job["state"] not in ("held", "failed"):
             return f"not retried: {job['state']}"
         if job["state"] == "held":
-            self.backend.cancel(job)
+            self._backend_for(job).cancel(job)
             reason = job.get("message") or "held"
             self.db.update_job(
                 job_id,
