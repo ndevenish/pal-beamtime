@@ -124,8 +124,9 @@ Each step is shippable on its own; the Jinja UI keeps working until step 7.
   instead of falling back to Jinja.
 - The build goes to `src/pal/web/dist/` (gitignored) rather than
   `frontend/dist/`, so a wheel could include it later (option C).
-- Plain MUI tables for the short lists (pending, stale, config); DataGrid only
-  for runs and jobs. MIT DataGrid caps pages at 100 rows.
+- Plain MUI tables for the short lists (pending, stale, config). Runs and jobs
+  began on DataGrid, but the MIT DataGrid caps pages at 100 rows, so they now
+  use our own sortable `DataTable` (runs unpaginated, jobs 300 a page).
 - Config edits open the server's preview (impact + diff) in a dialog; the
   form keeps what was typed when the server refuses it.
 - `openapi-fetch` gives typed requests from the generated `paths` type.

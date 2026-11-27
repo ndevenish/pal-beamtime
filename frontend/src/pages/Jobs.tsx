@@ -5,10 +5,10 @@ import IconButton from "@mui/material/IconButton";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Tooltip from "@mui/material/Tooltip";
-import { DataGrid, type GridColDef } from "@mui/x-data-grid";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 import { call, client, type Job } from "../api/client";
+import { DataTable, type Column } from "../components/DataTable";
 import { ErrorAlert, LogLink, Muted, PageTitle, StateChip, TargetLink } from "../components/common";
 import { useQueue } from "../components/useQueue";
 import { fmtTime } from "../format";
@@ -43,27 +43,26 @@ export default function Jobs() {
     setParams(next);
   };
 
-  const columns: GridColDef<Job>[] = [
+  const columns: Column<Job>[] = [
     {
       field: "id",
       headerName: "Job",
       width: 70,
       type: "number",
       align: "left",
-      headerAlign: "left",
     },
     { field: "stage", headerName: "Stage", width: 100 },
     {
       field: "target",
       headerName: "Target",
       width: 200,
-      renderCell: ({ row }) => <TargetLink target={row.target} />,
+      render: (row) => <TargetLink target={row.target} />,
     },
     {
       field: "state",
       headerName: "State",
       width: 100,
-      renderCell: ({ row }) => <StateChip state={row.state} />,
+      render: (row) => <StateChip state={row.state} />,
     },
     { field: "approach", headerName: "Approach", width: 150 },
     { field: "requested_by", headerName: "By", width: 90 },
@@ -71,32 +70,29 @@ export default function Jobs() {
       field: "created_at",
       headerName: "Created",
       width: 120,
-      valueFormatter: (v: number) => fmtTime(v),
+      render: (row) => fmtTime(row.created_at),
     },
     {
       field: "finished_at",
       headerName: "Finished",
       width: 120,
-      valueFormatter: (v: number | null) => fmtTime(v),
+      render: (row) => fmtTime(row.finished_at),
     },
     { field: "backend_id", headerName: "Backend id", width: 110 },
     {
       field: "message",
       headerName: "Message",
-      flex: 1,
       minWidth: 200,
-      renderCell: ({ row }) => <Muted>{row.message ?? ""}</Muted>,
+      render: (row) => <Muted>{row.message ?? ""}</Muted>,
     },
     {
       field: "actions",
       headerName: "",
       width: 90,
       sortable: false,
-      filterable: false,
-      // Kept in view when the table scrolls sideways (see `sx` below)
-      cellClassName: "pal-actions",
-      headerClassName: "pal-actions",
-      renderCell: ({ row }) => (
+      // Kept in view when the table scrolls sideways
+      stickyRight: true,
+      render: (row) => (
         <Box sx={{ display: "flex", gap: 1, alignItems: "center", height: "100%" }}>
           <LogLink jobId={row.id} />
           {ACTIVE.includes(row.state) && (
@@ -154,30 +150,13 @@ export default function Jobs() {
       </Box>
       <ErrorAlert error={cancel.error ?? error} />
       <ErrorAlert error={jobs.error} title="Not refreshed:" />
-      <DataGrid
+      <DataTable
         rows={jobs.data ?? []}
         columns={columns}
+        getRowId={(j) => j.id}
         loading={jobs.isPending}
-        density="compact"
-        autoHeight
-        disableRowSelectionOnClick
-        initialState={{ pagination: { paginationModel: { pageSize: 100 } } }}
-        pageSizeOptions={[25, 50, 100]}
-        localeText={{ noRowsLabel: "No jobs." }}
-        // Render every column, so the sticky actions column is never dropped
-        columnBufferPx={10_000}
-        sx={{
-          bgcolor: "background.paper",
-          // Column pinning is a Pro feature: stick the actions to the right edge
-          "& .pal-actions": {
-            position: "sticky",
-            right: 0,
-            zIndex: 1,
-            bgcolor: "background.paper",
-            borderLeft: 1,
-            borderLeftColor: "divider",
-          },
-        }}
+        pageSize={300}
+        noRows="No jobs."
       />
       {dialog}
     </>

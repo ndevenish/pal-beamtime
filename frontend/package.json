@@ -17,7 +17,6 @@
     "@emotion/styled": "^11.14.1",
     "@mui/icons-material": "^9.6.0",
     "@mui/material": "^9.6.0",
-    "@mui/x-data-grid": "^9.18.0",
     "@tanstack/react-query": "^5.108.4",
     "diffrant": "file:lib/diffrant",
     "openapi-fetch": "^0.17.0",

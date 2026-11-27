@@ -8,13 +8,6 @@ import Paper from "@mui/material/Paper";
 import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
-import {
-  DataGrid,
-  type GridColDef,
-  type GridRowId,
-  type GridRowSelectionModel,
-  type GridSortModel,
-} from "@mui/x-data-grid";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import ClearIcon from "@mui/icons-material/Clear";
@@ -23,6 +16,13 @@ import SearchIcon from "@mui/icons-material/Search";
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { call, client, type Schemas } from "../api/client";
 import { useConfigOverview } from "../api/queries";
+import {
+  DataTable,
+  type Checked,
+  type Column,
+  type Selection,
+  type Sort,
+} from "../components/DataTable";
 import { ErrorAlert, Link, LogLink, Muted, PageTitle, StateChip } from "../components/common";
 import { useNotify } from "../components/notify";
 import { TagChips, TagsInput } from "../components/TagsInput";
@@ -56,18 +56,18 @@ const detectorText = (row: RunRow) =>
     .join(" ");
 
 /** The Runs table's columns; `toggle` folds or unfolds a block. */
-function makeColumns(toggle: (id: string) => void): GridColDef<DisplayRow>[] {
+function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
   // A column whose value is the run's, or for a block what its runs share
   const shared = (
     field: string,
     headerName: string,
     width: number,
     value: (r: RunRow) => string | null | undefined,
-  ): GridColDef<DisplayRow> => ({
+  ): Column<DisplayRow> => ({
     field,
     headerName,
     width,
-    valueGetter: (_, row) => value(row.kind === "run" ? row.run : row.runs[0]),
+    value: (row) => value(row.kind === "run" ? row.run : row.runs[0]),
   });
   // A number column, summed over a block
   const summed = (
@@ -75,12 +75,12 @@ function makeColumns(toggle: (id: string) => void): GridColDef<DisplayRow>[] {
     headerName: string,
     width: number,
     value: (r: RunRow) => number | null | undefined,
-  ): GridColDef<DisplayRow> => ({
+  ): Column<DisplayRow> => ({
     field,
     headerName,
     width,
     type: "number",
-    valueGetter: (_, row) => (row.kind === "run" ? value(row.run) : sum(row.runs.map(value))),
+    value: (row) => (row.kind === "run" ? value(row.run) : sum(row.runs.map(value))),
   });
   return [
     {
@@ -89,9 +89,8 @@ function makeColumns(toggle: (id: string) => void): GridColDef<DisplayRow>[] {
       width: 150,
       type: "number",
       align: "left",
-      headerAlign: "left",
-      valueGetter: (_, row) => (row.kind === "run" ? row.run.run : row.runs[0].run),
-      renderCell: ({ row }) => {
+      value: (row) => (row.kind === "run" ? row.run.run : row.runs[0].run),
+      render: (row) => {
         if (row.kind === "run") {
           return (
             <Box component="span" sx={{ pl: row.member ? 4 : 0 }}>
@@ -123,9 +122,9 @@ function makeColumns(toggle: (id: string) => void): GridColDef<DisplayRow>[] {
       field: "ready_at",
       headerName: "Data",
       width: 90,
-      valueGetter: (_, row) =>
+      value: (row) =>
         (row.kind === "run" ? row.run : row.runs[0]).ready_at ? "ready" : "arriving",
-      renderCell: ({ row }) => {
+      render: (row) => {
         if (row.kind === "group") {
           return <StateChip state={row.runs[0].ready_at ? "ready" : "arriving"} />;
         }
@@ -143,7 +142,7 @@ function makeColumns(toggle: (id: string) => void): GridColDef<DisplayRow>[] {
     shared("chip", "Chip", 90, (r) => r.chip),
     {
       ...shared("tags", "Tags", 160, (r) => r.tags.join(", ")),
-      renderCell: ({ row }) => (
+      render: (row) => (
         <TagChips tags={(row.kind === "run" ? row.run : row.runs[0]).tags} empty="" />
       ),
     },
@@ -151,11 +150,11 @@ function makeColumns(toggle: (id: string) => void): GridColDef<DisplayRow>[] {
       field: "confirmed_at",
       headerName: "Confirmed",
       width: 130,
-      valueGetter: (_, row) => {
+      value: (row) => {
         const r = row.kind === "run" ? row.run : row.runs[0];
         return r.confirmed_at ?? (r.ready_at && !r.bad ? 0 : null);
       },
-      renderCell: ({ row }) => {
+      render: (row) => {
         const r = row.kind === "run" ? row.run : row.runs[0];
         if (r.confirmed_at) {
           return row.kind === "group" ? (
@@ -173,8 +172,8 @@ function makeColumns(toggle: (id: string) => void): GridColDef<DisplayRow>[] {
       field: "integrate",
       headerName: "Integrate",
       width: 220,
-      valueGetter: (_, row) => (row.kind === "run" ? (row.run.job?.state ?? "") : ""),
-      renderCell: ({ row }) => {
+      value: (row) => (row.kind === "run" ? (row.run.job?.state ?? "") : ""),
+      render: (row) => {
         if (row.kind === "run") {
           const job = row.run.job;
           return (
@@ -205,9 +204,7 @@ function makeColumns(toggle: (id: string) => void): GridColDef<DisplayRow>[] {
       headerName: "",
       width: 50,
       sortable: false,
-      filterable: false,
-      renderCell: ({ row }) =>
-        row.kind === "run" && row.run.job && <LogLink jobId={row.run.job.id} />,
+      render: (row) => row.kind === "run" && row.run.job && <LogLink jobId={row.run.job.id} />,
     },
   ];
 }
@@ -245,45 +242,14 @@ function clearable(value: string, onClear: () => void, start?: ReactNode) {
   };
 }
 
-/** The table's selection: the selected runs shown as rows, and every block all of whose runs are selected. */
-function gridSelection(display: DisplayRow[], selected: Set<number>): GridRowSelectionModel {
-  const ids = new Set<GridRowId>();
-  for (const d of display) {
-    if (d.kind === "run" ? selected.has(d.run.run) : d.runs.every((r) => selected.has(r.run))) {
-      ids.add(d.id);
-    }
-  }
-  return { type: "include", ids };
-}
+/** The runs a table row stands for. */
+const rowRuns = (d: DisplayRow): number[] =>
+  d.kind === "run" ? [d.run.run] : d.runs.map((r) => r.run);
 
-/**
- * The runs selected after the table changed its selection from `before` to
- * `model`. Ticking a block selects all its runs; runs not shown keep theirs.
- */
-function applySelection(
-  display: DisplayRow[],
-  selected: Set<number>,
-  before: GridRowSelectionModel,
-  model: GridRowSelectionModel,
-): Set<number> {
-  const has = (id: GridRowId) => (model.type === "include") === model.ids.has(id);
-  const next = new Set(selected);
-  for (const d of display) {
-    if (d.kind === "run") {
-      if (has(d.id)) next.add(d.run.run);
-      else next.delete(d.run.run);
-    }
-  }
-  // After the runs, so a block's tick wins over its unfolded runs' rows
-  for (const d of display) {
-    if (d.kind === "group" && has(d.id) !== before.ids.has(d.id)) {
-      for (const r of d.runs) {
-        if (has(d.id)) next.add(r.run);
-        else next.delete(r.run);
-      }
-    }
-  }
-  return next;
+/** Whether all, some or none of `runs` are selected. */
+function checkedOf(runs: number[], selected: Set<number>): Checked {
+  const n = runs.filter((r) => selected.has(r)).length;
+  return n === 0 ? false : n === runs.length ? true : "some";
 }
 
 export default function Runs() {
@@ -331,9 +297,9 @@ export default function Runs() {
   // Consecutive runs that look alike fold into one row, in the default order
   // only: sorting by a column shows every run.
   const [fold, setFold] = useState(storedFold);
-  const [sortModel, setSortModel] = useState<GridSortModel>([]);
+  const [sort, setSort] = useState<Sort | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  const folding = fold && sortModel.length === 0;
+  const folding = fold && sort === null;
   const display = useMemo((): DisplayRow[] => {
     const single = (r: RunRow, member = false): DisplayRow => ({
       kind: "run",
@@ -363,7 +329,25 @@ export default function Runs() {
       ),
     [],
   );
-  const selection = useMemo(() => gridSelection(display, selected), [display, selected]);
+  // Ticking a block (or the header) selects all its runs, or clears them if
+  // they were all selected already. Runs not shown keep their selection.
+  const toggleRuns = (runs: number[]) => {
+    const next = new Set(selected);
+    const all = checkedOf(runs, selected) === true;
+    for (const r of runs) {
+      if (all) next.delete(r);
+      else next.add(r);
+    }
+    setSelected(next);
+    setRunsText(compressRuns(next));
+  };
+  const shownRuns = useMemo(() => shown.map((r) => r.run), [shown]);
+  const selection: Selection<DisplayRow> = {
+    checked: (d) => checkedOf(rowRuns(d), selected),
+    onToggle: (d) => toggleRuns(rowRuns(d)),
+    all: checkedOf(shownRuns, selected),
+    onToggleAll: () => toggleRuns(shownRuns),
+  };
 
   const typeRuns = (text: string) => {
     setRunsText(text);
@@ -550,34 +534,20 @@ export default function Runs() {
           </Muted>
         )}
       </Box>
-      <DataGrid
+      <DataTable
         rows={display}
         columns={columns}
+        getRowId={(d) => d.id}
         loading={runs.isPending}
-        checkboxSelection
-        disableRowSelectionOnClick
-        rowSelectionModel={selection}
-        onRowSelectionModelChange={(model) => {
-          const next = applySelection(display, selected, selection, model);
-          setSelected(next);
-          setRunsText(compressRuns(next));
-        }}
-        sortModel={sortModel}
-        onSortModelChange={setSortModel}
-        getRowClassName={({ row }) => (row.kind === "group" ? "run-block" : "")}
-        density="compact"
-        autoHeight
-        initialState={{ pagination: { paginationModel: { pageSize: 100 } } }}
-        pageSizeOptions={[25, 50, 100]}
-        localeText={{
-          noRowsLabel: rows.length
+        selection={selection}
+        sort={sort}
+        onSortChange={setSort}
+        rowSx={(d) => (d.kind === "group" ? { bgcolor: "action.hover" } : undefined)}
+        noRows={
+          rows.length
             ? "No runs match"
-            : `No runs seen yet in ${config.data?.data_paths.join(" or ") ?? "the data directories"}`,
-        }}
-        sx={{
-          bgcolor: "background.paper",
-          "& .run-block": { bgcolor: "action.hover" },
-        }}
+            : `No runs seen yet in ${config.data?.data_paths.join(" or ") ?? "the data directories"}`
+        }
       />
     </>
   );
