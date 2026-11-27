@@ -271,6 +271,8 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
 }
 
 const EMPTY = { sample: "", chip: "", notes: "" };
+// The Sample menu's choice to clear the runs' sample (no real key starts with a space)
+const NO_SAMPLE = " none";
 
 const FOLD_KEY = "pal-runs-fold";
 
@@ -429,7 +431,8 @@ export default function Runs() {
         client.POST("/api/annotate", {
           body: {
             runs: runsText,
-            sample: fields.sample || null,
+            sample: fields.sample === NO_SAMPLE ? null : fields.sample || null,
+            clear: fields.sample === NO_SAMPLE ? ["sample"] : [],
             chip: fields.chip || null,
             notes: fields.notes || null,
             add_tags: tags.filter((t) => !isRemoval(t)),
@@ -509,6 +512,9 @@ export default function Runs() {
         >
           <MenuItem value="">
             <em>(unchanged)</em>
+          </MenuItem>
+          <MenuItem value={NO_SAMPLE}>
+            <em>No sample</em>
           </MenuItem>
           {config.data?.samples.map((s) => (
             <MenuItem key={s.key} value={s.key}>
