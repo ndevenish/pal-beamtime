@@ -98,6 +98,11 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   the edge); it applies on top of a reference geometry. Override the values
   with `extends: pedestal-v1` and `params`. It is an alternative to compare,
   not the default.
+- **Spot-finding options.** An integrate approach's `spotfinding_phil` param
+  is written to `spotfinding.phil` in the job and given to xia2.ssx, e.g. to
+  leave powder rings out of indexing:
+  `spotfinder.filter.resolution_range = 3.49 3.65` (one line per ring).
+  Its text is part of the approach, so changing it makes results stale.
 
 State lives in SQLite (`server.db`); the YAML config holds only what people
 decide. Edits to the config are picked up live; an invalid edit is ignored

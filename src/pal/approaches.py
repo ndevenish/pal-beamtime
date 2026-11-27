@@ -11,6 +11,9 @@ from __future__ import annotations
 # set when there is none. An approach with a `pedestal` param (pedestal-v1)
 # gets detector corrections: spot finding and integration then see
 # (raw - pedestal) / gain, and counts outside the trusted range are masked.
+# A `spotfinding_phil` param is written verbatim to spotfinding.phil for
+# xia2.ssx's spot finding (e.g. spotfinder.filter.resolution_range to leave
+# out powder rings); being a param, its text is part of the fingerprint.
 INTEGRATE_DEFAULT = r"""
 {%- if distance or "pedestal" in params %}
 cat > import.phil <<EOF
@@ -25,6 +28,11 @@ geometry.detector.panel {
 }
 {%- endif %}
 EOF
+{%- endif %}
+{%- if params.get("spotfinding_phil") %}
+cat > spotfinding.phil <<'PAL_PHIL_EOF'
+{{ params.spotfinding_phil | trim }}
+PAL_PHIL_EOF
 {%- endif %}
 {%- if params.get("nproc") %}
 NPROC={{ params.get("nproc") }}
@@ -51,6 +59,9 @@ xia2.ssx \
 {%- endif %}
 {%- if distance or "pedestal" in params %}
     dials_import.phil=import.phil \
+{%- endif %}
+{%- if params.get("spotfinding_phil") %}
+    spotfinding.phil=spotfinding.phil \
 {%- endif %}
 {%- for arg in params.get("extra_args", []) %}
     {{ arg }} \

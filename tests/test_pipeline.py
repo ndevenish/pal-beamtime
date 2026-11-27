@@ -168,3 +168,43 @@ def test_pedestal_approach(factory, db, clock):
     assert script.replace("    dials_import.phil=import.phil \\\n", "").endswith(
         default[default.index("xia2.ssx \\") :]
     )
+
+
+def test_spotfinding_phil(factory, db, clock):
+    config = ready_runs(factory, db, clock, [1])
+    db.annotate([1], {"sample": "cld"})
+    default_plan = plan_integrate(config, db, 1)
+    default = render_script(config, default_plan)
+    assert "spotfinding.phil" not in default
+
+    def with_phil(text):
+        factory.write(
+            approaches={
+                "integrate": {
+                    "current": "rings",
+                    "available": {
+                        "rings": {
+                            "extends": "default-v1",
+                            "params": {"spotfinding_phil": text},
+                        }
+                    },
+                }
+            }
+        )
+        config = factory.load()
+        plan = plan_integrate(config, db, 1)
+        return plan, render_script(config, plan)
+
+    phil = "spotfinder.filter.resolution_range = 3.49 3.65\n"
+    plan, script = with_phil(phil)
+    # Quoted heredoc: the phil text is written without shell expansion
+    assert (
+        "cat > spotfinding.phil <<'PAL_PHIL_EOF'\n"
+        "spotfinder.filter.resolution_range = 3.49 3.65\n"
+        "PAL_PHIL_EOF\n"
+    ) in script
+    assert "    spotfinding.phil=spotfinding.phil \\\n" in script
+    assert plan.input_hash != default_plan.input_hash
+    # The phil text is part of the hash, so changing it makes results stale
+    other, _ = with_phil("spotfinder.filter.resolution_range = 4.25 4.6\n")
+    assert other.input_hash != plan.input_hash
