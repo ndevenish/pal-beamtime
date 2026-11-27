@@ -12,9 +12,10 @@ import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Tooltip from "@mui/material/Tooltip";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { call, client, type Job } from "../api/client";
-import { DataTable, type Column } from "../components/DataTable";
+import { DataTable, type Column, type Selection } from "../components/DataTable";
 import { ErrorAlert, LogLink, Muted, PageTitle, StateChip, TargetLink } from "../components/common";
 import { useQueue } from "../components/useQueue";
 import { useNotify } from "../components/notify";
@@ -82,6 +83,7 @@ export default function Jobs() {
       return outcomes;
     },
     onSuccess: (outcomes) => {
+      setSelected(new Set());
       const queued = outcomes.filter((o) => o.startsWith("queued")).length;
       notify(
         `Retried ${plural(queued, "job")}` +
@@ -91,6 +93,29 @@ export default function Jobs() {
     },
   });
   const held = (jobs.data ?? []).filter((j) => j.state === "held");
+  // Failed jobs can be ticked and retried together. Only the ticked jobs
+  // still shown count, so a job that has gone from the list isn't retried.
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const failed = (jobs.data ?? []).filter((j) => j.state === "failed");
+  const ticked = failed.filter((j) => selected.has(j.id)).map((j) => j.id);
+  const toggle = (ids: number[]) => {
+    const next = new Set(selected);
+    const all = ids.every((id) => next.has(id));
+    for (const id of ids) {
+      if (all) next.delete(id);
+      else next.add(id);
+    }
+    setSelected(next);
+  };
+  const selection: Selection<Job> | undefined =
+    state === "failed" && failed.length > 0
+      ? {
+          checked: (j) => selected.has(j.id),
+          onToggle: (j) => toggle([j.id]),
+          all: ticked.length === 0 ? false : ticked.length === failed.length ? true : "some",
+          onToggleAll: () => toggle(failed.map((j) => j.id)),
+        }
+      : undefined;
   const setFilter = (key: string, value: string) => {
     const next = new URLSearchParams(params);
     next.set(key, value);
@@ -253,6 +278,16 @@ export default function Jobs() {
             Clear all {clearable.length}
           </Button>
         )}
+        {selection && (
+          <Button
+            variant="contained"
+            startIcon={<ReplayIcon />}
+            disabled={!ticked.length || retry.isPending}
+            onClick={() => retry.mutate(ticked)}
+          >
+            Retry {ticked.length ? `${ticked.length} selected` : "selected"}
+          </Button>
+        )}
       </Box>
       {held.length > 0 && (
         <Alert
@@ -281,6 +316,7 @@ export default function Jobs() {
         getRowId={(j) => j.id}
         loading={jobs.isPending}
         pageSize={300}
+        selection={selection}
         noRows="No jobs."
         rowSx={(j) => (j.cleared_at ? { opacity: 0.5 } : undefined)}
       />
