@@ -549,7 +549,12 @@ export default function Runs() {
           options={knownTags}
           allowRemove
           placeholder="tag, or -tag to remove"
-          sx={{ flex: "1 1 180px", minWidth: 120, maxWidth: 360 }}
+          // As wide as its pills, on one line: Notes gives way
+          sx={{
+            flex: "0 0 auto",
+            minWidth: 180,
+            "& .MuiAutocomplete-inputRoot": { flexWrap: "nowrap" },
+          }}
         />
         <TextField
           label="Notes"
