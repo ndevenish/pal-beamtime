@@ -98,8 +98,7 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
         if (row.kind === "run") {
           return (
             <Box component="span" sx={{ pl: row.member ? 4 : 0 }}>
-              <Link to={`/runs/${row.run.run}`}>{row.run.run}</Link>{" "}
-              {row.run.bad && <StateChip state="bad" label={row.run.mark ?? "bad"} />}
+              <Link to={`/runs/${row.run.run}`}>{row.run.run}</Link>
             </Box>
           );
         }
@@ -116,8 +115,7 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
             ) : (
               <ChevronRightIcon fontSize="small" sx={{ verticalAlign: "middle" }} />
             )}
-            {compressRuns(runs)} <Muted>({row.runs.length})</Muted>{" "}
-            {row.runs[0].bad && <StateChip state="bad" label={row.runs[0].mark ?? "bad"} />}
+            {compressRuns(runs)} <Muted>({row.runs.length})</Muted>
           </Box>
         );
       },
@@ -125,14 +123,20 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
     {
       field: "ready_at",
       headerName: "Data",
-      width: 90,
-      value: (row) =>
-        (row.kind === "run" ? row.run : row.runs[0]).ready_at ? "ready" : "arriving",
+      width: 140,
+      // A marked run shows why it isn't processed, in place of ready/arriving
+      value: (row) => {
+        const r = row.kind === "run" ? row.run : row.runs[0];
+        return r.bad ? (r.mark ?? "bad") : r.ready_at ? "ready" : "arriving";
+      },
       render: (row) => {
-        if (row.kind === "group") {
-          return <StateChip state={row.runs[0].ready_at ? "ready" : "arriving"} />;
+        const r = row.kind === "run" ? row.run : row.runs[0];
+        if (r.bad) {
+          return <StateChip state="bad" label={r.mark ?? "bad"} title="marked: not processed" />;
         }
-        const r = row.run;
+        if (row.kind === "group") {
+          return <StateChip state={r.ready_at ? "ready" : "arriving"} />;
+        }
         return r.ready_at ? (
           <StateChip state="ready" title={fmtTime(r.ready_at)} />
         ) : (
