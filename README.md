@@ -115,9 +115,11 @@ be viewed while it is still arriving.
 The rings use, in order: the run's refined reference geometry (the `geometry`
 table), the measured distance (`nexus.distance`, for the distance only), and
 the run's .nxs. pal makes each run's .nxs itself, once (and again only if the
-h5 changes): when the viewer or `pal nexus` first needs it, or before
-submitting the first job that reads it (the job waits, queued, "waiting for
-its .nxs"; if it can't be made, the job fails with the reason). It is made with the best geometry known at that moment: the
+h5 changes): `pal serve` starts on it as soon as the run is ready (unless it
+is marked bad), and otherwise it is made when the viewer or `pal nexus` first
+needs it, or before submitting the first job that reads it (the job waits,
+queued, "waiting for its .nxs"; if it can't be made, the job fails with the
+reason). It is made with the best geometry known at that moment: the
 refined geometry's distance and beam centre, else the measured distance, else
 the h5's own values. It isn't remade when those tables change later: jobs
 apply the refined geometry or measured distance at import, so results never

@@ -16,8 +16,8 @@
    The file's distance is not trusted: set the measured one in
    `nexus.distance` (mm, by run range; the web UI's Config → Distance page),
    which jobs give to dials.import (`geometry.detector.distance`) unless a
-   refined `geometry` covers the run. pal makes each run's .nxs once, before
-   its first job, with the best values known then (refined geometry, else
+   refined `geometry` covers the run. pal makes each run's .nxs once, as
+   soon as the run is ready, with the best values known then (refined geometry, else
    `nexus.distance`, else the file's); `pal nexus RUNS` makes it now, to check
    before confirming anything.
    To try another beam centre, `-b FAST,SLOW` sets it in pixels and

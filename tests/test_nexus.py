@@ -107,6 +107,31 @@ def test_job_waits_for_its_nxs(factory, db, clock, monkeypatch):
     assert job["state"] != "queued" and job["message"] != MAKING_NXS
 
 
+def wait_until(condition):
+    deadline = time.time() + 10
+    while not condition() and time.time() < deadline:
+        time.sleep(0.05)
+    return condition()
+
+
+def test_server_makes_the_nxs_once_a_run_is_ready(factory, db, clock):
+    config = ready_runs(factory, db, clock, [1, 2])
+    db.set_mark([2], "bad", "test")
+    scheduler = Scheduler(config, db, FakeBackend(), nexus="background")
+    scheduler.tick()
+    assert wait_until(nexus_target(config, db, 1).current)
+    assert not nexus_target(config, db, 2).current()
+    assert db.jobs() == []
+    # One-off commands leave it to the job that needs it
+    factory.add_run(3)
+    watcher = Watcher(config, db, clock=clock)
+    watcher.scan()
+    clock.advance(20)
+    watcher.scan()
+    Scheduler(config, db, FakeBackend()).tick()
+    assert not nexus_target(config, db, 3).current()
+
+
 def test_failed_nxs_fails_the_job(factory, db, clock, monkeypatch):
     config = ready_runs(factory, db, clock, [1])
 

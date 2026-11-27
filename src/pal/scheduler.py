@@ -9,8 +9,9 @@ Automatic rules (anything else needs a person):
   - downstream: a current reduce product, unless the downstream approach
     changed since its last job.
 Jobs are created `queued`, and submitted only while fewer than
-`backend.max_in_flight` are active. A job that reads a run's .nxs waits,
-queued, until pal has made it (see nexus.py).
+`backend.max_in_flight` are active. The server starts making each run's .nxs
+once the run is ready; a job that reads it waits, queued, until it exists
+(see nexus.py).
 """
 
 from __future__ import annotations
@@ -74,11 +75,14 @@ class Scheduler:
         self.backend = backend or make_backend(config)
         self.listeners = listeners or []
         self.nexus = nexus
+        # Runs whose .nxs has been asked for since this scheduler started
+        self._nexus_asked: set[int] = set()
 
     # The loop
 
     def tick(self) -> dict[str, int]:
         finished = self.poll()
+        self.prepare_nexus()
         created = self.auto_create()
         submitted = self.submit_queued()
         return {"finished": finished, "created": created, "submitted": submitted}
@@ -297,6 +301,26 @@ class Scheduler:
             )
             submitted += 1
         return submitted
+
+    def prepare_nexus(self) -> int:
+        """In the background only: start making the .nxs of each ready run
+        not marked bad, so it is there when a person confirms the run (and a
+        failure shows in the log before then). Each run is asked about once.
+        Returns how many were started."""
+        if self.nexus != "background" or not self.config.nexus.enabled:
+            return 0
+        started = 0
+        for row in self.db.runs():
+            run = row["run"]
+            if run in self._nexus_asked or row["ready_at"] is None or row["bad"]:
+                continue
+            self._nexus_asked.add(run)
+            try:
+                state, _ = nexus.status(nexus_target(self.config, self.db, run))
+            except Unresolvable:
+                continue  # not a Rayonix run
+            started += state == "making"
+        return started
 
     def _nexus_ready(self, job: dict, plan: Plan) -> bool:
         """Whether the job can go: its run's .nxs is made, or it reads none.
