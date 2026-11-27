@@ -434,10 +434,32 @@ export interface paths {
     /**
      * Jobs
      * @description `state` is a comma-separated list; `active` means any active state.
+     *     Jobs cleared from the lists are left out unless `include_cleared`.
      */
     get: operations["jobs_api_jobs_get"];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/jobs/clear": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Clear Jobs
+     * @description Clear failed or cancelled jobs from the job lists (they stay in the
+     *     database), or with `cleared: false` bring them back.
+     */
+    post: operations["clear_jobs_api_jobs_clear_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -958,6 +980,11 @@ export interface components {
       /** Target */
       target: string;
     };
+    /** Changed */
+    Changed: {
+      /** Changed */
+      changed: number;
+    };
     /** CharacteriseInfo */
     CharacteriseInfo: {
       /** Candidates */
@@ -968,6 +995,21 @@ export interface components {
       index_without_cell: boolean;
       /** Max Images */
       max_images: number;
+    };
+    /** ClearJobsBody */
+    ClearJobsBody: {
+      /**
+       * Cleared
+       * @default true
+       */
+      cleared?: boolean;
+      /** Ids */
+      ids: number[];
+      /**
+       * Who
+       * @default
+       */
+      who?: string;
     };
     /** CommitBody */
     CommitBody: {
@@ -1304,6 +1346,10 @@ export interface components {
       backend: string | null;
       /** Backend Id */
       backend_id: string | null;
+      /** Cleared At */
+      cleared_at: number | null;
+      /** Cleared By */
+      cleared_by: string | null;
       /** Created At */
       created_at: number;
       /** Exit Code */
@@ -2621,6 +2667,7 @@ export interface operations {
         state?: string | null;
         stage?: string | null;
         limit?: number;
+        include_cleared?: boolean;
       };
       header?: never;
       path?: never;
@@ -2635,6 +2682,39 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Job"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  clear_jobs_api_jobs_clear_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ClearJobsBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Changed"];
         };
       };
       /** @description Validation Error */

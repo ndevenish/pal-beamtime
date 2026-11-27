@@ -560,3 +560,23 @@ def test_image_nexus_disabled(app_client, factory):
     m = client.get("/api/runs/1/images/1/metadata").json()
     assert m["distance_source"] == "file header"
     assert not (factory.root / "visit/raw_data/0000001/0000001.nxs").exists()
+
+
+def test_clear_failed_jobs(app_client):
+    client, engine = app_client
+    engine.scheduler.backend.fail_targets = {"run:1"}
+    client.post("/api/annotate", json={"runs": "1", "sample": "cld"})
+    client.post("/api/confirm", json={"runs": [1]})
+    for _ in range(3):
+        engine.scheduler.tick()
+    (failed,) = client.get("/api/jobs?state=failed").json()
+    assert failed["cleared_at"] is None
+
+    r = client.post("/api/jobs/clear", json={"ids": [failed["id"]], "who": "me"})
+    assert r.json() == {"changed": 1}
+    assert client.get("/api/jobs?state=failed").json() == []
+    (shown,) = client.get("/api/jobs?state=failed&include_cleared=true").json()
+    assert shown["cleared_by"] == "me"
+
+    client.post("/api/jobs/clear", json={"ids": [failed["id"]], "cleared": False})
+    assert len(client.get("/api/jobs?state=failed").json()) == 1

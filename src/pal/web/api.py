@@ -120,6 +120,8 @@ class Job(Row):
     stats: dict[str, Any] | None = None
     inputs: dict[str, Any] = {}
     requested_by: str | None = None
+    cleared_at: float | None = None
+    cleared_by: str | None = None
 
 
 class Run(Row):
@@ -341,6 +343,16 @@ class Applied(Model):
 
 class WhoBody(Model):
     who: str = ""
+
+
+class ClearJobsBody(Model):
+    ids: list[int]
+    cleared: bool = True
+    who: str = ""
+
+
+class Changed(Model):
+    changed: int
 
 
 class AnnotateBody(WhoBody):
@@ -1183,9 +1195,13 @@ def build_router(engine: Engine) -> APIRouter:
 
     @api.get("/jobs")
     def jobs(
-        state: str | None = None, stage: str | None = None, limit: int = 500
+        state: str | None = None,
+        stage: str | None = None,
+        limit: int = 500,
+        include_cleared: bool = False,
     ) -> list[Job]:
-        """`state` is a comma-separated list; `active` means any active state."""
+        """`state` is a comma-separated list; `active` means any active state.
+        Jobs cleared from the lists are left out unless `include_cleared`."""
         states: tuple[str, ...] | None = None
         if state:
             names = [s for s in state.split(",") if s]
@@ -1194,8 +1210,20 @@ def build_router(engine: Engine) -> APIRouter:
             states = tuple(names)
         return [
             Job.model_validate(j)
-            for j in engine.db.jobs(states=states, stage=stage, limit=limit)
+            for j in engine.db.jobs(
+                states=states,
+                stage=stage,
+                limit=limit,
+                cleared=None if include_cleared else False,
+            )
         ]
+
+    @api.post("/jobs/clear")
+    def clear_jobs(body: ClearJobsBody, request: Request) -> Changed:
+        """Clear failed or cancelled jobs from the job lists (they stay in the
+        database), or with `cleared: false` bring them back."""
+        changed = engine.db.set_cleared(body.ids, who(request, body.who), body.cleared)
+        return Changed(changed=changed)
 
     @api.get("/jobs/{job_id}")
     def job(job_id: int) -> Job:

@@ -25,3 +25,52 @@ def test_outermost_connect_owns_the_transaction(tmp_path):
             inner.execute("INSERT INTO runs(run, first_seen) VALUES (2, 0)")
         raise RuntimeError
     assert Database(path).runs() == []
+
+
+def _job(db, state):
+    job_id = db.create_job(
+        stage="integrate",
+        target="run:1",
+        approach="a",
+        fingerprint="f",
+        input_hash="h",
+        inputs={},
+        workdir="/w",
+    )
+    db.update_job(job_id, state=state)
+    return job_id
+
+
+def test_clear_failed_jobs_from_the_lists(tmp_path):
+    db = Database(tmp_path / "pal.db")
+    failed, done, cancelled = (_job(db, s) for s in ("failed", "done", "cancelled"))
+    assert db.set_cleared([failed, done, cancelled], "me", True) == 2
+    assert [j["id"] for j in db.jobs(cleared=False)] == [done]
+    assert {j["id"] for j in db.jobs(cleared=True)} == {failed, cancelled}
+    assert len(db.jobs()) == 3  # still there
+    assert (db.job(failed) or {})["cleared_by"] == "me"
+    version = db.version()
+    assert db.set_cleared([failed], "me", True) == 0  # already: no change
+    assert db.version() == version
+    assert db.set_cleared([failed], None, False) == 1
+    assert (db.job(failed) or {})["cleared_at"] is None
+
+
+def test_old_database_gets_the_new_columns(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "pal.db"
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, stage TEXT NOT NULL, "
+        "target TEXT NOT NULL, approach TEXT NOT NULL, fingerprint TEXT NOT NULL, "
+        "input_hash TEXT NOT NULL, inputs TEXT NOT NULL DEFAULT '{}', "
+        "workdir TEXT NOT NULL, state TEXT NOT NULL, backend TEXT, backend_id TEXT, "
+        "created_at REAL NOT NULL, submitted_at REAL, finished_at REAL, "
+        "exit_code INTEGER, message TEXT, stats TEXT, requested_by TEXT)"
+    )
+    conn.commit()
+    conn.close()
+    db = Database(path)
+    job_id = _job(db, "failed")
+    assert db.set_cleared([job_id], "me", True) == 1

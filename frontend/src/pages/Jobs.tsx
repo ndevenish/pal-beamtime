@@ -1,9 +1,13 @@
 import CancelIcon from "@mui/icons-material/CancelOutlined";
+import ArchiveIcon from "@mui/icons-material/ArchiveOutlined";
 import ReplayIcon from "@mui/icons-material/Replay";
+import UnarchiveIcon from "@mui/icons-material/UnarchiveOutlined";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import FormControlLabel from "@mui/material/FormControlLabel";
 import IconButton from "@mui/material/IconButton";
+import Switch from "@mui/material/Switch";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Tooltip from "@mui/material/Tooltip";
@@ -25,12 +29,20 @@ export default function Jobs() {
   const [params, setParams] = useSearchParams();
   const state = params.get("state") ?? "active";
   const stage = params.get("stage") ?? "";
+  // Failed or cancelled jobs a person has cleared are hidden unless asked for
+  const showCleared = params.get("cleared") === "1";
   const jobs = useQuery({
-    queryKey: ["jobs", state, stage],
+    queryKey: ["jobs", state, stage, showCleared],
     queryFn: () =>
       call(
         client.GET("/api/jobs", {
-          params: { query: { state: state || undefined, stage: stage || undefined } },
+          params: {
+            query: {
+              state: state || undefined,
+              stage: stage || undefined,
+              include_cleared: showCleared,
+            },
+          },
         }),
       ),
   });
@@ -43,6 +55,17 @@ export default function Jobs() {
   const { queue, error, dialog } = useQueue();
   const { who } = useWho();
   const notify = useNotify();
+  const clear = useMutation({
+    mutationFn: ({ ids, cleared }: { ids: number[]; cleared: boolean }) =>
+      call(client.POST("/api/jobs/clear", { body: { ids, cleared, who } })),
+    onSuccess: (r, { cleared }) => {
+      notify(`${plural(r.changed, "job")} ${cleared ? "cleared" : "brought back"}`);
+      queryClient.invalidateQueries();
+    },
+  });
+  const clearable = (jobs.data ?? []).filter(
+    (j) => (j.state === "failed" || j.state === "cancelled") && !j.cleared_at,
+  );
   // A held job is removed from condor and queued again (a failed one too)
   const retry = useMutation({
     mutationFn: async (ids: number[]) => {
@@ -119,7 +142,7 @@ export default function Jobs() {
     {
       field: "actions",
       headerName: "",
-      width: 90,
+      width: 120,
       sortable: false,
       // Kept in view when the table scrolls sideways
       stickyRight: true,
@@ -142,6 +165,28 @@ export default function Jobs() {
                 onClick={() => retry.mutate([row.id])}
               >
                 <ReplayIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          )}
+          {(row.state === "failed" || row.state === "cancelled") && (
+            <Tooltip
+              title={
+                row.cleared_at
+                  ? `Cleared by ${row.cleared_by ?? "?"} ${fmtTime(row.cleared_at)}: bring back`
+                  : "Clear from the list (kept; see Show cleared)"
+              }
+            >
+              <IconButton
+                size="small"
+                aria-label={row.cleared_at ? "Unclear" : "Clear"}
+                disabled={clear.isPending}
+                onClick={() => clear.mutate({ ids: [row.id], cleared: !row.cleared_at })}
+              >
+                {row.cleared_at ? (
+                  <UnarchiveIcon fontSize="small" />
+                ) : (
+                  <ArchiveIcon fontSize="small" />
+                )}
               </IconButton>
             </Tooltip>
           )}
@@ -190,6 +235,24 @@ export default function Jobs() {
             </ToggleButton>
           ))}
         </ToggleButtonGroup>
+        <FormControlLabel
+          control={
+            <Switch
+              checked={showCleared}
+              onChange={(e) => setFilter("cleared", e.target.checked ? "1" : "")}
+            />
+          }
+          label="Show cleared"
+        />
+        {state === "failed" && clearable.length > 0 && (
+          <Button
+            variant="outlined"
+            disabled={clear.isPending}
+            onClick={() => clear.mutate({ ids: clearable.map((j) => j.id), cleared: true })}
+          >
+            Clear all {clearable.length}
+          </Button>
+        )}
       </Box>
       {held.length > 0 && (
         <Alert
@@ -219,6 +282,7 @@ export default function Jobs() {
         loading={jobs.isPending}
         pageSize={300}
         noRows="No jobs."
+        rowSx={(j) => (j.cleared_at ? { opacity: 0.5 } : undefined)}
       />
       {dialog}
     </>

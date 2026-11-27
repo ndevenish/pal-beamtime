@@ -75,7 +75,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     exit_code INTEGER,
     message TEXT,
     stats TEXT,
-    requested_by TEXT
+    requested_by TEXT,
+    cleared_at REAL,
+    cleared_by TEXT
 );
 CREATE INDEX IF NOT EXISTS jobs_target ON jobs(stage, target);
 CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state);
@@ -132,6 +134,14 @@ def _decode(row: sqlite3.Row | None, json_fields: tuple[str, ...] = ()) -> dict 
     return out
 
 
+def _add_columns(conn: sqlite3.Connection) -> None:
+    """Columns added since a database was made."""
+    jobs = {r[1] for r in conn.execute("PRAGMA table_info(jobs)")}
+    for column, kind in (("cleared_at", "REAL"), ("cleared_by", "TEXT")):
+        if column not in jobs:
+            conn.execute(f"ALTER TABLE jobs ADD COLUMN {column} {kind}")
+
+
 def _drop_condition(conn: sqlite3.Connection) -> None:
     """Older databases had a `condition` annotation: fold it into the tags."""
     columns = {r[1] for r in conn.execute("PRAGMA table_info(annotations)")}
@@ -162,6 +172,7 @@ class Database:
         with self.connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
+            _add_columns(conn)
             _drop_condition(conn)
 
     @contextmanager
@@ -500,6 +511,33 @@ class Database:
             if self._set(conn, "jobs", "id", job_id, **fields):
                 self.bump(conn)
 
+    def set_cleared(
+        self, job_ids: Iterable[int], who: str | None, cleared: bool
+    ) -> int:
+        """Clear finished-without-result (failed or cancelled) jobs from the
+        job lists, or bring them back. They stay in the database. Returns
+        how many changed."""
+        now = time.time() if cleared else None
+        with self.connect() as conn:
+            changed = 0
+            for job_id in job_ids:
+                if cleared:
+                    cur = conn.execute(
+                        "UPDATE jobs SET cleared_at=?, cleared_by=? WHERE id=? "
+                        "AND cleared_at IS NULL AND state IN ('failed', 'cancelled')",
+                        (now, who, job_id),
+                    )
+                else:
+                    cur = conn.execute(
+                        "UPDATE jobs SET cleared_at=NULL, cleared_by=NULL "
+                        "WHERE id=? AND cleared_at IS NOT NULL",
+                        (job_id,),
+                    )
+                changed += cur.rowcount
+            if changed:
+                self.bump(conn)
+            return changed
+
     def job(self, job_id: int) -> dict | None:
         with self.connect() as conn:
             row = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
@@ -512,8 +550,13 @@ class Database:
         target: str | None = None,
         states: tuple[str, ...] | None = None,
         limit: int | None = None,
+        cleared: bool | None = None,
     ) -> list[dict]:
+        """`cleared`: False leaves out jobs a person cleared from the lists,
+        True gives only those; None both."""
         clauses, args = [], []
+        if cleared is not None:
+            clauses.append(f"cleared_at IS {'NOT ' if cleared else ''}NULL")
         if stage:
             clauses.append("stage=?")
             args.append(stage)
