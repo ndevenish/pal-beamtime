@@ -234,6 +234,7 @@ class NXdetector(NXobject):
     sensor_thickness: pint.Quantity | None = None
     bit_depth_readout: int | None = None
     saturation_value: int | None = None
+    underload_value: int | None = None
     beam_center_x: pint.Quantity | None = None
     beam_center_y: pint.Quantity | None = None
     x_pixel_size: pint.Quantity | None = None
@@ -576,6 +577,10 @@ def main(argv: list[str] | None = None) -> None:
         sensor_thickness=pint.Quantity(320, "microns"),
         # dxtbx takes this as the highest trusted count; 65535 is saturated
         saturation_value=65534,
+        # and this as the lowest. The data are dark-subtracted with a +10
+        # pedestal, so read noise never reaches 0; the zeros are the padding
+        # left round the edge by the distortion correction.
+        underload_value=1,
         distance=detector_distance,
         detector_module={
             "module": NXdetector_module(

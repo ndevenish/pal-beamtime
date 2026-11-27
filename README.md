@@ -89,6 +89,14 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   with `dials.split_still_data` and reduces each group as well as the whole;
   each group is a product with its own downstream jobs. Built in:
   `split-odd-even-v1`.
+- **Detector corrections.** The Rayonix data are dark-subtracted with a +10
+  pedestal, and their noise is smoothed by the distortion correction, so
+  their counts aren't photons. The built-in integrate approach `pedestal-v1`
+  is `default-v1` with `dials_import.phil` setting the panel's pedestal (10),
+  gain (0.6) and trusted range (1–65534, which masks the zero padding round
+  the edge); it applies on top of a reference geometry. Override the values
+  with `extends: pedestal-v1` and `params`. It is an alternative to compare,
+  not the default.
 
 State lives in SQLite (`server.db`); the YAML config holds only what people
 decide. Edits to the config are picked up live; an invalid edit is ignored

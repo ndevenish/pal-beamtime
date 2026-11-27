@@ -111,6 +111,8 @@ def test_rayonix2nxs_geometry(tmp_path, capsys):
         assert det["beam_center_x"][()] == pytest.approx(3.2 / 0.1564)
         assert det["beam_center_y"][()] == pytest.approx(3.0 / 0.1564)
         assert det["saturation_value"][()] == 65534
+        # Zeros are the distortion-correction padding
+        assert det["underload_value"][()] == 1
         offset = det["module/module_offset"].attrs["offset"]
         assert offset[:2] == pytest.approx([3.2e-3, 3.0e-3])
 

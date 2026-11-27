@@ -112,7 +112,9 @@ geometry: {}
 #  2000-: /path/to/geom_b.expt
 mask: {}
 
-# Built-in approaches: integrate/default-v1, reduce/default-v1,
+# Built-in approaches: integrate/default-v1, integrate/pedestal-v1 (default-v1
+# with the Rayonix pedestal and gain given to dials.import; params pedestal: 10,
+# gain: 0.6, trusted_range: [1, 65534]), reduce/default-v1,
 # reduce/split-odd-even-v1 (series_repeat 2), downstream/dimple-v1.
 # Define your own under `available` and point `current` at it. Any change to an
 # approach makes the results it produced stale (reprocess from the Stale page).

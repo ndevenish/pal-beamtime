@@ -127,3 +127,28 @@ def test_condition_annotation_becomes_a_tag(tmp_path):
         2: [],
         3: ["x"],
     }
+
+
+def test_pedestal_approach(factory, db, clock):
+    config = ready_runs(factory, db, clock, [1])
+    db.annotate([1], {"sample": "cld"})
+    default = render_script(config, plan_integrate(config, db, 1))
+    assert "detector.phil" not in default
+
+    factory.write(
+        approaches={
+            "integrate": {
+                "current": "low-gain",
+                "available": {
+                    "low-gain": {"extends": "pedestal-v1", "params": {"gain": 0.5}}
+                },
+            }
+        }
+    )
+    config = factory.load()
+    script = render_script(config, plan_integrate(config, db, 1))
+    assert "  gain = 0.5\n  pedestal = 10\n  trusted_range = 1 65534\n" in script
+    assert "xia2.ssx \\\n    dials_import.phil=detector.phil \\\n" in script
+    # Otherwise the same script
+    tail = default[default.index("    multiprocessing.nproc") :]
+    assert script.endswith(tail)
