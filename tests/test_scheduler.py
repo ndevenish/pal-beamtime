@@ -1,7 +1,9 @@
 import json
+import sqlite3
 
 from conftest import FakeBackend
 
+from pal.db import STARTED_FILE, Database
 from pal.pipeline import dataset_status, target_state
 from pal.scheduler import Scheduler
 from pal.watcher import Watcher
@@ -304,3 +306,41 @@ def test_frozen_runs_keep_their_result_in_reduce(factory, db, clock):
         [old["run:1"], status.integrate_jobs[2]["id"]]
     )
     assert target_state(config, db, "reduce", "dataset:cld_a").status == "current"
+
+
+def test_started_at_from_the_scripts_started_file(factory, db, clock):
+    class StartingBackend(FakeBackend):
+        def submit(self, job, workdir):
+            (workdir / STARTED_FILE).write_text("1234.5\n")
+            return super().submit(job, workdir)
+
+    config, scheduler, backend = setup(
+        factory, db, clock, [1], backend=StartingBackend()
+    )
+    db.annotate([1], {"sample": "cld"})
+    db.confirm([1], "test")
+    run_until_idle(scheduler)
+    # Read in the same poll that sees the job finish
+    job = db.jobs(stage="integrate")[0]
+    assert job["state"] == "done"
+    assert job["started_at"] == 1234.5
+
+
+def test_started_at_backfilled_for_older_databases(tmp_path):
+    workdir = tmp_path / "job"
+    workdir.mkdir()
+    (workdir / STARTED_FILE).write_text("99\n")
+    path = tmp_path / "old.db"
+    db = Database(path)
+    db.create_job(
+        stage="integrate",
+        target="run:1",
+        approach="a",
+        fingerprint="f",
+        input_hash="h",
+        inputs={},
+        workdir=str(workdir),
+    )
+    with sqlite3.connect(path) as conn:
+        conn.execute("ALTER TABLE jobs DROP COLUMN started_at")
+    assert Database(path).jobs()[0]["started_at"] == 99.0

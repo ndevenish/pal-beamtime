@@ -117,6 +117,7 @@ class Job(Row):
     backend_id: str | None = None
     created_at: float
     submitted_at: float | None = None
+    started_at: float | None = None
     finished_at: float | None = None
     exit_code: int | None = None
     message: str | None = None

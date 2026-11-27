@@ -23,7 +23,7 @@ from typing import Literal, Protocol
 
 from . import nexus
 from .config import Config
-from .db import ACTIVE_STATES, Database
+from .db import ACTIVE_STATES, Database, read_started
 from .jobs import (
     Backend,
     collect_results,
@@ -92,6 +92,10 @@ class Scheduler:
         finished = 0
         pending_poll = []
         for job in active:
+            if job.get("started_at") is None:
+                started = read_started(Path(job["workdir"]))
+                if started is not None:
+                    self.db.update_job(job["id"], started_at=started)
             code = read_exit_code(Path(job["workdir"]))
             if code is None:
                 pending_poll.append(job)

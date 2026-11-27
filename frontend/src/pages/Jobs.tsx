@@ -129,42 +129,50 @@ export default function Jobs() {
     setParams(next);
   };
 
+  // Minimum widths only: every column widens to fit its content rather
+  // than truncating it, and the table scrolls sideways if need be
   const columns: Column<Job>[] = [
     {
       field: "id",
       headerName: "Job",
-      width: 70,
+      minWidth: 70,
       type: "number",
       align: "left",
     },
-    { field: "stage", headerName: "Stage", width: 100 },
+    { field: "stage", headerName: "Stage", minWidth: 100 },
     {
       field: "target",
       headerName: "Target",
-      width: 200,
+      minWidth: 120,
       render: (row) => <TargetLink target={row.target} />,
     },
     {
       field: "state",
       headerName: "State",
-      width: 100,
+      minWidth: 100,
       render: (row) => <StateChip state={row.state} />,
     },
-    { field: "approach", headerName: "Approach", width: 150 },
-    { field: "requested_by", headerName: "By", width: 90 },
+    { field: "approach", headerName: "Approach", minWidth: 100 },
+    { field: "requested_by", headerName: "By", minWidth: 60 },
     {
       field: "created_at",
       headerName: "Created",
-      width: 120,
+      minWidth: 120,
       render: (row) => fmtTime(row.created_at),
+    },
+    {
+      field: "started_at",
+      headerName: "Started running",
+      minWidth: 120,
+      render: (row) => fmtTime(row.started_at),
     },
     {
       field: "finished_at",
       headerName: "Finished",
-      width: 120,
+      minWidth: 120,
       render: (row) => fmtTime(row.finished_at),
     },
-    { field: "backend_id", headerName: "Backend id", width: 110 },
+    { field: "backend_id", headerName: "Backend id", minWidth: 90 },
     {
       field: "message",
       headerName: "Message",

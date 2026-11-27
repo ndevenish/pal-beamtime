@@ -1533,6 +1533,8 @@ export interface components {
       requested_by: string | null;
       /** Stage */
       stage: string;
+      /** Started At */
+      started_at: number | null;
       /** State */
       state: string;
       /** Stats */

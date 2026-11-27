@@ -18,7 +18,7 @@ from typing import Any, Protocol
 from jinja2 import Environment, StrictUndefined
 
 from .config import Config
-from .db import Database
+from .db import STARTED_FILE, Database
 from .pipeline import Plan, parse_target, product_dir
 
 logger = logging.getLogger(__name__)
@@ -44,7 +44,7 @@ def render_script(config: Config, plan: Plan) -> str:
             "set -euo pipefail",
             'cd "$(dirname "$0")"',
             f"trap 'echo $? > {EXIT_FILE}' EXIT",
-            "date +%s > .started",
+            f"date +%s > {STARTED_FILE}",
             setup,
             body.strip(),
             "",

@@ -74,6 +74,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     backend_id TEXT,
     created_at REAL NOT NULL,
     submitted_at REAL,
+    -- When the job script began, from the .started file it writes
+    started_at REAL,
     finished_at REAL,
     exit_code INTEGER,
     message TEXT,
@@ -151,12 +153,33 @@ def _decode(row: sqlite3.Row | None, json_fields: tuple[str, ...] = ()) -> dict 
     return out
 
 
+STARTED_FILE = ".started"
+
+
+def read_started(workdir: Path) -> float | None:
+    """When a job's script began: the epoch seconds it writes to
+    `STARTED_FILE` first thing, or None if it hasn't started."""
+    try:
+        return float((workdir / STARTED_FILE).read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
 def _add_columns(conn: sqlite3.Connection) -> None:
     """Columns added since a database was made."""
     jobs = {r[1] for r in conn.execute("PRAGMA table_info(jobs)")}
     for column, kind in (("cleared_at", "REAL"), ("cleared_by", "TEXT")):
         if column not in jobs:
             conn.execute(f"ALTER TABLE jobs ADD COLUMN {column} {kind}")
+    if "started_at" not in jobs:
+        conn.execute("ALTER TABLE jobs ADD COLUMN started_at REAL")
+        # Older jobs' scripts wrote the same file
+        for job_id, workdir in conn.execute("SELECT id, workdir FROM jobs").fetchall():
+            started = read_started(Path(workdir))
+            if started is not None:
+                conn.execute(
+                    "UPDATE jobs SET started_at=? WHERE id=?", (started, job_id)
+                )
     runs = {r[1] for r in conn.execute("PRAGMA table_info(runs)")}
     if "mark" not in runs:
         conn.execute("ALTER TABLE runs ADD COLUMN mark TEXT")
