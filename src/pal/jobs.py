@@ -230,6 +230,8 @@ class CondorBackend:
             "batch_name": f"pal-{job['stage']}-{re.sub(r'[^A-Za-z0-9_.-]', '_', name)}",
             **self.config.extra,
         }
+        if requirements := self.config.requirements():
+            lines["requirements"] = requirements
         sub = workdir / "job.sub"
         sub.write_text("".join(f"{k} = {v}\n" for k, v in lines.items()) + "queue\n")
         result = subprocess.run(

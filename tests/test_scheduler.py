@@ -221,3 +221,22 @@ def test_noop_writes_leave_the_change_counter_alone(db):
     assert db.version() == before
     db.update_job(job, state="done")
     assert db.version() == before + 1
+
+
+def test_retry_a_held_job(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1])
+    db.annotate([1], {"sample": "cld"})
+    db.confirm([1], "test")
+    scheduler.auto_create()
+    (job,) = db.jobs(stage="integrate")
+    db.update_job(job["id"], state="held", message="Permission denied")
+    cancelled = []
+    backend.cancel = cancelled.append
+
+    outcome = scheduler.retry(job["id"], "me")
+    assert outcome.startswith("queued")
+    assert [j["id"] for j in cancelled] == [job["id"]]
+    old = db.job(job["id"])
+    assert old["state"] == "cancelled" and "Permission denied" in old["message"]
+    assert [j["state"] for j in db.jobs(stage="integrate")].count("queued") == 1
+    assert scheduler.retry(job["id"], "me") == "not retried: cancelled"

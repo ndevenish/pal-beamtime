@@ -1268,6 +1268,17 @@ def build_router(engine: Engine) -> APIRouter:
         assert job is not None
         return job
 
+    @api.post("/jobs/{job_id}/retry")
+    def retry(job_id: int, body: WhoBody, request: Request) -> Outcome:
+        """Queue a held or failed job's target again with its current inputs,
+        first removing a held one from the queue."""
+        job = engine.db.job(job_id)
+        if job is None:
+            raise HTTPException(404, f"No job {job_id}")
+        result = engine.scheduler.retry(job_id, who(request, body.who))
+        engine.invalidate()
+        return Outcome(stage=job["stage"], outcome={job["target"]: result})
+
     _config_routes(api, engine, who, characterise_info)
     return api
 

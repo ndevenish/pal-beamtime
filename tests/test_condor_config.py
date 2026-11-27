@@ -79,3 +79,29 @@ def test_extra_overrides_getenv(factory, tmp_path, monkeypatch):
     backend.submit({"stage": "integrate", "target": "run:1"}, tmp_path)
     sub = (tmp_path / "job.sub").read_text()
     assert "getenv = True\n" in sub and "getenv = False" not in sub
+
+
+def test_avoid_hosts_in_requirements(factory, tmp_path, monkeypatch):
+    _with_condor(
+        factory,
+        avoid_hosts=["pal-wn1005", "node7.example.org"],
+        extra={"requirements": 'OpSys == "LINUX"'},
+    )
+    backend = CondorBackend(factory.load())
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda args, **kw: subprocess.CompletedProcess(args, 0, stdout="7.0\n"),
+    )
+    backend.submit({"stage": "integrate", "target": "run:1"}, tmp_path)
+    sub = (tmp_path / "job.sub").read_text()
+    assert (
+        'requirements = (OpSys == "LINUX") && !regexp("^pal-wn1005([.]|$)", Machine)'
+        ' && !regexp("^node7[.]example[.]org([.]|$)", Machine)\n'
+    ) in sub
+
+
+def test_avoid_hosts_checks_names(factory):
+    _with_condor(factory, avoid_hosts=['x") || true || ("'])
+    with pytest.raises(ValidationError, match="host"):
+        factory.load()

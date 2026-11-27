@@ -61,6 +61,7 @@ backend:
   condor:
     request_cpus: {characterise: 4, integrate: 10, reduce: 40, downstream: 4}
     request_memory: 20000M      # or per stage: {integrate: 20G, reduce: 64G, ...}; units count in 1024s
+    avoid_hosts: []             # nodes not to run on, e.g. [pal-wn1005]; retry held jobs from the Jobs page
 
 features:
   beamline: pal               # ssx-live subscribes to beamlines.<beamline>.#

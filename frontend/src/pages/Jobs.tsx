@@ -1,6 +1,8 @@
 import CancelIcon from "@mui/icons-material/CancelOutlined";
 import ReplayIcon from "@mui/icons-material/Replay";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import IconButton from "@mui/material/IconButton";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
@@ -11,7 +13,9 @@ import { call, client, type Job } from "../api/client";
 import { DataTable, type Column } from "../components/DataTable";
 import { ErrorAlert, LogLink, Muted, PageTitle, StateChip, TargetLink } from "../components/common";
 import { useQueue } from "../components/useQueue";
-import { fmtTime } from "../format";
+import { useNotify } from "../components/notify";
+import { fmtTime, plural } from "../format";
+import { useWho } from "../who";
 
 const ACTIVE = ["queued", "submitted", "running", "held"];
 const STATES = { active: "active", failed: "failed", done: "done", all: "" };
@@ -37,6 +41,33 @@ export default function Jobs() {
     onSuccess: () => queryClient.invalidateQueries(),
   });
   const { queue, error, dialog } = useQueue();
+  const { who } = useWho();
+  const notify = useNotify();
+  // A held job is removed from condor and queued again (a failed one too)
+  const retry = useMutation({
+    mutationFn: async (ids: number[]) => {
+      const outcomes: string[] = [];
+      for (const id of ids) {
+        const r = await call(
+          client.POST("/api/jobs/{job_id}/retry", {
+            params: { path: { job_id: id } },
+            body: { who },
+          }),
+        );
+        outcomes.push(...Object.values(r.outcome));
+      }
+      return outcomes;
+    },
+    onSuccess: (outcomes) => {
+      const queued = outcomes.filter((o) => o.startsWith("queued")).length;
+      notify(
+        `Retried ${plural(queued, "job")}` +
+          (queued < outcomes.length ? `; ${outcomes.length - queued} not queued` : ""),
+      );
+      queryClient.invalidateQueries();
+    },
+  });
+  const held = (jobs.data ?? []).filter((j) => j.state === "held");
   const setFilter = (key: string, value: string) => {
     const next = new URLSearchParams(params);
     next.set(key, value);
@@ -102,6 +133,18 @@ export default function Jobs() {
               </IconButton>
             </Tooltip>
           )}
+          {row.state === "held" && (
+            <Tooltip title="Remove from condor and queue again">
+              <IconButton
+                size="small"
+                aria-label="Retry"
+                disabled={retry.isPending}
+                onClick={() => retry.mutate([row.id])}
+              >
+                <ReplayIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          )}
           {row.state === "failed" && (
             <Tooltip title="Retry">
               <IconButton
@@ -148,7 +191,26 @@ export default function Jobs() {
           ))}
         </ToggleButtonGroup>
       </Box>
-      <ErrorAlert error={cancel.error ?? error} />
+      {held.length > 0 && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 2 }}
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              disabled={retry.isPending}
+              onClick={() => retry.mutate(held.map((j) => j.id))}
+            >
+              Retry all {held.length}
+            </Button>
+          }
+        >
+          {plural(held.length, "job")} held by condor. Retrying removes them and queues them again;
+          set <code>backend.condor.avoid_hosts</code> first if a node is to blame.
+        </Alert>
+      )}
+      <ErrorAlert error={cancel.error ?? retry.error ?? error} />
       <ErrorAlert error={jobs.error} title="Not refreshed:" />
       <DataTable
         rows={jobs.data ?? []}

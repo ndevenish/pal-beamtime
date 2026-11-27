@@ -365,5 +365,24 @@ class Scheduler:
             finished_at=time.time(),
         )
 
+    def retry(self, job_id: int, who: str | None) -> str:
+        """Run a held or failed job's target again with its current inputs.
+        A held job is removed from the queue first. Returns the outcome."""
+        job = self.db.job(job_id)
+        if job is None:
+            return "no such job"
+        if job["state"] not in ("held", "failed"):
+            return f"not retried: {job['state']}"
+        if job["state"] == "held":
+            self.backend.cancel(job)
+            reason = job.get("message") or "held"
+            self.db.update_job(
+                job_id,
+                state="cancelled",
+                message=f"removed to retry; was held: {reason}",
+                finished_at=time.time(),
+            )
+        return self.request(job["stage"], [job["target"]], who)[job["target"]]
+
     def reduce_now(self, dataset: str, who: str | None) -> dict[str, str]:
         return self.request("reduce", [dataset_target(dataset)], who)

@@ -163,7 +163,28 @@ class CondorConfig(Strict):
     }
     # One value for every stage, or {stage: value}; stages left out get the default
     request_memory: str | dict[Stage, str] = DEFAULT_REQUEST_MEMORY
+    # Execute nodes not to run on, by name with or without the domain
+    # (pal-wn1005 or pal-wn1005.sdfarm.kr); added to any `requirements`.
+    avoid_hosts: list[str] = []
     extra: dict[str, str] = {}
+
+    @field_validator("avoid_hosts")
+    @classmethod
+    def _check_hosts(cls, value: list[str]) -> list[str]:
+        for host in value:
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", host):
+                raise ValueError(f"not a host name: {host!r}")
+        return value
+
+    def requirements(self) -> str | None:
+        """The submit file's `requirements`: extra's, and avoid_hosts."""
+        parts = (
+            [f"({self.extra['requirements']})"] if "requirements" in self.extra else []
+        )
+        for host in self.avoid_hosts:
+            pattern = "^" + host.replace(".", "[.]") + "([.]|$)"
+            parts.append(f'!regexp("{pattern}", Machine)')
+        return " && ".join(parts) or None
 
     @field_validator("request_memory", mode="before")
     @classmethod
