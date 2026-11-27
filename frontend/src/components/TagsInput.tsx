@@ -104,12 +104,26 @@ export function TagsInput({
 }
 
 /** Read-only tags as pills, or `empty` if there are none. */
-export function TagChips({ tags, empty = "—" }: { tags: string[]; empty?: string }) {
+export function TagChips({
+  tags,
+  empty = "—",
+  wrap = true,
+}: {
+  tags: string[];
+  empty?: string;
+  /** false keeps the pills on one line, e.g. in a table cell that widens instead */
+  wrap?: boolean;
+}) {
   if (!tags.length) return <>{empty}</>;
   return (
     <Box
       component="span"
-      sx={{ display: "inline-flex", gap: 0.5, flexWrap: "wrap", verticalAlign: "middle" }}
+      sx={{
+        display: "inline-flex",
+        gap: 0.5,
+        flexWrap: wrap ? "wrap" : "nowrap",
+        verticalAlign: "middle",
+      }}
     >
       {tags.map((t) => (
         <Chip key={t} label={t} size="small" variant="outlined" />

@@ -185,14 +185,17 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
     shared("chip", "Chip", 90, (r) => r.chip),
     {
       ...shared("tags", "Tags", 160, (r) => r.tags.join(", ")),
+      // Widens to fit the pills on one line rather than wrapping them
+      width: undefined,
+      minWidth: 160,
       render: (row) => {
-        if (row.kind === "run") return <TagChips tags={row.run.tags} empty="" />;
+        if (row.kind === "run") return <TagChips tags={row.run.tags} empty="" wrap={false} />;
         // The tags every run has, and a note if some have others
         const common = row.runs[0].tags.filter((t) => row.runs.every((r) => r.tags.includes(t)));
         const others = distinct(row.runs.flatMap((r) => r.tags)).filter((t) => !common.includes(t));
         return (
           <>
-            <TagChips tags={common} empty="" />
+            <TagChips tags={common} empty="" wrap={false} />
             {others.length > 0 && (
               <Tooltip title={others.join(", ")}>
                 <span>
