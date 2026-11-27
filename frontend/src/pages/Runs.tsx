@@ -70,6 +70,8 @@ const detectorText = (row: RunRow) =>
 
 /** The Runs table's columns; `toggle` folds or unfolds a block. */
 function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
+  // Minimum widths only: every column widens to fit its content (tag pills
+  // on one line too) rather than truncating it
   // A column whose value is the run's, or for a block its runs' values: one
   // if they share it, else each ("—" for none). A chip's runs can differ.
   const shared = (
@@ -80,7 +82,7 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
   ): Column<DisplayRow> => ({
     field,
     headerName,
-    width,
+    minWidth: width,
     value: (row) => {
       if (row.kind === "run") return value(row.run);
       const values = distinct(row.runs.map((r) => value(r) || "—"));
@@ -96,7 +98,7 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
   ): Column<DisplayRow> => ({
     field,
     headerName,
-    width,
+    minWidth: width,
     type: "number",
     value: (row) => (row.kind === "run" ? value(row.run) : sum(row.runs.map(value))),
   });
@@ -104,7 +106,7 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
     {
       field: "run",
       headerName: "Run",
-      width: 150,
+      minWidth: 150,
       type: "number",
       align: "left",
       value: (row) => (row.kind === "run" ? row.run.run : row.runs[0].run),
@@ -137,7 +139,7 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
     {
       field: "ready_at",
       headerName: "Data",
-      width: 140,
+      minWidth: 140,
       // A marked run shows why it isn't processed, in place of ready/arriving
       value: (row) => {
         const r = row.kind === "run" ? row.run : row.runs[0];
@@ -185,9 +187,6 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
     shared("chip", "Chip", 90, (r) => r.chip),
     {
       ...shared("tags", "Tags", 160, (r) => r.tags.join(", ")),
-      // Widens to fit the pills on one line rather than wrapping them
-      width: undefined,
-      minWidth: 160,
       render: (row) => {
         if (row.kind === "run") return <TagChips tags={row.run.tags} empty="" wrap={false} />;
         // The tags every run has, and a note if some have others
@@ -210,7 +209,7 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
     {
       field: "confirmed_at",
       headerName: "Confirmed",
-      width: 130,
+      minWidth: 130,
       value: (row) => {
         const r = row.kind === "run" ? row.run : row.runs[0];
         return r.confirmed_at ?? (r.ready_at && !r.bad ? 0 : null);
@@ -245,7 +244,7 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
     {
       field: "integrate",
       headerName: "Integrate",
-      width: 220,
+      minWidth: 220,
       value: (row) => (row.kind === "run" ? (row.run.job?.state ?? "") : ""),
       render: (row) => {
         if (row.kind === "run") {
@@ -276,7 +275,7 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
     {
       field: "log",
       headerName: "",
-      width: 50,
+      minWidth: 50,
       sortable: false,
       render: (row) => row.kind === "run" && row.run.job && <LogLink jobId={row.run.job.id} />,
     },
