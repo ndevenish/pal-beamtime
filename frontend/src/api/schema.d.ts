@@ -634,6 +634,64 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/runs/{run}/images": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Image Series */
+    get: operations["image_series_api_runs__run__images_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/runs/{run}/images/{frame}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Image Frame
+     * @description One frame as raw little-endian u16, row-major, gzipped if the client
+     *     accepts it (a 1440x1440 frame: 4.1 MB, ~1.3 MB gzipped).
+     */
+    get: operations["image_frame_api_runs__run__images__frame__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/runs/{run}/images/{frame}/metadata": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Image Metadata
+     * @description Frames are numbered from 1.
+     */
+    get: operations["image_metadata_api_runs__run__images__frame__metadata_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/stale": {
     parameters: {
       query?: never;
@@ -1135,6 +1193,51 @@ export interface components {
       /** Detail */
       detail?: components["schemas"]["ValidationError"][];
     };
+    /**
+     * ImageMetadata
+     * @description A frame's geometry, in the shape diffrant's `ImageMetadata` takes, plus
+     *     where the distance came from.
+     */
+    ImageMetadata: {
+      /**
+       * Beam Center
+       * @description fast, slow; pixels
+       */
+      beam_center: [number, number];
+      /** Beam Energy Kev */
+      beam_energy_kev: number | null;
+      /** Distance Source */
+      distance_source: string;
+      /**
+       * Image Depth
+       * @constant
+       */
+      image_depth: 16;
+      /** Panel Distance Mm */
+      panel_distance_mm: number;
+      /** Panel Size Fast Slow */
+      panel_size_fast_slow: [number, number];
+      /**
+       * Pixel Size
+       * @description mm
+       */
+      pixel_size: number;
+      /** Trusted Range Max */
+      trusted_range_max: number;
+      /** Wavelength */
+      wavelength: number | null;
+    };
+    /** ImageSeries */
+    ImageSeries: {
+      /** Frame Count */
+      frame_count: number;
+      /** Name */
+      name: string;
+      /** Path */
+      path: string;
+      /** Run */
+      run: number;
+    };
     /** ImpactOut */
     ImpactOut: {
       /** Added */
@@ -1473,6 +1576,11 @@ export interface components {
       } | null;
       /** Files */
       files: components["schemas"]["FileInfo"][];
+      /**
+       * Has Images
+       * @description has a Rayonix file the viewer can show
+       */
+      has_images: boolean;
       integrate: components["schemas"]["TargetStateOut"];
       /** Jobs */
       jobs: components["schemas"]["Job"][];
@@ -2802,6 +2910,101 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["RunDetail"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  image_series_api_runs__run__images_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        run: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ImageSeries"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  image_frame_api_runs__run__images__frame__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        run: number;
+        frame: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/octet-stream": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  image_metadata_api_runs__run__images__frame__metadata_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        run: number;
+        frame: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ImageMetadata"];
         };
       };
       /** @description Validation Error */

@@ -22,6 +22,16 @@ def test_rayonix2nxs_links_data(tmp_path):
         assert f["entry/sample/transformations/omega"].shape == (4,)
 
 
+def test_rayonix2nxs_output_directory(tmp_path):
+    # An absolute input path once made -o DIR write beside the input
+    source = write_rayonix_h5(tmp_path / "raw" / "0000005.h5", 5)
+    out = tmp_path / "out"
+    out.mkdir()
+    rayonix2nxs([str(source.resolve()), "-o", str(out)])
+    assert [p.name for p in out.iterdir()] == ["0000005.nxs"]
+    assert not (source.parent / "0000005.nxs").exists()
+
+
 def test_dimple_log_parsing():
     assert parse_dimple_log("R/Rfree 0.3000/0.3400 -> 0.2011/0.2412") == {
         "r_work": 0.2011,

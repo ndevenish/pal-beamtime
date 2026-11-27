@@ -94,6 +94,20 @@ State lives in SQLite (`server.db`); the YAML config holds only what people
 decide. Edits to the config are picked up live; an invalid edit is ignored
 with a banner until fixed.
 
+## Viewing images
+
+A run's page has **View images**, which opens the raw Rayonix h5 in the
+browser ([diffrant](https://github.com/ndevenish/diffrant), the viewer
+ssx-live uses): frame by frame, with exposure, colour maps, pixel values and
+resolution rings. No NeXus file or X forwarding is needed; each frame is sent
+gzipped (about 1.3 MB for 1440×1440), so it works over an ssh tunnel. A run can
+be viewed while it is still arriving.
+
+The rings use the geometry rayonix2nxs writes without a refined reference
+geometry: pixel size from the MarCCD frame header, beam centre from the file's
+pyFAI calibration, distance from `nexus.distance` (else the file header) and
+each frame's wavelength. A `geometry` reference experiment isn't applied.
+
 ## Editing the config in the UI
 
 The Config pages edit `pal.yaml` itself: samples, datasets, the geometry and

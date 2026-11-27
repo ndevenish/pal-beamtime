@@ -19,6 +19,7 @@
     "@mui/material": "^9.6.0",
     "@mui/x-data-grid": "^9.18.0",
     "@tanstack/react-query": "^5.108.4",
+    "diffrant": "github:ndevenish/diffrant#1b1146807ab6dd9cf5d5824fcf1c7991bdba442f",
     "openapi-fetch": "^0.17.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

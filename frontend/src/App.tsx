@@ -1,6 +1,7 @@
 import { Route, Routes } from "react-router";
 import Layout from "./components/Layout";
 import Datasets from "./pages/Datasets";
+import ImageViewer from "./pages/ImageViewer";
 import JobLog from "./pages/JobLog";
 import Jobs from "./pages/Jobs";
 import NotFound from "./pages/NotFound";
@@ -20,6 +21,8 @@ import Samples from "./pages/config/Samples";
 export default function App() {
   return (
     <Routes>
+      {/* Full window, without the app bar */}
+      <Route path="runs/:run/images/:frame?" element={<ImageViewer />} />
       <Route element={<Layout />}>
         <Route index element={<Runs />} />
         <Route path="runs/:run" element={<RunDetail />} />

@@ -13,6 +13,7 @@ against), and `/api/config/commit` writes it if the file hasn't changed since.
 from __future__ import annotations
 
 import asyncio
+import gzip
 import hashlib
 import json
 import time
@@ -22,7 +23,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import PlainTextResponse, StreamingResponse
+from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -50,6 +51,15 @@ from ..config_edit import (
 )
 from ..crystal import check_symmetry
 from ..db import ACTIVE_STATES
+from ..images import (
+    TRUSTED_MAX,
+    ImageError,
+    energy_kev,
+    frame_count,
+    rayonix_file,
+    read_frame,
+    read_geometry,
+)
 from ..jobs import LogFollower, log_tail
 from ..pipeline import (
     Suggestion,
@@ -230,6 +240,7 @@ class RunDetail(Model):
     suggestion: SuggestionOut | None
     can_characterise: bool
     log: list[LogEntry]
+    has_images: bool = Field(description="has a Rayonix file the viewer can show")
 
 
 class CharacteriseInfo(Model):
@@ -237,6 +248,28 @@ class CharacteriseInfo(Model):
     max_images: int
     candidates: list[str]
     index_without_cell: bool
+
+
+class ImageSeries(Model):
+    run: int
+    name: str
+    path: str
+    frame_count: int
+
+
+class ImageMetadata(Model):
+    """A frame's geometry, in the shape diffrant's `ImageMetadata` takes, plus
+    where the distance came from."""
+
+    panel_distance_mm: float
+    beam_center: tuple[float, float] = Field(description="fast, slow; pixels")
+    pixel_size: float = Field(description="mm")
+    panel_size_fast_slow: tuple[int, int]
+    image_depth: Literal[16]
+    trusted_range_max: int
+    beam_energy_kev: float | None
+    wavelength: float | None
+    distance_source: str
 
 
 class PendingItem(Model):
@@ -856,7 +889,69 @@ def build_router(engine: Engine) -> APIRouter:
             ),
             can_characterise=can_characterise,
             log=[LogEntry.model_validate(e) for e in engine.db.annotation_log(run)],
+            has_images=any(
+                (det := cfg.detectors.get(f["detector"])) and det.kind == "rayonix"
+                for f in engine.db.files(run)
+            ),
         )
+
+    # Raw images, for the viewer
+
+    def image_file(run: int) -> Path:
+        try:
+            return rayonix_file(engine.config, engine.db, run)
+        except ImageError as e:
+            raise HTTPException(e.status, str(e)) from e
+
+    @api.get("/runs/{run}/images")
+    def image_series(run: int) -> ImageSeries:
+        path = image_file(run)
+        try:
+            count = frame_count(path)
+        except ImageError as e:
+            raise HTTPException(e.status, str(e)) from e
+        return ImageSeries(run=run, name=path.name, path=str(path), frame_count=count)
+
+    @api.get("/runs/{run}/images/{frame}/metadata")
+    def image_metadata(run: int, frame: int) -> ImageMetadata:
+        """Frames are numbered from 1."""
+        path = image_file(run)
+        try:
+            g = read_geometry(path, frame, engine.config.nexus_distance_for(run))
+        except ImageError as e:
+            raise HTTPException(e.status, str(e)) from e
+        return ImageMetadata(
+            panel_distance_mm=g.distance,
+            beam_center=g.beam_centre,
+            pixel_size=g.pixel_size[0],
+            panel_size_fast_slow=(g.shape[1], g.shape[0]),
+            image_depth=16,
+            trusted_range_max=TRUSTED_MAX,
+            beam_energy_kev=energy_kev(g.wavelength),
+            wavelength=g.wavelength,
+            distance_source=g.distance_source,
+        )
+
+    @api.get(
+        "/runs/{run}/images/{frame}",
+        response_class=Response,
+        responses={200: {"content": {"application/octet-stream": {}}}},
+    )
+    def image_frame(run: int, frame: int, request: Request) -> Response:
+        """One frame as raw little-endian u16, row-major, gzipped if the client
+        accepts it (a 1440x1440 frame: 4.1 MB, ~1.3 MB gzipped)."""
+        path = image_file(run)
+        try:
+            pixels = read_frame(path, frame)
+        except ImageError as e:
+            raise HTTPException(e.status, str(e)) from e
+        body = pixels.tobytes()
+        headers = {"Cache-Control": "private, max-age=60", "Vary": "Accept-Encoding"}
+        if "gzip" in request.headers.get("accept-encoding", ""):
+            # Level 1: most of the gain at a tenth of the time of the default
+            body = gzip.compress(body, compresslevel=1, mtime=0)
+            headers["Content-Encoding"] = "gzip"
+        return Response(body, media_type="application/octet-stream", headers=headers)
 
     @api.post("/annotate")
     def annotate(body: AnnotateBody, request: Request) -> Annotated:

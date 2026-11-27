@@ -8,7 +8,7 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useParams } from "react-router";
+import { Link as RouterLink, useParams } from "react-router";
 import { call, client } from "../api/client";
 import {
   ErrorAlert,
@@ -78,14 +78,23 @@ export default function RunDetail() {
                   <StateChip state="failed" label="cannot process" /> {d.problems.join("; ")}
                 </Typography>
               )}
-              {d.plan && (
-                <Button
-                  variant="outlined"
-                  onClick={() => queue({ kind: "resubmit", stage: "integrate", targets: [target] })}
-                >
-                  Queue integrate with current inputs
-                </Button>
-              )}
+              <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+                {d.plan && (
+                  <Button
+                    variant="outlined"
+                    onClick={() =>
+                      queue({ kind: "resubmit", stage: "integrate", targets: [target] })
+                    }
+                  >
+                    Queue integrate with current inputs
+                  </Button>
+                )}
+                {d.has_images && (
+                  <Button variant="outlined" component={RouterLink} to={`/runs/${r.run}/images/1`}>
+                    View images
+                  </Button>
+                )}
+              </Box>
             </Paper>
 
             {(d.characterise_jobs.length > 0 || (d.characterise_enabled && !r.sample)) && (

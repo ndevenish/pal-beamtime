@@ -345,7 +345,7 @@ class PALH5:
 
 
 class PALRayonixRun:
-    def __init__(self, parent: PALH5, group: h5py.Group):
+    def __init__(self, parent: PALH5 | None, group: h5py.Group):
         self.parent = parent
         self.group = group
         assert "raymx_data" in self.group["scan_dat"]
@@ -421,6 +421,27 @@ class PALRayonixRun:
             beam_slow=poni1 + dist * math.tan(rot2) / math.cos(rot1),
         )
 
+    def pixel_size(self, shape: tuple[int, int]) -> tuple[tuple[float, float], str]:
+        """(fast, slow) pixel size in mm for an image of (slow, fast) `shape`,
+        and where it came from."""
+        if pixel_mm := self.marccd_pixel_size():
+            return pixel_mm, "MarCCD frame header"
+        # The MX225HS's nominal 225 mm, for files without the frame header
+        return (225 / shape[1], 225 / shape[0]), "nominal 225 mm"
+
+    def stored_beam_centre(
+        self, shape: tuple[int, int]
+    ) -> tuple[tuple[float, float], str]:
+        """(fast, slow) beam centre in pixels from the file: its pyFAI
+        calibration, else the image centre. And where it came from."""
+        pixel_mm, _ = self.pixel_size(shape)
+        if pyfai := self.pyfai_geometry(shape):
+            return (
+                pyfai.beam_fast / pixel_mm[0],
+                pyfai.beam_slow / pixel_mm[1],
+            ), "pyFAI calibration"
+        return (shape[1] / 2, shape[0] / 2), "image centre"
+
 
 class PyFAIGeometry(BaseModel):
     """Where the beam hits the detector, in mm from the first pixel's corner."""
@@ -478,7 +499,7 @@ def main(argv: list[str] | None = None) -> None:
     if not args.output:
         args.output = Path(args.input.with_suffix(".nxs").name)
     elif args.output.is_dir():
-        args.output = args.output / args.input.with_suffix(".nxs")
+        args.output = args.output / args.input.with_suffix(".nxs").name
 
     print(f"Reading {BOLD}{args.input}{NC}")
 
@@ -508,27 +529,17 @@ def main(argv: list[str] | None = None) -> None:
     data_shape = tuple(source[source.run.data_path].shape[1:])
     if data_shape != (size_s, size_f):
         sys.exit(f"Error: header says {size_s}x{size_f} pixels, data is {data_shape}")
-    if pixel_mm := source.run.marccd_pixel_size():
-        pixel_source = "MarCCD frame header"
-    else:
-        # The MX225HS's nominal 225 mm, for files without the frame header
-        pixel_mm = (225 / size_f, 225 / size_s)
-        pixel_source = "nominal 225 mm"
+    pixel_mm, pixel_source = source.run.pixel_size((size_s, size_f))
     x_pixel_size = pint.Quantity(pixel_mm[0] / 1000, "m")
     y_pixel_size = pint.Quantity(pixel_mm[1] / 1000, "m")
 
-    pyfai = source.run.pyfai_geometry((size_s, size_f))
     header_distance = source.run.detector_distance
     if args.distance:
         distance_mm, distance_source = args.distance, "--distance"
     else:
         distance_mm, distance_source = header_distance, "header detector_0_distance"
     panel_centre = (size_f / 2, size_s / 2)
-    if pyfai:
-        stored_px = (pyfai.beam_fast / pixel_mm[0], pyfai.beam_slow / pixel_mm[1])
-        stored_source = "pyFAI calibration"
-    else:
-        stored_px, stored_source = panel_centre, "image centre"
+    stored_px, stored_source = source.run.stored_beam_centre((size_s, size_f))
     if args.beam_centre:
         beam_px, beam_source = args.beam_centre, "--beam-centre"
     elif args.beam_shift:
