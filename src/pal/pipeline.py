@@ -108,7 +108,7 @@ class Plan:
 
     def workdir(self, config: Config) -> Path:
         _, name = parse_target(self.target)
-        if self.stage in ("characterise", "integrate"):
+        if parse_target(self.target)[0] == "run":
             leaf = f"{int(name):07d}"
         else:
             leaf = path_name(name.replace("/", "_"))
@@ -673,6 +673,151 @@ def current_products(config: Config, db: Database) -> list[tuple[str, str]]:
     return out
 
 
+# XES (Jungfrau): xes per run, xes_reduce per dataset
+
+
+def jungfrau_files(config: Config, db: Database, run: int) -> list[dict]:
+    return [
+        f
+        for f in db.files(run)
+        if (det := config.detectors.get(f["detector"])) and det.kind == "jungfrau"
+    ]
+
+
+def plan_xes(config: Config, db: Database, run: int) -> Plan:
+    """A run's spectra from its Jungfrau file. Needs only that file and a
+    calibration, so it doesn't wait for the run to be confirmed (or for its
+    Rayonix file)."""
+    row = db.run(run)
+    if row is None:
+        raise Unresolvable([f"run {run} has not been seen"])
+    problems: list[str] = []
+    files = jungfrau_files(config, db, run)
+    if not files:
+        problems.append("no Jungfrau file")
+    elif len(files) > 1:
+        problems.append(
+            f"{len(files)} Jungfrau files; xes reads one (multi-module runs "
+            "aren't supported)"
+        )
+    elif files[0]["ready_at"] is None:
+        problems.append("Jungfrau file not ready")
+    calibration = config.xes_calibration_for(run)
+    if calibration is None:
+        problems.append("no xes calibration covers this run")
+    if problems:
+        raise Unresolvable(problems)
+    assert calibration is not None
+    approach_name, approach = config.approach("xes")
+    context = {
+        "run": run,
+        "files": [f["path"] for f in files],
+        "calibration": str(calibration),
+        "combine": False,
+        "xes": config.xes_command(),
+        "nproc": None,
+    }
+    hash_inputs = {
+        "calibration": file_identity(calibration),
+        "files": sorted([f["path"], f["size"], int(f["mtime"])] for f in files),
+    }
+    return Plan("xes", run_target(run), approach_name, approach, context, hash_inputs)
+
+
+@dataclass
+class XesDatasetStatus:
+    name: str
+    members: list[int]  # the dataset's runs that have Jungfrau data
+    complete: bool
+    missing: dict[int, str]
+    jobs: dict[int, dict]
+
+
+def frozen_xes(db: Database, run: int) -> dict | None:
+    jobs = db.jobs(stage="xes", target=run_target(run), states=("done",), limit=1)
+    return jobs[0] if jobs else None
+
+
+def xes_dataset_status(config: Config, db: Database, name: str) -> XesDatasetStatus:
+    """Like dataset_status, for XES: the dataset's runs with a Jungfrau file
+    (others have no XES to add), each needing a current xes result. A frozen
+    run uses its newest finished one."""
+    rule = config.datasets[name]
+    frozen = {r["run"] for r in db.runs() if r.get("mark") == FROZEN}
+    members: list[int] = []
+    missing: dict[int, str] = {}
+    jobs: dict[int, dict] = {}
+    for run in dataset_members(config, db, rule):
+        if not jungfrau_files(config, db, run):
+            continue
+        members.append(run)
+        if run in frozen:
+            if job := frozen_xes(db, run):
+                jobs[run] = job
+            else:
+                missing[run] = "frozen with no XES result"
+            continue
+        try:
+            plan = plan_xes(config, db, run)
+        except Unresolvable as e:
+            missing[run] = str(e)
+            continue
+        job = db.job_for_hash("xes", plan.target, plan.input_hash)
+        if job is None:
+            missing[run] = "no XES result with current inputs"
+        elif job["state"] != "done":
+            missing[run] = f"xes {job['state']}"
+        else:
+            jobs[run] = job
+    complete = bool(members) and not missing
+    return XesDatasetStatus(name, members, complete, missing, jobs)
+
+
+def plan_xes_reduce(config: Config, db: Database, name: str) -> Plan:
+    """A dataset's summed spectra, from the Jungfrau files of the runs whose
+    xes results it waits for. One calibration has to cover them all: xes
+    sums detector images, which only line up between runs of one."""
+    status = xes_dataset_status(config, db, name)
+    if not status.members:
+        raise Unresolvable(["no confirmed runs with Jungfrau data match this dataset"])
+    if not status.complete:
+        raise Unresolvable(
+            [f"{len(status.missing)} of {len(status.members)} runs have no XES result"]
+        )
+    jobs = [status.jobs[r] for r in status.members]
+    contexts = [(j.get("inputs") or {}).get("context") or {} for j in jobs]
+    calibrations = sorted({c.get("calibration") or "" for c in contexts})
+    if len(calibrations) != 1 or not calibrations[0]:
+        raise Unresolvable(
+            [f"runs span {len(calibrations)} xes calibrations; split the dataset"]
+        )
+    calibration = calibrations[0]
+    files = [f for c in contexts for f in c.get("files") or []]
+    approach_name, approach = config.approach("xes_reduce")
+    context = {
+        "dataset": name,
+        "members": status.members,
+        "files": files,
+        "calibration": calibration,
+        "combine": True,
+        "xes": config.xes_command(),
+        "nproc": None,
+    }
+    hash_inputs = {
+        "xes": sorted([j["id"], j["input_hash"]] for j in jobs),
+        "calibration": file_identity(calibration),
+    }
+    return Plan(
+        "xes_reduce",
+        dataset_target(name),
+        approach_name,
+        approach,
+        context,
+        hash_inputs,
+        inputs={"xes_jobs": [j["id"] for j in jobs]},
+    )
+
+
 def plan_for_target(
     config: Config,
     db: Database,
@@ -690,6 +835,12 @@ def plan_for_target(
         if name not in config.datasets:
             raise Unresolvable([f"unknown dataset {name!r}"])
         return plan_reduce(config, db, name)
+    if stage == "xes" and kind == "run":
+        return plan_xes(config, db, int(name))
+    if stage == "xes_reduce" and kind == "dataset":
+        if name not in config.datasets:
+            raise Unresolvable([f"unknown dataset {name!r}"])
+        return plan_xes_reduce(config, db, name)
     if stage == "downstream" and kind == "product":
         dataset, _, label = name.partition("/")
         return plan_downstream(config, db, dataset, label)
@@ -745,6 +896,11 @@ def all_targets(config: Config, db: Database) -> dict[str, list[str]]:
     ]
     reduce = [dataset_target(name) for name in config.datasets]
     downstream = [product_target(d, label) for d, label in current_products(config, db)]
+    xes = [
+        run_target(r["run"])
+        for r in db.runs()
+        if not r["bad"] and jungfrau_files(config, db, r["run"])
+    ]
     # Characterise results are only advice for a person, so they never count
     # as stale and are never reprocessed in bulk.
     return {
@@ -752,6 +908,8 @@ def all_targets(config: Config, db: Database) -> dict[str, list[str]]:
         "integrate": integrate,
         "reduce": reduce,
         "downstream": downstream,
+        "xes": xes,
+        "xes_reduce": reduce if config.xes.enabled else [],
     }
 
 

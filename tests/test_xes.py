@@ -1,0 +1,240 @@
+"""XES from the Jungfrau: xes per run, xes_reduce per dataset."""
+
+from pathlib import Path
+
+import pytest
+from conftest import FakeBackend
+from fastapi.testclient import TestClient
+
+from pal.jobs import render_script
+from pal.pipeline import Unresolvable, plan_xes, plan_xes_reduce, target_state
+from pal.scheduler import Scheduler
+from pal.watcher import Watcher
+from pal.web.app import create_app
+from pal.xes import read_lines, reference_lines
+
+
+def xes_config(factory, calibration: dict | None = None) -> None:
+    root = factory.root
+    for name in ("xes156.toml", "xes300.toml"):
+        (root / name).write_text("merge_step_ev = 0.25\n")
+    detectors = factory.data["detectors"]
+    detectors["jungfrau"]["kind"] = "jungfrau"
+    factory.write(
+        detectors=detectors,
+        xes={
+            "enabled": True,
+            "program": "/opt/xes/bin/xes",
+            "calibration": calibration or {"1-": str(root / "xes156.toml")},
+        },
+    )
+
+
+def setup(factory, db, clock, runs, jungfrau=True, calibration=None):
+    xes_config(factory, calibration)
+    config = factory.load()
+    for run in runs:
+        factory.add_run(run, jungfrau=jungfrau)
+    watcher = Watcher(config, db, clock=clock)
+    watcher.scan()
+    clock.advance(200)  # past lone_stable_seconds: the last run is ready too
+    watcher.scan()
+    backend = FakeBackend()
+    return config, Scheduler(config, db, backend), backend
+
+
+def run_until_idle(scheduler, limit=10):
+    for _ in range(limit):
+        if not any(scheduler.tick().values()):
+            return
+    raise AssertionError("scheduler did not settle")
+
+
+def test_each_run_gets_spectra_without_confirmation(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1, 2])
+    run_until_idle(scheduler)
+    jobs = db.jobs(stage="xes")
+    assert sorted(j["target"] for j in jobs) == ["run:1", "run:2"]
+    assert all(j["state"] == "done" for j in jobs)
+    stats = jobs[0]["stats"]
+    assert stats["lines"]["FeKa"] == {
+        "photons": 380.0,
+        "peak_ev": 6403.84,
+        "crystals": 2,
+    }
+    assert stats["y_offset"] == -27 and stats["frames"] == 1000
+    assert stats["xes_version"] == "xes 0.1.0"
+    # Nothing else ran: the runs aren't confirmed
+    assert {j["stage"] for j in backend.submitted} == {"xes"}
+    run_until_idle(scheduler)
+    assert len(backend.submitted) == 2
+
+
+def test_script(factory, db, clock):
+    config, _, _ = setup(factory, db, clock, [1])
+    script = render_script(config, plan_xes(config, db, 1))
+    assert f'cp "{factory.root}/xes156.toml" xes.toml' in script
+    assert '"/opt/xes/bin/xes" process \\\n' in script
+    assert "_JFhM05_JF0.5M05_c0.h5" in script
+    assert "-c xes.toml -o spectra" in script
+    assert "RAYON_NUM_THREADS" in script
+
+
+def test_disabled_or_uncovered_runs_are_left(factory, db, clock):
+    config, scheduler, backend = setup(
+        factory,
+        db,
+        clock,
+        [1, 2],
+        calibration={"2-": str(factory.root / "xes156.toml")},
+    )
+    with pytest.raises(Unresolvable, match="no xes calibration"):
+        plan_xes(config, db, 1)
+    db.set_mark([2], "bad", "test")
+    run_until_idle(scheduler)
+    assert backend.submitted == []
+
+
+def test_no_jungfrau_file(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1], jungfrau=False)
+    with pytest.raises(Unresolvable, match="no Jungfrau file"):
+        plan_xes(config, db, 1)
+    run_until_idle(scheduler)
+    assert backend.submitted == []
+
+
+def test_dataset_reduces_once_every_member_has_spectra(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1, 2, 3])
+    db.annotate([1, 2], {"sample": "cld", "tags": ["A"]})
+    db.confirm([1, 2], "test")
+    run_until_idle(scheduler)
+    reduces = db.jobs(stage="xes_reduce")
+    assert [j["target"] for j in reduces] == ["dataset:cld_a"]
+    job = reduces[0]
+    assert job["state"] == "done"
+    context = job["inputs"]["context"]
+    assert context["combine"] is True and context["members"] == [1, 2]
+    assert len(context["files"]) == 2
+    assert job["stats"]["label"] == "0000001-0000002_2runs"
+    assert job["stats"]["runs_read"] == 2
+
+    # A new member: reduced again once its spectra are in
+    db.annotate([3], {"sample": "cld", "tags": ["A"]})
+    db.confirm([3], "test")
+    run_until_idle(scheduler)
+    reduces = db.jobs(stage="xes_reduce")
+    assert len(reduces) == 2
+    assert reduces[0]["inputs"]["context"]["members"] == [1, 2, 3]
+
+
+def test_dataset_spanning_calibrations_is_refused(factory, db, clock):
+    root = factory.root
+    config, scheduler, _ = setup(
+        factory,
+        db,
+        clock,
+        [1, 2],
+        calibration={"1": str(root / "xes156.toml"), "2-": str(root / "xes300.toml")},
+    )
+    db.annotate([1, 2], {"sample": "cld", "tags": ["A"]})
+    db.confirm([1, 2], "test")
+    run_until_idle(scheduler)
+    with pytest.raises(Unresolvable, match="span 2 xes calibrations"):
+        plan_xes_reduce(config, db, "cld_a")
+    assert db.jobs(stage="xes_reduce") == []
+
+
+def test_calibration_change_makes_results_stale(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1])
+    run_until_idle(scheduler)
+    assert target_state(config, db, "xes", "run:1").status == "current"
+    (factory.root / "xes156.toml").write_text("merge_step_ev = 0.5\n# recalibrated\n")
+    assert target_state(config, db, "xes", "run:1").status == "stale"
+    run_until_idle(scheduler)
+    assert len(backend.submitted) == 1  # a person reprocesses
+    assert scheduler.reprocess_stale("xes", "test") == {"run:1": "queued (job 2)"}
+
+
+def test_forced_rerun_keeps_the_old_result_readable(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1])
+    run_until_idle(scheduler)
+    first = db.jobs(stage="xes")[0]
+    assert scheduler.request("xes", ["run:1"], "test")["run:1"].startswith(
+        "already done"
+    )
+    assert scheduler.request("xes", ["run:1"], "test", force=True)["run:1"] == (
+        "queued (job 2)"
+    )
+    run_until_idle(scheduler)
+    old, new = db.job(first["id"]), db.jobs(stage="xes")[0]
+    assert new["id"] == 2 and new["state"] == "done"
+    assert new["workdir"] == first["workdir"]
+    assert ".attempt-" in old["workdir"]
+    assert read_lines(Path(old["workdir"]))[1][0].tag == "FeKa"
+
+
+def test_reading_spectra(factory, db, clock):
+    config, scheduler, _ = setup(factory, db, clock, [1])
+    run_until_idle(scheduler)
+    label, lines = read_lines(Path(db.jobs(stage="xes")[0]["workdir"]))
+    assert label == "0000001"
+    (line,) = lines
+    assert (line.element, line.emission) == ("Fe", "Ka")
+    assert len(line.merged.energy) == 5 and line.merged.n_rois == [2] * 5
+    (crystal,) = line.crystals
+    assert crystal.name == "FeKa_y61" and crystal.energy == [6403.84]
+    assert [r["label"] for r in reference_lines("Fe", "Kb")] == ["Kβ1,3", "Kβ2,5"]
+    assert reference_lines("Fe", "Ka")[0]["wavelength_a"] == pytest.approx(
+        1.93609, abs=1e-5
+    )
+
+
+def test_api(factory, clock):
+    xes_config(factory)
+    factory.add_run(1, jungfrau=True)
+    factory.add_run(2, jungfrau=True)
+    app = create_app(factory.path, backend=FakeBackend(), background=False)
+    engine = app.state.engine
+    engine.watcher.clock = clock
+    engine.watcher.scan()
+    clock.advance(200)
+    engine.watcher.scan()
+    with TestClient(app) as client:
+        engine.db.annotate([1, 2], {"sample": "cld", "tags": ["A"]})
+        engine.db.confirm([1, 2], "test")
+        for _ in range(5):
+            engine.scheduler.tick()
+
+        detail = client.get("/api/runs/1").json()["xes"]
+        assert detail["state"]["status"] == "current" and detail["problems"] == []
+        job_id = detail["latest_done"]["id"]
+        runs = client.get("/api/runs").json()
+        assert runs[-1]["xes"]["id"] == job_id
+
+        spectra = client.get(f"/api/jobs/{job_id}/spectra").json()
+        (line,) = spectra["lines"]
+        assert line["tag"] == "FeKa" and line["emission"] == "Ka"
+        assert [r["label"] for r in line["reference"]] == ["Kα1", "Kα2"]
+        assert line["crystals"][0]["name"] == "FeKa_y61"
+
+        dataset = next(
+            d for d in client.get("/api/datasets").json() if d["name"] == "cld_a"
+        )
+        assert dataset["xes"]["members"] == [1, 2]
+        assert dataset["xes"]["state"]["status"] == "current"
+        reduce_id = dataset["xes"]["latest_done"]["id"]
+        merged = client.get(f"/api/jobs/{reduce_id}/spectra").json()
+        assert merged["label"] == "0000001-0000002_2runs"
+
+        r = client.post(
+            "/api/resubmit", json={"stage": "xes", "targets": ["run:1"], "who": "t"}
+        ).json()
+        assert r["outcome"]["run:1"].startswith("already done")
+        r = client.post(
+            "/api/resubmit",
+            json={"stage": "xes", "targets": ["run:1"], "force": True, "who": "t"},
+        ).json()
+        assert r["outcome"]["run:1"].startswith("queued")
+
+        integrate = engine.db.jobs(stage="integrate")[0]
+        assert client.get(f"/api/jobs/{integrate['id']}/spectra").status_code == 400

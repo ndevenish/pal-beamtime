@@ -18,6 +18,7 @@ import hashlib
 import json
 import time
 from collections.abc import Callable
+from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -75,20 +76,24 @@ from ..pipeline import (
     Unresolvable,
     dataset_status,
     dataset_target,
+    jungfrau_files,
     plan_characterise,
     plan_integrate,
     plan_reduce,
+    plan_xes,
     product_target,
     suggest_sample,
     target_state,
+    xes_dataset_status,
 )
 from ..ranges import RangeMap, compress_runs, expand, parse_run_list
+from ..xes import read_lines, reference_lines
 
 if TYPE_CHECKING:
     from .app import Engine
 
-JOB_STAGES = ("characterise", "integrate", "reduce", "downstream")
-STALE_STAGES = ("integrate", "reduce", "downstream")
+JOB_STAGES = ("characterise", "integrate", "reduce", "downstream", "xes", "xes_reduce")
+STALE_STAGES = ("integrate", "reduce", "downstream", "xes", "xes_reduce")
 # How often a streamed job log is checked for new output
 LOG_POLL_SECONDS = 1.0
 
@@ -165,6 +170,7 @@ class ScreenSummary(Model):
 class RunSummary(Run):
     job: Job | None = None
     screen: ScreenSummary | None = None
+    xes: Job | None = Field(default=None, description="the run's newest xes job")
     detectors: dict[str, int] = {}
 
 
@@ -257,6 +263,60 @@ class Version(Model):
     now: float
 
 
+class XesRun(Model):
+    """A run's XES processing (its Jungfrau file)."""
+
+    state: TargetStateOut
+    problems: list[str] = Field(description="why it can't be processed now")
+    jobs: list[Job]
+    latest_done: Job | None = Field(description="the newest finished one, plotted")
+
+
+class XesDataset(Model):
+    """A dataset's summed XES (xes_reduce)."""
+
+    state: TargetStateOut
+    members: list[int] = Field(description="its runs that have Jungfrau data")
+    complete: bool
+    missing: dict[int, str]
+    jobs: list[Job]
+    latest_done: Job | None
+
+
+class SpectrumOut(Model):
+    name: str
+    energy: list[float] = Field(description="eV")
+    signal: list[float] = Field(description="photons, background subtracted")
+    error: list[float]
+    n_rois: list[int] = Field(description="crystals in each bin (merged only)")
+
+
+class ReferenceLine(Model):
+    label: str
+    energy_ev: float
+    wavelength_a: float
+
+
+class XesLineOut(Model):
+    tag: str = Field(description="e.g. FeKa")
+    element: str
+    emission: Literal["Ka", "Kb"]
+    merged: SpectrumOut
+    crystals: list[SpectrumOut] = Field(
+        description="each analyser crystal's own spectrum, per pixel"
+    )
+    reference: list[ReferenceLine]
+
+
+class XesSpectra(Model):
+    job_id: int
+    stage: str
+    target: str
+    label: str | None
+    stats: dict[str, Any]
+    lines: list[XesLineOut]
+
+
 class RunDetail(Model):
     run: Run
     integrate: TargetStateOut
@@ -272,6 +332,7 @@ class RunDetail(Model):
     screen: ScreenSummary | None
     log: list[LogEntry]
     has_images: bool = Field(description="has a Rayonix file the viewer can show")
+    xes: XesRun | None = Field(description="null unless XES applies to the run")
 
 
 class CharacteriseInfo(Model):
@@ -358,6 +419,7 @@ class DatasetOut(Model):
     reduce_jobs: list[Job]
     latest_done: Job | None
     products: list[ProductRow]
+    xes: XesDataset | None = Field(description="null unless XES is set up")
 
 
 class CurrentApproach(Model):
@@ -484,6 +546,10 @@ class MarkBody(RunsBody):
 class TargetsBody(WhoBody):
     stage: str
     targets: list[str] | None = None
+    force: bool = Field(
+        default=False,
+        description="resubmit: also run again targets already done with these inputs",
+    )
 
 
 # Config models
@@ -814,6 +880,39 @@ def _state(s: TargetState) -> TargetStateOut:
     )
 
 
+def _xes_run(cfg: Any, db: Database, run: int) -> XesRun | None:
+    jobs = db.jobs(stage="xes", target=f"run:{run}")
+    if not jobs and not (cfg.xes.enabled and jungfrau_files(cfg, db, run)):
+        return None
+    try:
+        plan_xes(cfg, db, run)
+        problems: list[str] = []
+    except Unresolvable as e:
+        problems = e.problems
+    return XesRun(
+        state=_state(target_state(cfg, db, "xes", f"run:{run}")),
+        problems=problems,
+        jobs=[Job.model_validate(j) for j in jobs],
+        latest_done=_job(next((j for j in jobs if j["state"] == "done"), None)),
+    )
+
+
+def _xes_dataset(cfg: Any, db: Database, name: str) -> XesDataset | None:
+    target = dataset_target(name)
+    jobs = db.jobs(stage="xes_reduce", target=target)
+    if not jobs and not cfg.xes.enabled:
+        return None
+    status = xes_dataset_status(cfg, db, name)
+    return XesDataset(
+        state=_state(target_state(cfg, db, "xes_reduce", target)),
+        members=status.members,
+        complete=status.complete,
+        missing=status.missing,
+        jobs=[Job.model_validate(j) for j in jobs[:5]],
+        latest_done=_job(next((j for j in jobs if j["state"] == "done"), None)),
+    )
+
+
 def _plan_summary(plan: Any, root: str) -> PlanSummary:
     ctx = plan.context
     sample = ctx["sample"]
@@ -965,6 +1064,7 @@ def build_router(engine: Engine) -> APIRouter:
         characterise screen."""
         latest = engine.db.latest_jobs("integrate")
         screened = engine.db.latest_jobs("characterise")
+        xes_jobs = engine.db.latest_jobs("xes")
         counts = engine.db.detector_counts()
         return [
             RunSummary.model_validate(
@@ -973,6 +1073,7 @@ def build_router(engine: Engine) -> APIRouter:
                     "tags": row.get("tags") or [],
                     "job": latest.get(f"run:{row['run']}"),
                     "screen": _screen(screened.get(f"run:{row['run']}")),
+                    "xes": xes_jobs.get(f"run:{row['run']}"),
                     "detectors": counts.get(row["run"], {}),
                 }
             )
@@ -1025,6 +1126,7 @@ def build_router(engine: Engine) -> APIRouter:
                 (det := cfg.detectors.get(f["detector"])) and det.kind == "rayonix"
                 for f in engine.db.files(run)
             ),
+            xes=_xes_run(cfg, engine.db, run),
         )
 
     # Raw images, for the viewer
@@ -1348,6 +1450,7 @@ def build_router(engine: Engine) -> APIRouter:
                     reduce_jobs=[Job.model_validate(j) for j in reduce_jobs[:5]],
                     latest_done=_job(done),
                     products=products,
+                    xes=_xes_dataset(cfg, db, name),
                 )
             )
         return out
@@ -1406,7 +1509,7 @@ def build_router(engine: Engine) -> APIRouter:
         """Queue targets with their current inputs, unless already done or active."""
         check_stage(body.stage)
         outcome = engine.scheduler.request(
-            body.stage, body.targets or [], who(request, body.who)
+            body.stage, body.targets or [], who(request, body.who), force=body.force
         )
         engine.invalidate()
         return Outcome(stage=body.stage, outcome=outcome)
@@ -1459,6 +1562,32 @@ def build_router(engine: Engine) -> APIRouter:
         if job is None:
             raise HTTPException(404, f"No job {job_id}")
         return Job.model_validate(job)
+
+    @api.get("/jobs/{job_id}/spectra")
+    def job_spectra(job_id: int) -> XesSpectra:
+        """An xes or xes_reduce job's spectra, as far as they are written."""
+        job = engine.db.job(job_id)
+        if job is None:
+            raise HTTPException(404, f"No job {job_id}")
+        if job["stage"] not in ("xes", "xes_reduce"):
+            raise _invalid(f"Job {job_id} is a {job['stage']} job, with no spectra")
+        label, lines = read_lines(Path(job["workdir"]))
+        return XesSpectra(
+            job_id=job_id,
+            stage=job["stage"],
+            target=job["target"],
+            label=label,
+            stats=job.get("stats") or {},
+            lines=[
+                XesLineOut.model_validate(
+                    {
+                        **asdict(line),
+                        "reference": reference_lines(line.element, line.emission),
+                    }
+                )
+                for line in lines
+            ],
+        )
 
     @api.get("/jobs/{job_id}/log", response_class=PlainTextResponse)
     def job_log(job_id: int, lines: int | None = None) -> Response:

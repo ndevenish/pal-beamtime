@@ -23,13 +23,15 @@ from .approaches import BUILTIN_APPROACHES, BUILTIN_CURRENT
 from .crystal import check_symmetry
 from .ranges import RangeMap, RunRange, parse_run_list
 
-STAGES = ("characterise", "integrate", "reduce", "downstream")
+STAGES = ("characterise", "integrate", "reduce", "downstream", "xes", "xes_reduce")
 # A run marked frozen is never reprocessed, like any marked run, but its last
 # finished integrate still goes into its datasets' reduce, whatever it was made
 # with: for old chips that shouldn't be redone with new approaches
 FROZEN = "frozen"
 
-Stage = Literal["characterise", "integrate", "reduce", "downstream"]
+Stage = Literal[
+    "characterise", "integrate", "reduce", "downstream", "xes", "xes_reduce"
+]
 
 
 class Strict(BaseModel):
@@ -74,8 +76,9 @@ class DetectorConfig(Strict):
     glob: str
     # Regex applied to the path relative to that directory; must have a `run` group
     run_regex: str = r"^(?P<run>\d+)/"
-    # rayonix: h5 content check and NeXus generation; generic: stat only
-    kind: Literal["rayonix", "generic"] = "generic"
+    # rayonix: h5 content check and NeXus generation; jungfrau: the XES
+    # stages (`xes` section) read its files; generic: stat only
+    kind: Literal["rayonix", "jungfrau", "generic"] = "generic"
     # process: this detector's files feed the integrate stage and must be ready
     # for a run to be ready. track: only recorded.
     role: Literal["process", "track"] = "track"
@@ -172,6 +175,8 @@ class CondorConfig(Strict):
         "integrate": 10,
         "reduce": 40,
         "downstream": 4,
+        "xes": 8,
+        "xes_reduce": 16,
     }
     # One value for every stage, or {stage: value}; stages left out get the default
     request_memory: str | dict[Stage, str] = DEFAULT_REQUEST_MEMORY
@@ -316,6 +321,36 @@ class CharacteriseConfig(Strict):
         return value
 
 
+class XesConfig(Strict):
+    # XES from the Jungfrau (detectors of kind jungfrau) with xes, the von
+    # Hamos spectra tool: `xes` makes each run's spectra as soon as its
+    # Jungfrau file is stable (it needs no annotation, so it doesn't wait for
+    # confirmation), and `xes_reduce` sums each dataset's confirmed runs once
+    # every one of them has a current `xes` result.
+    enabled: bool = False
+    # The xes binary: a command on PATH, or a path, relative to this file's
+    # directory if not absolute. One in a cargo target/ directory is copied
+    # once per build, and jobs run the copy (binaries.py), as for quicken.
+    program: str = "xes"
+    # The calibrated xes.toml (from `xes find-rois` + `xes calibrate` on a
+    # reference foil run) by run range. Runs no range covers aren't
+    # processed; a dataset whose runs span calibrations can't be reduced.
+    calibration: dict[str, Path] = {}
+
+    @field_validator("calibration", mode="before")
+    @classmethod
+    def _keys_as_text(cls, value: Any) -> Any:
+        if isinstance(value, dict):
+            return {str(k): v for k, v in value.items()}
+        return value
+
+    @field_validator("calibration")
+    @classmethod
+    def _no_overlaps(cls, value: dict[str, Path]) -> dict[str, Path]:
+        RangeMap(value)  # raises on bad keys or overlaps
+        return value
+
+
 class Approach(Strict):
     # Either a full script, or `extends` another approach of the same stage and
     # overrides some of its fields (params are merged key by key).
@@ -407,6 +442,7 @@ class Config(Strict):
     approaches: dict[str, StageApproaches] = {}
     datasets: dict[str, DatasetRule] = {}
     characterise: CharacteriseConfig = CharacteriseConfig()
+    xes: XesConfig = XesConfig()
     # What a run can be marked as, from the Runs page: a marked run is never
     # processed (and isn't pending), whatever the reason. FROZEN is always
     # available too.
@@ -512,7 +548,16 @@ class Config(Strict):
     def quicken_command(self) -> str:
         """software.quicken, with a relative path made absolute against the
         config file's directory."""
-        value = self.software.quicken
+        return self._command(self.software.quicken)
+
+    def xes_command(self) -> str:
+        """xes.program, made absolute like software.quicken."""
+        return self._command(self.xes.program)
+
+    def xes_calibration_for(self, run: int) -> Path | None:
+        return RangeMap(self.xes.calibration).get(run)
+
+    def _command(self, value: str) -> str:
         if "/" not in value:
             return value  # a command on PATH
         path = Path(value).expanduser()
@@ -543,7 +588,11 @@ class Config(Strict):
             path = self.detector_path(name)
             if not path.is_dir():
                 problems.append(f"{name}: data directory does not exist: {path}")
-        for kind, table in (("geometry", self.geometry), ("mask", self.mask)):
+        for kind, table in (
+            ("geometry", self.geometry),
+            ("mask", self.mask),
+            ("xes calibration", self.xes.calibration),
+        ):
             for key, path in table.items():
                 if not path.is_file():
                     problems.append(f"{kind} {key}: file not found: {path}")

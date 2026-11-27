@@ -10,6 +10,10 @@ Automatic rules (anything else needs a person):
     approach changed since its last job.
   - downstream: a current reduce product, unless the downstream approach
     changed since its last job.
+  - xes (if xes.enabled): a run, not marked, whose Jungfrau file is ready
+    and that has never had a job (it needs no confirmation).
+  - xes_reduce (if xes.enabled): like reduce, once every confirmed member
+    run with Jungfrau data has a current xes result.
 Jobs are created `queued`, and go oldest first, except that characterise
 reruns wait behind runs' first characterise jobs. Each stage's jobs run on the
 backend or, for characterise with `characterise.cluster: frontend`, on this
@@ -55,6 +59,8 @@ from .pipeline import (
     plan_for_target,
     plan_integrate,
     plan_reduce,
+    plan_xes,
+    plan_xes_reduce,
     run_target,
     target_state,
 )
@@ -248,6 +254,28 @@ class Scheduler:
             except Unresolvable:
                 continue
             created += self._auto_create_plan(plan)
+        return created + self._auto_create_xes()
+
+    def _auto_create_xes(self) -> int:
+        if not self.config.xes.enabled:
+            return 0
+        created = 0
+        for row in self.db.runs():
+            if row["bad"] or self._has_jobs("xes", run_target(row["run"])):
+                continue
+            try:
+                plan = plan_xes(self.config, self.db, row["run"])
+            except Unresolvable as e:
+                logger.debug("Run %s: no xes yet: %s", row["run"], e)
+                continue
+            create_job(self.config, self.db, plan, requested_by="auto")
+            created += 1
+        for name in self.config.datasets:
+            try:
+                plan = plan_xes_reduce(self.config, self.db, name)
+            except Unresolvable:
+                continue
+            created += self._auto_create_plan(plan)
         return created
 
     def _auto_create_characterise(self) -> int:
@@ -352,7 +380,7 @@ class Scheduler:
                 continue
             backend = self.frontend if on_frontend else self.backend
             try:
-                workdir = prepare_workdir(self.config, plan, job["id"])
+                workdir = prepare_workdir(self.config, plan, job["id"], self.db)
                 backend_id = backend.submit(job, workdir)
             except Exception as e:  # noqa: BLE001
                 logger.exception("Submitting job %s", job["id"])
@@ -465,32 +493,35 @@ class Scheduler:
         return self.config.visit.proc_path() / ".pal-bin"
 
     def _program_ready(self, job: dict, plan: Plan) -> bool:
-        """Whether the job can go as far as quicken is concerned. If the
-        approach runs quicken from a build tree, the job runs a copy (made
-        here, logged), and waits while a build is under way. A copy that
-        doesn't run fails the job."""
-        command = plan.context.get("quicken")
-        if not command or "{{ quicken }}" not in (plan.approach.script or ""):
-            return True
-        self.pinner.cache_dir = self._pin_dir()
-        try:
-            program, record = self.pinner.program(command)
-        except NotReady as e:
-            logger.info("Job %s waits: %s", job["id"], e)
-            if job.get("message") != BUILDING:
-                self.db.update_job(job["id"], message=BUILDING)
-            return False
-        except CopyFailed as e:
-            logger.warning("Job %s: %s", job["id"], e)
-            self.db.update_job(
-                job["id"], state="failed", message=str(e), finished_at=time.time()
-            )
-            return False
-        if record is not None:
-            plan.context["quicken"] = program
-            plan.context["quicken_copy"] = record
-            inputs = {**(job.get("inputs") or {}), "quicken": record}
-            self.db.update_job(job["id"], inputs=json.dumps(inputs, default=str))
+        """Whether the job can go as far as its programs (quicken, xes) are
+        concerned. If the approach runs one from a build tree, the job runs a
+        copy (made here, logged), and waits while a build is under way. A
+        copy that doesn't run fails the job."""
+        for key in PINNED_PROGRAMS:
+            command = plan.context.get(key)
+            if not command or f"{{{{ {key} }}}}" not in (plan.approach.script or ""):
+                continue
+            self.pinner.cache_dir = self._pin_dir()
+            try:
+                program, record = self.pinner.program(command)
+            except NotReady as e:
+                logger.info("Job %s waits: %s", job["id"], e)
+                if job.get("message") != BUILDING:
+                    self.db.update_job(job["id"], message=BUILDING)
+                return False
+            except CopyFailed as e:
+                logger.warning("Job %s: %s", job["id"], e)
+                self.db.update_job(
+                    job["id"], state="failed", message=str(e), finished_at=time.time()
+                )
+                return False
+            if record is not None:
+                plan.context[key] = program
+                plan.context[f"{key}_copy"] = record
+                job["inputs"] = {**(job.get("inputs") or {}), key: record}
+                self.db.update_job(
+                    job["id"], inputs=json.dumps(job["inputs"], default=str)
+                )
         return True
 
     def _nexus_ready(self, job: dict, plan: Plan) -> bool:
@@ -519,10 +550,14 @@ class Scheduler:
     # Human actions
 
     def request(
-        self, stage: str, targets: list[str], who: str | None
+        self, stage: str, targets: list[str], who: str | None, force: bool = False
     ) -> dict[str, str]:
-        """Queue jobs for targets with their current inputs. Returns per-target outcome."""
+        """Queue jobs for targets with their current inputs. Returns
+        per-target outcome. A target already done with them is skipped unless
+        `force` (to run again what the inputs don't capture, such as a new
+        build of the program); one with a job under way always is."""
         outcome: dict[str, str] = {}
+        skip = ACTIVE_STATES if force else (*ACTIVE_STATES, "done")
         for target in targets:
             try:
                 plan = plan_for_target(self.config, self.db, stage, target)
@@ -530,7 +565,7 @@ class Scheduler:
                 outcome[target] = f"not queued: {e}"
                 continue
             existing = self.db.job_for_hash(stage, target, plan.input_hash)
-            if existing and existing["state"] in (*ACTIVE_STATES, "done"):
+            if existing and existing["state"] in skip:
                 outcome[target] = f"already {existing['state']} (job {existing['id']})"
                 continue
             job_id = create_job(self.config, self.db, plan, requested_by=who)
@@ -594,6 +629,8 @@ class Scheduler:
 
 
 CANCELLED_BY = "cancelled by "
+# Context keys naming a program a job runs that may be in a build tree
+PINNED_PROGRAMS = ("quicken", "xes")
 
 
 def is_cancelled_by_person(job: dict) -> bool:

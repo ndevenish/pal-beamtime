@@ -334,7 +334,10 @@ def rayonix2nxs(args: tuple[str, ...]) -> None:
 @main.command()
 @_config_option
 @click.argument(
-    "stage", type=click.Choice(["characterise", "integrate", "reduce", "downstream"])
+    "stage",
+    type=click.Choice(
+        ["characterise", "integrate", "reduce", "downstream", "xes", "xes_reduce"]
+    ),
 )
 @click.argument("target")
 def render(config_path: Path, stage: str, target: str) -> None:
@@ -409,7 +412,10 @@ def confirm(config_path: Path, runs: str, who: str) -> None:
 
 @main.command()
 @_config_option
-@click.argument("stage", type=click.Choice(["integrate", "reduce", "downstream"]))
+@click.argument(
+    "stage",
+    type=click.Choice(["integrate", "reduce", "downstream", "xes", "xes_reduce"]),
+)
 @click.option(
     "--yes", is_flag=True, help="Queue the jobs. Without this, only report the cost."
 )

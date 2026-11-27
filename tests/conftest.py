@@ -148,6 +148,35 @@ def write_quicken_outputs(workdir: Path, cells: dict | None = None) -> None:
         (workdir / "cells.json").write_text(json.dumps(cells or quicken_cells()))
 
 
+def write_xes_outputs(workdir: Path) -> None:
+    """What `xes process` writes: a merged Fe Kα spectrum, peaking at Kα1, and
+    one crystal's (with an uncalibrated-looking row, which is skipped)."""
+    context = json.loads((workdir / "job.json").read_text())["context"]
+    runs = [Path(f).name.split("_")[0] for f in context["files"]]
+    label = runs[0] if len(runs) == 1 else f"{runs[0]}-{runs[-1]}_{len(runs)}runs"
+    out = workdir / "spectra"
+    out.mkdir()
+    rows = ["energy_ev,wavelength_a,signal_photons,error,n_rois"]
+    for i in range(5):
+        e = 6402.84 + 0.5 * i
+        rows.append(f"{e:.4f},{12398.42 / e:.6f},{100 - 20 * abs(i - 2)},10.0,2")
+    (out / f"run_{label}_FeKa.csv").write_text("\n".join(rows) + "\n")
+    (out / f"run_{label}_FeKa_y61.csv").write_text(
+        "x_physical,energy_ev,wavelength_a,signal_photons,error,background_photons\n"
+        "390,6403.8400,1.936100,50.0,7.0,3.0\n"
+        "391,,,1.0,1.0,0.0\n"
+    )
+    (workdir / "xes_version.txt").write_text("xes 0.1.0\n")
+    with (workdir / "job.log").open("a") as log:
+        for f in context["files"]:
+            log.write(
+                f"2026-11-28T03:00:00 {Path(f).name[:7]}: 1000 frames of 512×1024 from {f}\n"
+            )
+        log.write(
+            f"2026-11-28T03:00:01 run {label}: y offset -27 rows (ROI signal 1 photons; 0 at offset 0)\n"
+        )
+
+
 class FakeBackend:
     """Completes jobs immediately by writing plausible output files."""
 
@@ -217,6 +246,8 @@ class FakeBackend:
                         }
                     )
                 )
+        elif job["stage"] in ("xes", "xes_reduce"):
+            write_xes_outputs(workdir)
         elif job["stage"] == "downstream":
             (workdir / "out").mkdir()
             (workdir / "out" / "dimple.log").write_text(

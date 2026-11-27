@@ -608,6 +608,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/jobs/{job_id}/spectra": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Job Spectra
+     * @description An xes or xes_reduce job's spectra, as far as they are written.
+     */
+    get: operations["job_spectra_api_jobs__job_id__spectra_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/mark": {
     parameters: {
       query?: never;
@@ -1337,6 +1357,8 @@ export interface components {
       rule: {
         [key: string]: unknown;
       };
+      /** @description null unless XES is set up */
+      xes: components["schemas"]["XesDataset"] | null;
     };
     /** DatasetRow */
     DatasetRow: {
@@ -1797,6 +1819,15 @@ export interface components {
       /** Text */
       text: string;
     };
+    /** ReferenceLine */
+    ReferenceLine: {
+      /** Energy Ev */
+      energy_ev: number;
+      /** Label */
+      label: string;
+      /** Wavelength A */
+      wavelength_a: number;
+    };
     /** RuleFields */
     RuleFields: {
       /**
@@ -1891,6 +1922,8 @@ export interface components {
       run: components["schemas"]["Run"];
       screen: components["schemas"]["ScreenSummary"] | null;
       suggestion: components["schemas"]["SuggestionOut"] | null;
+      /** @description null unless XES applies to the run */
+      xes: components["schemas"]["XesRun"] | null;
     };
     /** RunSummary */
     RunSummary: {
@@ -1936,6 +1969,8 @@ export interface components {
        * @default []
        */
       tags: string[];
+      /** @description the run's newest xes job */
+      xes: components["schemas"]["Job"] | null;
     };
     /** RunsBody */
     RunsBody: {
@@ -2062,6 +2097,28 @@ export interface components {
       /** State */
       state: string;
     };
+    /** SpectrumOut */
+    SpectrumOut: {
+      /**
+       * Energy
+       * @description eV
+       */
+      energy: number[];
+      /** Error */
+      error: number[];
+      /**
+       * N Rois
+       * @description crystals in each bin (merged only)
+       */
+      n_rois: number[];
+      /** Name */
+      name: string;
+      /**
+       * Signal
+       * @description photons, background subtracted
+       */
+      signal: number[];
+    };
     /** SplitBody */
     SplitBody: {
       /** Base Hash */
@@ -2153,6 +2210,12 @@ export interface components {
     };
     /** TargetsBody */
     TargetsBody: {
+      /**
+       * Force
+       * @description resubmit: also run again targets already done with these inputs
+       * @default false
+       */
+      force?: boolean;
       /** Stage */
       stage: string;
       /** Targets */
@@ -2202,6 +2265,83 @@ export interface components {
        * @default
        */
       who?: string;
+    };
+    /**
+     * XesDataset
+     * @description A dataset's summed XES (xes_reduce).
+     */
+    XesDataset: {
+      /** Complete */
+      complete: boolean;
+      /** Jobs */
+      jobs: components["schemas"]["Job"][];
+      latest_done: components["schemas"]["Job"] | null;
+      /**
+       * Members
+       * @description its runs that have Jungfrau data
+       */
+      members: number[];
+      /** Missing */
+      missing: {
+        [key: string]: string;
+      };
+      state: components["schemas"]["TargetStateOut"];
+    };
+    /** XesLineOut */
+    XesLineOut: {
+      /**
+       * Crystals
+       * @description each analyser crystal's own spectrum, per pixel
+       */
+      crystals: components["schemas"]["SpectrumOut"][];
+      /** Element */
+      element: string;
+      /**
+       * Emission
+       * @enum {string}
+       */
+      emission: "Ka" | "Kb";
+      merged: components["schemas"]["SpectrumOut"];
+      /** Reference */
+      reference: components["schemas"]["ReferenceLine"][];
+      /**
+       * Tag
+       * @description e.g. FeKa
+       */
+      tag: string;
+    };
+    /**
+     * XesRun
+     * @description A run's XES processing (its Jungfrau file).
+     */
+    XesRun: {
+      /** Jobs */
+      jobs: components["schemas"]["Job"][];
+      /** @description the newest finished one, plotted */
+      latest_done: components["schemas"]["Job"] | null;
+      /**
+       * Problems
+       * @description why it can't be processed now
+       */
+      problems: string[];
+      state: components["schemas"]["TargetStateOut"];
+    };
+    /** XesSpectra */
+    XesSpectra: {
+      /** Job Id */
+      job_id: number;
+      /** Label */
+      label: string | null;
+      /** Lines */
+      lines: components["schemas"]["XesLineOut"][];
+      /** Stage */
+      stage: string;
+      /** Stats */
+      stats: {
+        [key: string]: unknown;
+      };
+      /** Target */
+      target: string;
     };
   };
   responses: never;
@@ -3187,6 +3327,37 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Outcome"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  job_spectra_api_jobs__job_id__spectra_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["XesSpectra"];
         };
       };
       /** @description Validation Error */

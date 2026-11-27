@@ -653,6 +653,29 @@ class Database:
             if self._set(conn, "jobs", "id", job_id, **fields):
                 self.bump(conn)
 
+    def move_workdir(self, old: str, new: str, but: int | None = None) -> None:
+        """Point the jobs (but one) that ran in `old`, and their products, at
+        `new`, where the directory was moved."""
+        with self.connect() as conn:
+            ids = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT id FROM jobs WHERE workdir=? AND id IS NOT ?", (old, but)
+                )
+            ]
+            if not ids:
+                return
+            marks = ",".join("?" * len(ids))
+            conn.execute(
+                f"UPDATE jobs SET workdir=? WHERE id IN ({marks})", (new, *ids)
+            )
+            conn.execute(
+                f"UPDATE products SET path = ? || substr(path, ?) "
+                f"WHERE job_id IN ({marks}) AND substr(path, 1, ?) = ?",
+                (new, len(old) + 1, *ids, len(old) + 1, old + "/"),
+            )
+            self.bump(conn)
+
     def set_cleared(
         self, job_ids: Iterable[int], who: str | None, cleared: bool
     ) -> int:

@@ -220,6 +220,36 @@ fi
     ${NPROC:+--nproc "$NPROC"}
 """
 
+# xes (the von Hamos XES tool) on a run's Jungfrau file, or with --combine on
+# every file of a dataset, which sums the images before extracting spectra.
+# The calibration is copied in, so the job records what it used. xes writes
+# into spectra/: run_<label>_<El><Ka|Kb>.csv (merged), run_<label>_<roi>.csv
+# (per crystal) and PNGs; pal reads the CSVs (jobs.xes_stats). It uses every
+# core it sees (rayon), so it is held to the batch allocation.
+XES_PROCESS = r"""
+{%- if params.get("nproc") %}
+export RAYON_NUM_THREADS={{ params.nproc }}
+{%- elif nproc %}
+export RAYON_NUM_THREADS={{ nproc }}
+{%- else %}
+NPROC="${OMP_NUM_THREADS:-}"
+if [[ -z "$NPROC" && -n "${_CONDOR_JOB_AD:-}" ]]; then
+    NPROC=$(awk '$1 == "RequestCpus" {print $3}' "$_CONDOR_JOB_AD")
+fi
+if [[ -n "$NPROC" ]]; then export RAYON_NUM_THREADS="$NPROC"; fi
+{%- endif %}
+cp "{{ calibration }}" xes.toml
+"{{ xes }}" --version > xes_version.txt
+"{{ xes }}" process{% if combine %} --combine{% endif %} \
+{%- for f in files %}
+    "{{ f }}" \
+{%- endfor %}
+{%- for arg in params.get("extra_args", []) %}
+    {{ arg }} \
+{%- endfor %}
+    -c xes.toml -o spectra
+"""
+
 BUILTIN_APPROACHES: dict[str, dict[str, dict]] = {
     "characterise": {
         # Images with fewer than `min_spots` strong spots are neither indexed
@@ -261,6 +291,9 @@ BUILTIN_APPROACHES: dict[str, dict[str, dict]] = {
     "downstream": {
         "dimple-v1": {"script": DIMPLE_DEFAULT, "requires_pdb": True},
     },
+    # `extra_args`: more `xes process` options, e.g. --y-offset 0
+    "xes": {"default-v1": {"script": XES_PROCESS}},
+    "xes_reduce": {"default-v1": {"script": XES_PROCESS}},
 }
 
 BUILTIN_CURRENT = {
@@ -268,4 +301,6 @@ BUILTIN_CURRENT = {
     "integrate": "default-v1",
     "reduce": "default-v1",
     "downstream": "dimple-v1",
+    "xes": "default-v1",
+    "xes_reduce": "default-v1",
 }

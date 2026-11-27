@@ -24,6 +24,7 @@ from jinja2 import Environment, StrictUndefined
 from .config import Config
 from .db import STARTED_FILE, Database
 from .pipeline import Plan, parse_target, product_dir
+from .xes import xes_stats
 
 logger = logging.getLogger(__name__)
 
@@ -103,14 +104,19 @@ def create_job(
     )
 
 
-def prepare_workdir(config: Config, plan: Plan, job_id: int) -> Path:
+def prepare_workdir(
+    config: Config, plan: Plan, job_id: int, db: Database | None = None
+) -> Path:
+    """Make the job's directory. If one with the same inputs is there (a
+    retry, or a forced rerun), it is kept under another name, and given a
+    `db`, the jobs that ran in it are pointed there, so their logs and
+    results stay readable."""
     workdir = plan.workdir(config)
     if workdir.exists():
-        # Same inputs run again (e.g. a resubmit after failure): keep the old attempt
-        shutil.move(
-            str(workdir),
-            str(workdir.with_name(f"{workdir.name}.attempt-{int(time.time())}")),
-        )
+        attempt = workdir.with_name(f"{workdir.name}.attempt-{int(time.time())}")
+        shutil.move(str(workdir), str(attempt))
+        if db is not None:
+            db.move_workdir(str(workdir), str(attempt), but=job_id)
     workdir.mkdir(parents=True)
     (workdir / JOB_SCRIPT).write_text(render_script(config, plan))
     script = workdir / "run.sh"
@@ -593,6 +599,13 @@ def collect_results(config: Config, db: Database, job: dict) -> tuple[bool, str 
         db.update_job(job["id"], stats={"products": len(products), **(all_stats or {})})
         if missing:
             return False, f"no merged.mtz for: {', '.join(missing)}"
+        return True, None
+
+    if stage in ("xes", "xes_reduce"):
+        stats = xes_stats(workdir)
+        db.update_job(job["id"], stats=stats)
+        if not stats["lines"]:
+            return False, "xes wrote no merged spectra (no calibrated crystals?)"
         return True, None
 
     if stage == "downstream":
