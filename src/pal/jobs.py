@@ -541,25 +541,6 @@ def _merge_stats(product_dir: Path) -> dict | None:
     return stats
 
 
-_SUMMARY_CACHE: dict[str, tuple[int, dict | None]] = {}
-
-
-def merging_summary(product_dir: Path) -> dict | None:
-    """_summary of a product's dials.merge.json, for products recorded
-    before _merge_stats kept it. Kept per path until the file changes."""
-    path = product_dir / "LogFiles" / MERGE_JSON
-    if not path.is_file():
-        return None
-    mtime = path.stat().st_mtime_ns
-    cached = _SUMMARY_CACHE.get(str(path))
-    if cached and cached[0] == mtime:
-        return cached[1]
-    merging = _merging_stats(path)
-    summary = _summary(merging) if merging is not None else None
-    _SUMMARY_CACHE[str(path)] = (mtime, summary)
-    return summary
-
-
 _DIMPLE_R = re.compile(r"R/Rfree\s+[\d.]+/[\d.]+\s*-+>\s*([\d.]+)/([\d.]+)")
 _DIMPLE_R_SIMPLE = re.compile(r"R/Rfree[^\d]*([\d.]+)\s*/\s*([\d.]+)")
 

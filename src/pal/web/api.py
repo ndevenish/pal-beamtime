@@ -72,7 +72,7 @@ from ..images import (
     read_frame,
     read_geometry,
 )
-from ..jobs import LOG_FILE, LogFollower, log_tail, merging_summary
+from ..jobs import LOG_FILE, LogFollower, log_tail
 from ..pipeline import (
     Suggestion,
     TargetState,
@@ -1039,16 +1039,6 @@ def _usage_text(usage: dict[str, list]) -> str:
     return "; ".join(parts)
 
 
-def _product_stats(stats: dict) -> dict:
-    """Products recorded before d_max was parsed have a "d_min" that is
-    really d_max (dials' d_star_sq_max is the low-resolution end); their
-    real d_min comes from the merging summary."""
-    if "d_min" in stats and "d_max" not in stats:
-        stats = {**stats, "d_max": stats["d_min"]}
-        del stats["d_min"]
-    return stats
-
-
 _REPORT_TITLE = re.compile(r"DIALS merge report", re.IGNORECASE)
 
 
@@ -1510,10 +1500,8 @@ def build_router(engine: Engine) -> APIRouter:
                         cfg, db, "downstream", product_target(name, p["label"])
                     )
                     pdir = Path(p["path"]).parent.parent
-                    stats = _product_stats(p["stats"] or {})
-                    merging = stats.pop("merging", None) or merging_summary(pdir)
-                    if "d_min" not in stats and merging:
-                        stats["d_min"] = merging["overall"]["d_min"]
+                    stats = dict(p["stats"] or {})
+                    merging = stats.pop("merging", None)
                     products.append(
                         ProductRow(
                             label=p["label"],
