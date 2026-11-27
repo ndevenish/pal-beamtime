@@ -594,3 +594,70 @@ def test_clear_failed_jobs(app_client):
 
     client.post("/api/jobs/clear", json={"ids": [failed["id"]], "cleared": False})
     assert len(client.get("/api/jobs?state=failed").json()) == 1
+
+
+def _write_indexed(path, frames):
+    """A minimal dials indexed.expt: one still per entry of `frames`, the first
+    found by its scan (as for a .nxs), the rest by their imageset (as for CBF)."""
+    path.parent.mkdir(parents=True)
+    crystal = {
+        "real_space_a": [80.0, 0.0, 0.0],
+        "real_space_b": [0.0, 80.0, 0.0],
+        "real_space_c": [0.0, 0.0, 40.0],
+        "space_group_hall_symbol": " P 4nw 2abw",
+    }
+    experiments, imagesets, scans = [], [], []
+    for i, frame in enumerate(frames):
+        if i == 0:
+            scans.append({"image_range": [frame, frame]})
+            imagesets.append({"single_file_indices": list(range(1000))})
+            experiments.append({"scan": 0, "imageset": 0, "crystal": i})
+        else:
+            imagesets.append({"single_file_indices": [frame - 1]})
+            experiments.append({"imageset": len(imagesets) - 1, "crystal": i})
+    path.write_text(
+        json.dumps(
+            {
+                "experiment": experiments,
+                "imageset": imagesets,
+                "scan": scans,
+                "crystal": [crystal] * len(frames),
+            }
+        )
+    )
+
+
+def test_indexed_frames(app_client, factory):
+    client, engine = app_client
+    assert client.get("/api/runs/1/images/indexed").json() == {
+        "run": 1,
+        "job_id": None,
+        "frames": [],
+    }
+    assert client.get("/api/runs/99/images/indexed").status_code == 404
+
+    workdir = factory.root / "job1"
+    _write_indexed(workdir / "batch_1/indexed.expt", [877, 3, 3])
+    _write_indexed(workdir / "batch_2/indexed.expt", [12])
+    job_id = engine.db.create_job(
+        stage="integrate",
+        target="run:1",
+        approach="default-v1",
+        fingerprint="f",
+        input_hash="h",
+        inputs={},
+        workdir=str(workdir),
+    )
+    # Not finished yet
+    assert client.get("/api/runs/1/images/indexed").json()["job_id"] is None
+    engine.db.update_job(job_id, state="done", exit_code=0)
+    result = client.get("/api/runs/1/images/indexed").json()
+    assert result["job_id"] == job_id
+    assert [(f["frame"], len(f["lattices"])) for f in result["frames"]] == [
+        (3, 2),
+        (12, 1),
+        (877, 1),
+    ]
+    lattice = result["frames"][0]["lattices"][0]
+    assert lattice["unit_cell"] == [80.0, 80.0, 40.0, 90.0, 90.0, 90.0]
+    assert lattice["space_group"] == "P 43 21 2"

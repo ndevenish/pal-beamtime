@@ -12,9 +12,11 @@ wavelength is always the h5's, per frame.
 
 from __future__ import annotations
 
+import json
 import logging
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 import h5py
@@ -26,7 +28,7 @@ from .config import Config
 from .db import Database
 from .geometry import DetectorGeometry, GeometryError, read_refined
 from .nexus import NexusError
-from .pipeline import Unresolvable, nexus_target
+from .pipeline import Unresolvable, nexus_target, run_target
 from .rayonix2nxs import PALRayonixRun
 
 logger = logging.getLogger(__name__)
@@ -207,3 +209,111 @@ def read_frame(path: Path, frame: int) -> np.ndarray:
 
 def energy_kev(wavelength: float | None) -> float | None:
     return HC / wavelength if wavelength else None
+
+
+# Indexing results, for stepping through the indexed frames in the viewer
+
+Cell = tuple[float, float, float, float, float, float]
+
+
+@dataclass
+class Lattice:
+    unit_cell: Cell
+    space_group: str | None
+
+
+@dataclass
+class IndexedFrame:
+    frame: int  # from 1, as the viewer numbers them
+    lattices: list[Lattice] = field(default_factory=list)
+
+
+def _cell(a: list[float], b: list[float], c: list[float]) -> Cell:
+    """a, b, c, alpha, beta, gamma from the real-space vectors."""
+
+    def dot(u: list[float], v: list[float]) -> float:
+        return sum(x * y for x, y in zip(u, v, strict=True))
+
+    la, lb, lc = (math.sqrt(dot(v, v)) for v in (a, b, c))
+
+    def angle(u: list[float], v: list[float], lu: float, lv: float) -> float:
+        return math.degrees(math.acos(max(-1.0, min(1.0, dot(u, v) / (lu * lv)))))
+
+    alpha, beta, gamma = angle(b, c, lb, lc), angle(a, c, la, lc), angle(a, b, la, lb)
+    return (
+        round(la, 2),
+        round(lb, 2),
+        round(lc, 2),
+        round(alpha, 2),
+        round(beta, 2),
+        round(gamma, 2),
+    )
+
+
+def _space_group(hall: str | None) -> str | None:
+    if not hall:
+        return None
+    try:
+        import gemmi
+
+        sg = gemmi.find_spacegroup_by_ops(gemmi.symops_from_hall(hall))
+    except Exception:  # noqa: BLE001 - gemmi missing, or a symbol it can't read
+        return hall.strip()
+    return sg.hm if sg else hall.strip()
+
+
+def _frame(expt: dict, doc: dict) -> int | None:
+    """The 1-based frame of a still experiment, as ssx_results._frame_of finds it:
+    its scan's first image, else its imageset's only index."""
+    scan = expt.get("scan")
+    if scan is not None:
+        return int(doc["scan"][scan]["image_range"][0])
+    imageset = expt.get("imageset")
+    if imageset is not None:
+        indices = doc["imageset"][imageset].get("single_file_indices") or []
+        if len(indices) == 1:
+            return int(indices[0]) + 1
+    return None
+
+
+def read_indexed(path: Path) -> dict[int, list[Lattice]]:
+    """Frame → lattices in a dials indexed.expt, read as JSON (no dxtbx)."""
+    try:
+        doc = json.loads(path.read_text())
+        out: dict[int, list[Lattice]] = {}
+        for expt in doc["experiment"]:
+            frame = _frame(expt, doc)
+            if frame is None or expt.get("crystal") is None:
+                continue
+            crystal = doc["crystal"][expt["crystal"]]
+            out.setdefault(frame, []).append(
+                Lattice(
+                    _cell(
+                        crystal["real_space_a"],
+                        crystal["real_space_b"],
+                        crystal["real_space_c"],
+                    ),
+                    _space_group(crystal.get("space_group_hall_symbol")),
+                )
+            )
+    except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+        raise ImageError(f"Can't read {path}: {e}", 409) from e
+    return out
+
+
+@lru_cache(maxsize=64)
+def _indexed_in(workdir: str) -> list[IndexedFrame]:
+    """A finished job's workdir doesn't change, so this is cached by path."""
+    frames: dict[int, list[Lattice]] = {}
+    for expt in sorted(Path(workdir).glob("batch_*/indexed.expt")):
+        for frame, lattices in read_indexed(expt).items():
+            frames.setdefault(frame, []).extend(lattices)
+    return [IndexedFrame(f, frames[f]) for f in sorted(frames)]
+
+
+def indexed_frames(db: Database, run: int) -> tuple[dict | None, list[IndexedFrame]]:
+    """The run's newest finished integrate job and the frames it indexed."""
+    jobs = db.jobs(stage="integrate", target=run_target(run), states=("done",), limit=1)
+    if not jobs:
+        return None, []
+    return jobs[0], _indexed_in(jobs[0]["workdir"])

@@ -697,6 +697,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/runs/{run}/images/indexed": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Image Indexed
+     * @description The frames the run's newest finished integrate job indexed.
+     */
+    get: operations["image_indexed_api_runs__run__images_indexed_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/runs/{run}/images/{frame}": {
     parameters: {
       query?: never;
@@ -1333,6 +1353,28 @@ export interface components {
       /** Warnings Removed */
       warnings_removed: string[];
     };
+    /** IndexedFrameOut */
+    IndexedFrameOut: {
+      /**
+       * Frame
+       * @description from 1, as the viewer numbers frames
+       */
+      frame: number;
+      /** Lattices */
+      lattices: components["schemas"]["LatticeOut"][];
+    };
+    /** IndexedFrames */
+    IndexedFrames: {
+      /** Frames */
+      frames: components["schemas"]["IndexedFrameOut"][];
+      /**
+       * Job Id
+       * @description the run's newest finished integrate job, which these are from
+       */
+      job_id: number | null;
+      /** Run */
+      run: number;
+    };
     /** Job */
     Job: {
       /** Approach */
@@ -1389,6 +1431,13 @@ export interface components {
       chips: string[];
       /** Tags */
       tags: string[];
+    };
+    /** LatticeOut */
+    LatticeOut: {
+      /** Space Group */
+      space_group: string | null;
+      /** Unit Cell */
+      unit_cell: [number, number, number, number, number, number];
     };
     /** LogEntry */
     LogEntry: {
@@ -3099,6 +3148,37 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ImageSeries"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  image_indexed_api_runs__run__images_indexed_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        run: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["IndexedFrames"];
         };
       };
       /** @description Validation Error */

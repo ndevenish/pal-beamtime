@@ -56,6 +56,7 @@ from ..images import (
     ImageError,
     energy_kev,
     frame_count,
+    indexed_frames,
     rayonix_file,
     read_frame,
     read_geometry,
@@ -260,6 +261,24 @@ class ImageSeries(Model):
     name: str
     path: str
     frame_count: int
+
+
+class LatticeOut(Model):
+    unit_cell: tuple[float, float, float, float, float, float]
+    space_group: str | None
+
+
+class IndexedFrameOut(Model):
+    frame: int = Field(description="from 1, as the viewer numbers frames")
+    lattices: list[LatticeOut]
+
+
+class IndexedFrames(Model):
+    run: int
+    job_id: int | None = Field(
+        description="the run's newest finished integrate job, which these are from"
+    )
+    frames: list[IndexedFrameOut]
 
 
 class ImageMetadata(Model):
@@ -931,6 +950,30 @@ def build_router(engine: Engine) -> APIRouter:
         except ImageError as e:
             raise HTTPException(e.status, str(e)) from e
         return ImageSeries(run=run, name=path.name, path=str(path), frame_count=count)
+
+    @api.get("/runs/{run}/images/indexed")
+    def image_indexed(run: int) -> IndexedFrames:
+        """The frames the run's newest finished integrate job indexed."""
+        if engine.db.run(run) is None:
+            raise HTTPException(404, f"Run {run} not seen")
+        try:
+            job, frames = indexed_frames(engine.db, run)
+        except ImageError as e:
+            raise HTTPException(e.status, str(e)) from e
+        return IndexedFrames(
+            run=run,
+            job_id=job["id"] if job else None,
+            frames=[
+                IndexedFrameOut(
+                    frame=f.frame,
+                    lattices=[
+                        LatticeOut(unit_cell=lat.unit_cell, space_group=lat.space_group)
+                        for lat in f.lattices
+                    ],
+                )
+                for f in frames
+            ],
+        )
 
     @api.get("/runs/{run}/images/{frame}/metadata")
     def image_metadata(run: int, frame: int) -> ImageMetadata:

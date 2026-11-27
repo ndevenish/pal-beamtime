@@ -3,7 +3,7 @@ import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import { useQuery } from "@tanstack/react-query";
 import { SeriesViewer, type ViewerState } from "diffrant";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { call, client } from "../api/client";
 import { Link } from "../components/common";
@@ -58,6 +58,18 @@ export default function ImageViewer() {
     enabled: series.isSuccess,
   });
 
+  // Frames with an indexing solution in the newest finished integrate
+  const indexed = useQuery({
+    queryKey: ["images", run, "indexed"],
+    queryFn: () =>
+      call(client.GET("/api/runs/{run}/images/indexed", { params: { path: { run } } })),
+  });
+  const markedFrames = useMemo(
+    () => (indexed.data?.job_id != null ? indexed.data.frames.map((f) => f.frame) : undefined),
+    [indexed.data],
+  );
+  const lattices = indexed.data?.frames.find((f) => f.frame === frame)?.lattices ?? [];
+
   useEffect(() => {
     document.title = `Run ${run}: ${frame}`;
   }, [run, frame]);
@@ -109,6 +121,15 @@ export default function ImageViewer() {
             {m.beam_center_source !== m.distance_source && ` (${m.beam_center_source})`}
           </span>
         )}
+        {lattices.length > 0 && (
+          <span title={`From integrate job ${indexed.data?.job_id}`}>
+            {lattices
+              .map(
+                (l) => `${l.unit_cell.map((x) => x.toFixed(1)).join(" ")} ${l.space_group ?? ""}`,
+              )
+              .join("; ")}
+          </span>
+        )}
         {series.data && (
           <Box
             component="span"
@@ -139,6 +160,8 @@ export default function ImageViewer() {
             viewerState={viewerState}
             onViewerStateChange={onViewerStateChange}
             autoExposureTrigger={autoExposure}
+            markedFrames={markedFrames}
+            markedLabel="Indexed"
           />
         ) : (
           <Typography sx={{ m: 2 }}>Loading…</Typography>
