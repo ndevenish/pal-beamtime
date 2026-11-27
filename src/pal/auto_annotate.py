@@ -68,6 +68,26 @@ def expiry(first_seen: list[float], created_at: float) -> Expiry:
     return Expiry(last, since, latest, median, period, since + period)
 
 
+def combine(old: dict, new: dict) -> dict:
+    """`new` layered over `old`: a second open-range edit while one is active
+    adds to it (a chip, then a tag fix) rather than dropping what it set. The
+    newer value wins per field and per tag; setting the whole tag list drops
+    the older tag edits."""
+    changes = {**old.get("changes", {}), **new.get("changes", {})}
+    new_add, new_remove = set(new.get("add_tags", [])), set(new.get("remove_tags", []))
+    if "tags" in new.get("changes", {}):
+        add, remove = new_add, new_remove
+    else:
+        add = (set(old.get("add_tags", [])) - new_remove) | new_add
+        remove = (set(old.get("remove_tags", [])) - new_add) | new_remove
+    return {
+        "from_run": new.get("from_run", 0),
+        "changes": changes,
+        "add_tags": sorted(add),
+        "remove_tags": sorted(remove),
+    }
+
+
 def rule_expiry(db: Database, rule: dict) -> Expiry:
     return expiry([r["first_seen"] for r in db.runs()], rule["created_at"])
 

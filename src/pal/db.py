@@ -536,7 +536,9 @@ class Database:
             return _decode(row, ("spec", "runs"))
 
     def start_auto_annotation(self, spec: dict, who: str | None, now: float) -> int:
-        """Make `spec` the active auto-annotation, replacing any other."""
+        """Make `spec` the active auto-annotation, replacing any other. Callers
+        wanting to add to the active one combine the specs first
+        (`auto_annotate.combine`)."""
         with self.connect() as conn:
             self._end_auto(conn, now, who, "replaced")
             cur = conn.execute(

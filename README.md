@@ -150,7 +150,9 @@ run has appeared for the latest gap between arrivals plus the median gap
 (over the last 10, so a long break doesn't count for much). Runs that arrive
 together, within 2 minutes of each other, count as one arrival. It never waits
 less than 10 minutes, and waits 30 until there are two arrivals to measure. A
-new open range replaces it.
+new open range while one is active adds to it (from its own first run): a field
+it sets, or a tag it adds or removes, overrides the earlier one, and the rest
+carries on. To start afresh, Stop first.
 
 Every config edit is checked before saving. The preview shows the diff and its
 effect: which results would need redoing (and roughly how many job-hours),

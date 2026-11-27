@@ -783,6 +783,12 @@ def test_annotating_an_open_range_annotates_new_runs(app_client):
     assert engine.db.run(4)["sample"] == "cld"
     assert client.get("/api/auto-annotation").json()["active"]["runs"] == [4]
 
+    # A second open range adds to it, not replaces it
+    client.post("/api/annotate", json={"runs": "3-", "remove_tags": ["u"]})
+    active = client.get("/api/auto-annotation").json()["active"]
+    assert active["from_run"] == 3 and active["sample"] == "cld"
+    assert active["add_tags"] == ["t"] and active["remove_tags"] == ["u"]
+
     status = client.post("/api/auto-annotation/stop", json={"who": "you"}).json()
     assert status["active"] is None
     assert status["last"]["end_reason"] == "stopped"

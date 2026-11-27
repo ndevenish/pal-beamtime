@@ -132,3 +132,30 @@ def test_only_runs_in_range_are_annotated_but_all_count_as_arrivals(tmp_path):
     _add(db, 3, DEFAULT_PERIOD)  # extends it, out of range
     _add(db, 11, DEFAULT_PERIOD + 10)
     assert auto_annotate.step(db, DEFAULT_PERIOD + 20) == [11]
+
+
+def test_combine_layers_a_new_spec_over_the_active_one():
+    old = {
+        "from_run": 325,
+        "changes": {"chip": "Damascus"},
+        "add_tags": ["FeO3"],
+        "remove_tags": [],
+    }
+    new = {"from_run": 330, "changes": {}, "add_tags": [], "remove_tags": ["Fe3"]}
+    assert auto_annotate.combine(old, new) == {
+        "from_run": 330,
+        "changes": {"chip": "Damascus"},
+        "add_tags": ["FeO3"],
+        "remove_tags": ["Fe3"],
+    }
+    # The newer edit wins per field and per tag
+    newer = {"changes": {"chip": "Erbil"}, "add_tags": ["Fe3"], "remove_tags": ["FeO3"]}
+    assert auto_annotate.combine(old, newer) == {
+        "from_run": 0,
+        "changes": {"chip": "Erbil"},
+        "add_tags": ["Fe3"],
+        "remove_tags": ["FeO3"],
+    }
+    # Setting the whole tag list drops the older tag edits
+    whole = {"changes": {"tags": ["x"]}, "add_tags": [], "remove_tags": []}
+    assert auto_annotate.combine(old, whole)["add_tags"] == []

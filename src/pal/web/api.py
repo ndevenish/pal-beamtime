@@ -1114,6 +1114,9 @@ def build_router(engine: Engine) -> APIRouter:
                 "add_tags": sorted(add_tags),
                 "remove_tags": sorted(remove_tags),
             }
+            active = engine.db.auto_annotation()
+            if active is not None:
+                spec = auto_annotate.combine(active["spec"], spec)
             engine.db.start_auto_annotation(spec, by, time.time())
         engine.invalidate()
         return Annotated(runs=run_list, auto=bool(open_from))
