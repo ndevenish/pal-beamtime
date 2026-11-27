@@ -21,6 +21,7 @@ import statistics
 import subprocess
 import tempfile
 import time
+import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -218,8 +219,20 @@ def delete_entry(section: str, key: str) -> Edit:
     return edit
 
 
+def _check_dataset_name(name: str) -> str:
+    """Dataset names are shown as written (Fe³⁺ TDO); directories use
+    `pipeline.path_name`. Only what would break a target, URL or path is
+    refused."""
+    name = (name or "").strip()
+    if not name or name in (".", ".."):
+        raise EditError("A dataset needs a name")
+    if "/" in name or any(unicodedata.category(c).startswith("C") for c in name):
+        raise EditError(f"Dataset name {name!r} can't contain / or control characters")
+    return name
+
+
 def set_dataset(name: str, values: dict[str, Any], original: str | None = None) -> Edit:
-    name = _check_key("Dataset", name)
+    name = _check_dataset_name(name)
     if values.get("runs"):
         try:
             parse_run_list(values["runs"])

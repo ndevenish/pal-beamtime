@@ -14,11 +14,13 @@ from pal.config_edit import (
     load_doc,
     set_approach,
     set_current_approach,
+    set_dataset,
     set_range_table,
     set_sample,
     split_ranges,
 )
 from pal.crystal import check_symmetry
+from pal.pipeline import path_name
 from pal.scheduler import Scheduler
 from pal.watcher import Watcher
 
@@ -56,6 +58,32 @@ def test_edits_keep_comments_and_validate():
         approach.fingerprint()
         != config.approach("integrate", "default-v1")[1].fingerprint()
     )
+
+
+def test_dataset_names_as_written():
+    doc = load_doc(EXAMPLE.read_text())
+    set_dataset("Fe³⁺ TDO", {"runs": "1-5"})(doc)
+    config = config_from_text(dump_doc(doc))
+    assert config.datasets["Fe³⁺ TDO"].runs == "1-5"
+    for bad in ("a/b", "", "  ", "..", "a\tb"):
+        with pytest.raises(EditError):
+            set_dataset(bad, {"runs": "1-5"})
+
+
+@pytest.mark.parametrize(
+    "name, path",
+    [
+        ("cld_a", "cld_a"),  # unchanged, so existing paths stay put
+        ("Fe³⁺ TDO", "Fe3+_TDO"),
+        ("Fe²⁺", "Fe2+"),
+        ("Fe³⁻", "Fe3\u2212"),
+        ("H₂O", "H2O"),
+        ("Å/b", "A_b"),
+        ("α-TDO", "_-TDO"),
+    ],
+)
+def test_path_name(name, path):
+    assert path_name(name) == path
 
 
 def test_sample_symmetry_checked():

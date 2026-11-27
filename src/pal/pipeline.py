@@ -10,6 +10,8 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -48,6 +50,21 @@ def _hash(obj: Any) -> str:
 
 def run_target(run: int) -> str:
     return f"run:{run}"
+
+
+_PATH_UNSAFE = re.compile(r"[^A-Za-z0-9_.+\-\u2212]")
+
+
+def path_name(name: str) -> str:
+    """A name as it appears in a directory name. Superscript and subscript
+    digits and signs become their plain forms (NFKD: Fe³⁺ -> Fe3+, and ⁻ ->
+    U+2212 MINUS SIGN, which is kept), accents are dropped (Å -> A), and
+    anything else outside letters, digits and _ . + - becomes _. Names
+    already in that set are unchanged."""
+    plain = "".join(
+        c for c in unicodedata.normalize("NFKD", name) if not unicodedata.combining(c)
+    )
+    return _PATH_UNSAFE.sub("_", plain)
 
 
 def dataset_target(name: str) -> str:
@@ -94,7 +111,7 @@ class Plan:
         if self.stage in ("characterise", "integrate"):
             leaf = f"{int(name):07d}"
         else:
-            leaf = name.replace("/", "_")
+            leaf = path_name(name.replace("/", "_"))
         return (
             config.visit.proc_path()
             / self.stage
