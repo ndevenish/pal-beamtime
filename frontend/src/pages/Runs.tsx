@@ -216,41 +216,6 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
       },
     },
     {
-      field: "confirmed_at",
-      headerName: "Confirmed",
-      minWidth: 130,
-      value: (row) => {
-        const r = row.kind === "run" ? row.run : row.runs[0];
-        return r.confirmed_at ?? (r.ready_at && !r.bad ? 0 : null);
-      },
-      render: (row) => {
-        if (row.kind === "group") {
-          const confirmed = row.runs.filter((r) => r.confirmed_at).length;
-          const pending = row.runs.filter((r) => !r.confirmed_at && r.ready_at && !r.bad).length;
-          const all = confirmed === row.runs.length;
-          return (
-            <>
-              {confirmed > 0 && <Muted>{all ? "confirmed" : `${confirmed} confirmed`} </Muted>}
-              {pending > 0 && (
-                <Link to="/pending">
-                  {pending === row.runs.length ? "pending" : `${pending} pending`}
-                </Link>
-              )}
-            </>
-          );
-        }
-        const r = row.run;
-        if (r.confirmed_at) {
-          return (
-            <Tooltip title={r.confirmed_by ?? ""}>
-              <span>{fmtTime(r.confirmed_at)}</span>
-            </Tooltip>
-          );
-        }
-        return r.ready_at && !r.bad ? <Link to="/pending">pending</Link> : null;
-      },
-    },
-    {
       field: "integrate",
       headerName: "Integrate",
       minWidth: 220,
