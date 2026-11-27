@@ -92,6 +92,38 @@ def test_plan_and_script(factory, db, clock):
     assert (workdir / "characterise.py").is_file()
 
 
+def test_spotfinding_phil(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1], updates=ENABLED)
+    default = render_script(config, plan_characterise(config, db, 1))
+    assert "spotfinding.phil" not in default
+
+    factory.write(
+        approaches={
+            "characterise": {
+                "current": "rings",
+                "available": {
+                    "rings": {
+                        "extends": "default-v1",
+                        "params": {
+                            "spotfinding_phil": (
+                                "spotfinder.filter.resolution_range = 3.49 3.65\n"
+                            )
+                        },
+                    }
+                },
+            }
+        }
+    )
+    config = factory.load()
+    script = render_script(config, plan_characterise(config, db, 1))
+    assert (
+        "cat > spotfinding.phil <<'PAL_PHIL_EOF'\n"
+        "spotfinder.filter.resolution_range = 3.49 3.65\n"
+        "PAL_PHIL_EOF\n"
+    ) in script
+    assert "dials.find_spots subset.expt nproc=4 spotfinding.phil\n" in script
+
+
 def test_candidates_change_hash_not_integrate(factory, db, clock):
     config, scheduler, backend = setup(factory, db, clock, [1], updates=ENABLED)
     db.annotate([1], {"sample": "cld"})

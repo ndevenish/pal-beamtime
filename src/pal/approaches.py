@@ -11,10 +11,18 @@ from __future__ import annotations
 # set when there is none. An approach with a `pedestal` param (pedestal-v1)
 # gets detector corrections: spot finding and integration then see
 # (raw - pedestal) / gain, and counts outside the trusted range are masked.
-# A `spotfinding_phil` param is written verbatim to spotfinding.phil for
-# xia2.ssx's spot finding (e.g. spotfinder.filter.resolution_range to leave
-# out powder rings); being a param, its text is part of the fingerprint.
-INTEGRATE_DEFAULT = r"""
+# A `spotfinding_phil` param (integrate and characterise) is written verbatim
+# to spotfinding.phil for spot finding, e.g. spotfinder.filter.resolution_range
+# to leave out powder rings; being a param, its text is part of the fingerprint.
+SPOTFINDING_PHIL = r"""
+{%- if params.get("spotfinding_phil") %}
+cat > spotfinding.phil <<'PAL_PHIL_EOF'
+{{ params.spotfinding_phil | trim }}
+PAL_PHIL_EOF
+{%- endif %}"""
+
+INTEGRATE_DEFAULT = (
+    r"""
 {%- if distance or "pedestal" in params %}
 cat > import.phil <<EOF
 {%- if distance %}
@@ -28,12 +36,9 @@ geometry.detector.panel {
 }
 {%- endif %}
 EOF
-{%- endif %}
-{%- if params.get("spotfinding_phil") %}
-cat > spotfinding.phil <<'PAL_PHIL_EOF'
-{{ params.spotfinding_phil | trim }}
-PAL_PHIL_EOF
-{%- endif %}
+{%- endif %}"""
+    + SPOTFINDING_PHIL
+    + r"""
 {%- if params.get("nproc") %}
 NPROC={{ params.get("nproc") }}
 {%- else %}
@@ -74,6 +79,7 @@ xia2.ssx \
 {%- endif %}
     --file-number-base {{ file_number_base }}
 """
+)
 
 REDUCE_DEFAULT = r"""
 INPUTS=(
@@ -117,7 +123,9 @@ DIMPLE_DEFAULT = r"""
 dimple "{{ mtz }}" "{{ sample.pdb }}" out {{ params.get("extra_args", []) | join(" ") }}
 """
 
-CHARACTERISE_DEFAULT = r"""
+CHARACTERISE_DEFAULT = (
+    SPOTFINDING_PHIL
+    + r"""
 dials.import \
 {%- for image in images %}
     "{{ image }}" \
@@ -135,6 +143,7 @@ dials.import \
 "{{ dials_python }}" characterise.py subset imported.expt \
     --max-images {{ max_images }} -o subset.expt
 dials.find_spots subset.expt nproc={{ params.get("nproc", 4) }}
+{%- if params.get("spotfinding_phil") %} spotfinding.phil{% endif %}
 {%- for c in candidates %}
 mkdir -p "sample_{{ c.key }}"
 (
@@ -163,6 +172,7 @@ mkdir -p no_cell
 {%- endif %}
     --stats pal_stats.json
 """
+)
 
 BUILTIN_APPROACHES: dict[str, dict[str, dict]] = {
     "characterise": {
