@@ -10,7 +10,8 @@ Automatic rules (anything else needs a person):
     approach changed since its last job.
   - downstream: a current reduce product, unless the downstream approach
     changed since its last job.
-Jobs are created `queued`, oldest first. Each stage's jobs run on the
+Jobs are created `queued`, and go oldest first, except that characterise
+reruns wait behind runs' first characterise jobs. Each stage's jobs run on the
 backend or, for characterise with `characterise.cluster: frontend`, on this
 machine (jobs.DetachedBackend). Backend jobs are submitted only while fewer
 than `backend.max_in_flight` are active, and characterise ones only while
@@ -288,7 +289,7 @@ class Scheduler:
             self.db.count_active(backend=front) if separate else 0
         )
         submitted = 0
-        queued = sorted(self.db.jobs(states=("queued",)), key=lambda j: j["id"])
+        queued = self._queue_order(self.db.jobs(states=("queued",)))
         group_room = self._characterise_group_room(queued)
         char_room = self._characterise_room()
         for job in queued:
@@ -374,6 +375,22 @@ class Scheduler:
                 room = group_room[1]
                 room[group] = room.get(group, group_room[2]) - 1
         return submitted
+
+    def _queue_order(self, queued: list[dict]) -> list[dict]:
+        """Oldest first, except that a characterise rerun (of a run that has
+        had one before) waits behind every first one, so rerunning old runs
+        never holds up new data."""
+        first: dict[str, int] = {}
+        if any(j["stage"] == "characterise" for j in queued):
+            for job in self.db.jobs(stage="characterise"):
+                t = job["target"]
+                first[t] = min(first.get(t, job["id"]), job["id"])
+
+        def key(job: dict) -> tuple[bool, int]:
+            rerun = job["stage"] == "characterise" and first[job["target"]] < job["id"]
+            return rerun, job["id"]
+
+        return sorted(queued, key=key)
 
     def _characterise_room(self) -> int | None:
         """How many more characterise jobs `characterise.max_in_flight`

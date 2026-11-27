@@ -90,7 +90,9 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   one group over its limit until those finish. These two limits are for the
   backend only.
   With `characterise.cluster: frontend`, characterise jobs run on the
-  server's own machine instead of the backend: oldest first, at most
+  server's own machine instead of the backend: oldest first (a rerun waits
+  behind every run's first characterisation, so it never holds up new
+  data), at most
   `frontend.max_in_flight` (default 1) at once, each with `frontend.nproc`
   threads (default 8), and not counted in `backend.max_in_flight`. pal starts
   them as detached processes and records `host:pid:start` as the job's

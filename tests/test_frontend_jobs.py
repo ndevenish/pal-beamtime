@@ -11,6 +11,7 @@ from test_scheduler import run_until_idle, setup
 
 from pal.jobs import EXIT_FILE, DetachedBackend, _proc_start_time
 from pal.scheduler import Scheduler
+from pal.watcher import Watcher
 
 FRONTEND = {
     "characterise": {"enabled": True, "samples": ["cld"], "cluster": "frontend"}
@@ -62,6 +63,34 @@ def test_one_at_a_time_oldest_first(factory, db, clock):
     assert job["state"] == "done" and job["backend"] == "frontend"
     assert job["stats"]["hits"] == 5
     assert [j["target"] for j in frontend.submitted] == ["run:1", "run:2"]
+
+
+def test_reruns_wait_behind_first_characterisations(factory, db, clock):
+    config, scheduler, backend, frontend = _scheduler(factory, db, clock, [1, 2])
+    scheduler.tick()
+    frontend.finish(frontend.submitted[0]["id"])
+    scheduler.tick()  # run 1 done; run 2 started
+    assert [j["target"] for j in frontend.submitted] == ["run:1", "run:2"]
+    # A person reruns run 1, then runs 3 and 4 arrive
+    rerun = db.jobs(stage="characterise", target="run:1")[0]
+    db.update_job(rerun["id"], state="failed")
+    assert scheduler.retry(rerun["id"], "me").startswith("queued")
+    for run in (3, 4):
+        factory.add_run(run)
+    watcher = Watcher(config, db, clock=clock)
+    watcher.scan()
+    clock.advance(20)
+    watcher.scan()
+    for _ in range(4):
+        frontend.finish(frontend.submitted[-1]["id"])
+        scheduler.tick()
+    assert [j["target"] for j in frontend.submitted] == [
+        "run:1",
+        "run:2",
+        "run:3",
+        "run:4",
+        "run:1",
+    ]
 
 
 def test_frontend_jobs_leave_the_backend_free(factory, db, clock):
