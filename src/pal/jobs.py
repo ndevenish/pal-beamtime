@@ -447,15 +447,49 @@ def make_backend(config: Config) -> Backend:
 # Results
 
 
-def _merge_stats(product_dir: Path) -> dict | None:
-    path = product_dir / "LogFiles" / "dials.merge.json"
+MERGE_JSON = "dials.merge.json"
+MERGE_COLUMNS = (
+    "n_obs",
+    "n_uniq",
+    "multiplicity",
+    "completeness",
+    "i_over_sigma_mean",
+    "r_pim",
+    "r_split",
+    "cc_one_half",
+    "cc_anom",
+)
+
+
+def _resolution(stats: dict) -> dict[str, float | None]:
+    """d_min and d_max (Å) from dials' d_star_sq_min/max. dials names these
+    the wrong way round (d_star_sq_max is the low-resolution end), so take
+    the larger 1/d² as d_min when both are there."""
+    lo, hi = stats.get("d_star_sq_max"), stats.get("d_star_sq_min")
+    if lo and hi and lo > hi:
+        lo, hi = hi, lo
+
+    def d(v: float | None) -> float | None:
+        return round(1 / v**0.5, 3) if v else None
+
+    return {"d_min": d(hi), "d_max": d(lo)}
+
+
+def _merging_stats(path: Path) -> dict | None:
+    """The merging_stats section of a dials.merge json (first wavelength)."""
     if not path.is_file():
         return None
     data = json.loads(path.read_text())
     if not data:
         return None
-    first = data[next(iter(data))]
-    overall = first.get("merging_stats", {}).get("overall", {})
+    return data[next(iter(data))].get("merging_stats") or {}
+
+
+def _merge_stats(product_dir: Path) -> dict | None:
+    merging = _merging_stats(product_dir / "LogFiles" / MERGE_JSON)
+    if merging is None:
+        return None
+    overall = merging.get("overall", {})
     stats = {
         k: overall.get(k)
         for k in (
@@ -467,10 +501,50 @@ def _merge_stats(product_dir: Path) -> dict | None:
             "n_uniq",
         )
     }
-    d_star_sq = overall.get("d_star_sq_max")
-    if d_star_sq:
-        stats["d_min"] = round(1 / d_star_sq**0.5, 3)
+    stats.update({k: v for k, v in _resolution(overall).items() if v})
     return stats
+
+
+_TABLE_CACHE: dict[str, tuple[int, dict | None]] = {}
+
+
+def merging_table(path: Path) -> dict | None:
+    """The merging statistics table from a dials.merge json: one row per
+    resolution bin (low resolution first) and the overall row, each with
+    d_max, d_min and MERGE_COLUMNS. These files run to tens of MB, so the
+    result is kept per path until the file changes."""
+    if not path.is_file():
+        return None
+    mtime = path.stat().st_mtime_ns
+    cached = _TABLE_CACHE.get(str(path))
+    if cached and cached[0] == mtime:
+        return cached[1]
+    merging = _merging_stats(path)
+    table = None
+    if merging is not None:
+        overall = merging.get("overall", {})
+        n = len(merging.get("n_obs") or [])
+        bins = [
+            {
+                **_resolution(
+                    {
+                        k: (merging.get(k) or [None] * n)[i]
+                        for k in ("d_star_sq_min", "d_star_sq_max")
+                    }
+                ),
+                **{k: (merging.get(k) or [None] * n)[i] for k in MERGE_COLUMNS},
+            }
+            for i in range(n)
+        ]
+        table = {
+            "bins": bins,
+            "overall": {
+                **_resolution(overall),
+                **{k: overall.get(k) for k in MERGE_COLUMNS},
+            },
+        }
+    _TABLE_CACHE[str(path)] = (mtime, table)
+    return table
 
 
 _DIMPLE_R = re.compile(r"R/Rfree\s+[\d.]+/[\d.]+\s*-+>\s*([\d.]+)/([\d.]+)")

@@ -238,7 +238,9 @@ class FakeBackend:
             for d in dirs:
                 (workdir / d / "DataFiles").mkdir(parents=True)
                 (workdir / d / "DataFiles" / "merged.mtz").write_bytes(b"mtz")
+                (workdir / d / "DataFiles" / "merged_full.mtz").write_bytes(b"full")
                 (workdir / d / "LogFiles").mkdir()
+                # As dials writes them: d_star_sq_max is the low-resolution end
                 (workdir / d / "LogFiles" / "dials.merge.json").write_text(
                     json.dumps(
                         {
@@ -248,12 +250,20 @@ class FakeBackend:
                                         "completeness": 95.0,
                                         "multiplicity": 4.2,
                                         "cc_one_half": 0.98,
-                                        "d_star_sq_max": 0.25,
-                                    }
+                                        "d_star_sq_min": 0.25,
+                                        "d_star_sq_max": 0.01,
+                                    },
+                                    "d_star_sq_min": [0.04, 0.25],
+                                    "d_star_sq_max": [0.01, 0.04],
+                                    "n_obs": [100, 50],
+                                    "cc_one_half": [0.99, 0.5],
                                 }
                             }
                         }
                     )
+                )
+                (workdir / d / "LogFiles" / "dials.merge.html").write_text(
+                    "<!DOCTYPE html>\n<head>\n</head>\n<h1>DIALS merge report</h1>"
                 )
         elif job["stage"] in ("xes", "xes_reduce"):
             write_xes_outputs(workdir)

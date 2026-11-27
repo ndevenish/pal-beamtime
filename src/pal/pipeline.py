@@ -565,16 +565,25 @@ def dataset_status(config: Config, db: Database, name: str) -> DatasetStatus:
     return DatasetStatus(name, rule, members, complete, missing, jobs)
 
 
-def plan_reduce(config: Config, db: Database, name: str) -> Plan:
+def plan_reduce(config: Config, db: Database, name: str, partial: bool = False) -> Plan:
+    """`partial`: an early reduce of an incomplete dataset, over the member
+    runs that have a current integrate so far (only a person asks for one).
+    Its inputs differ from the complete dataset's, so once the dataset is
+    complete the usual reduce still runs."""
     status = dataset_status(config, db, name)
     if not status.members:
         raise Unresolvable(["no confirmed runs match this dataset"])
+    members = status.members
     if not status.complete:
-        raise Unresolvable(
-            [f"{len(status.missing)} of {len(status.members)} runs not complete"]
-        )
+        if not partial:
+            raise Unresolvable(
+                [f"{len(status.missing)} of {len(status.members)} runs not complete"]
+            )
+        members = [r for r in status.members if r in status.integrate_jobs]
+        if not members:
+            raise Unresolvable(["no runs integrated yet"])
     rule = status.rule
-    samples = {(db.run(r) or {}).get("sample") for r in status.members}
+    samples = {(db.run(r) or {}).get("sample") for r in members}
     sample_key = rule.sample or (samples.pop() if len(samples) == 1 else None)
     if sample_key is None:
         raise Unresolvable(
@@ -582,10 +591,10 @@ def plan_reduce(config: Config, db: Database, name: str) -> Plan:
         )
 
     approach_name, approach = config.approach("reduce", rule.approach)
-    jobs = [status.integrate_jobs[r] for r in status.members]
+    jobs = [status.integrate_jobs[r] for r in members]
     context = {
         "dataset": name,
-        "members": status.members,
+        "members": members,
         "input_dirs": [j["workdir"] for j in jobs],
         "sample": sample_context(config, sample_key),
         "series_repeat": approach.series_repeat,
@@ -603,7 +612,10 @@ def plan_reduce(config: Config, db: Database, name: str) -> Plan:
         approach,
         context,
         hash_inputs,
-        inputs={"integrate_jobs": [j["id"] for j in jobs]},
+        inputs={
+            "integrate_jobs": [j["id"] for j in jobs],
+            **({"partial_of": len(status.members)} if not status.complete else {}),
+        },
     )
 
 
@@ -824,8 +836,10 @@ def plan_for_target(
     stage: str,
     target: str,
     cells: bool | None = None,
+    partial: bool = False,
 ) -> Plan:
-    """`cells`: for characterise, see plan_characterise."""
+    """`cells`: for characterise, see plan_characterise; `partial`: for
+    reduce, see plan_reduce."""
     kind, name = parse_target(target)
     if stage == "characterise" and kind == "run":
         return plan_characterise(config, db, int(name), cells)
@@ -834,7 +848,7 @@ def plan_for_target(
     if stage == "reduce" and kind == "dataset":
         if name not in config.datasets:
             raise Unresolvable([f"unknown dataset {name!r}"])
-        return plan_reduce(config, db, name)
+        return plan_reduce(config, db, name, partial)
     if stage == "xes" and kind == "run":
         return plan_xes(config, db, int(name))
     if stage == "xes_reduce" and kind == "dataset":

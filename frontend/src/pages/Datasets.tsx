@@ -1,5 +1,10 @@
+import ExpandLessIcon from "@mui/icons-material/ExpandLess";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Collapse from "@mui/material/Collapse";
+import IconButton from "@mui/material/IconButton";
+import MuiLink from "@mui/material/Link";
 import Paper from "@mui/material/Paper";
 import Popover from "@mui/material/Popover";
 import Table from "@mui/material/Table";
@@ -7,6 +12,7 @@ import TableBody from "@mui/material/TableBody";
 import TableCell from "@mui/material/TableCell";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
+import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -29,52 +35,181 @@ import { DatasetForm } from "./config/ConfigDatasets";
 
 type Dataset = Schemas["DatasetOut"];
 
-function Products({ d }: { d: Dataset }) {
+type Product = Schemas["ProductRow"];
+type MergingRow = Schemas["MergingRow"];
+
+const pct = (v: number | null) => fixed(v, 1);
+
+/** One row of the merging statistics table (a resolution bin, or overall). */
+function MergingCells({ r }: { r: MergingRow }) {
+  return (
+    <>
+      <TableCell align="right">
+        {fixed(r.d_max, 2)} – {fixed(r.d_min, 2)}
+      </TableCell>
+      <TableCell align="right">{r.n_obs ?? ""}</TableCell>
+      <TableCell align="right">{r.n_uniq ?? ""}</TableCell>
+      <TableCell align="right">{fixed(r.multiplicity, 1)}</TableCell>
+      <TableCell align="right">{pct(r.completeness)}</TableCell>
+      <TableCell align="right">{fixed(r.i_over_sigma_mean, 2)}</TableCell>
+      <TableCell align="right">{fixed(r.r_pim, 3)}</TableCell>
+      <TableCell align="right">{fixed(r.r_split, 3)}</TableCell>
+      <TableCell align="right">{fixed(r.cc_one_half, 3)}</TableCell>
+      <TableCell align="right">{fixed(r.cc_anom, 3)}</TableCell>
+    </>
+  );
+}
+
+/** The merging statistics by resolution bin, from dials.merge.json. */
+function MergingTable({ jobId, label }: { jobId: number; label: string }) {
+  const table = useQuery({
+    queryKey: ["merging", jobId, label],
+    queryFn: () =>
+      call(
+        client.GET("/api/jobs/{job_id}/products/{label}/merging", {
+          params: { path: { job_id: jobId, label } },
+        }),
+      ),
+    staleTime: Infinity,
+  });
+  return (
+    <Loaded query={table}>
+      {(t) => (
+        <Box sx={{ overflowX: "auto" }}>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell align="right">Resolution (Å)</TableCell>
+                <TableCell align="right">N obs</TableCell>
+                <TableCell align="right">N uniq</TableCell>
+                <TableCell align="right">Multiplicity</TableCell>
+                <TableCell align="right">Completeness</TableCell>
+                <TableCell align="right">I/σ</TableCell>
+                <TableCell align="right">Rpim</TableCell>
+                <TableCell align="right">Rsplit</TableCell>
+                <TableCell align="right">CC½</TableCell>
+                <TableCell align="right">CCanom</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {t.bins.map((r, i) => (
+                <TableRow key={i}>
+                  <MergingCells r={r} />
+                </TableRow>
+              ))}
+              <TableRow sx={{ "& td": { fontWeight: "bold" } }}>
+                <MergingCells r={t.overall} />
+              </TableRow>
+            </TableBody>
+          </Table>
+        </Box>
+      )}
+    </Loaded>
+  );
+}
+
+/** Links to a product's MTZs (downloads) and merge reports (new tabs). */
+function ProductFiles({ jobId, p }: { jobId: number; p: Product }) {
+  const href = (name: string) =>
+    `/api/jobs/${jobId}/products/${encodeURIComponent(p.label)}/files/${name}`;
+  const links: [Schemas["ProductRow"]["files"][number], string, boolean][] = [
+    ["merged.mtz", "MTZ", true],
+    ["merged_full.mtz", "full MTZ", true],
+    ["dials.merge.html", "report", false],
+    ["dials.merge_full.html", "full report", false],
+  ];
+  return (
+    <Box sx={{ display: "flex", gap: 1.5, flexWrap: "wrap" }}>
+      {links
+        .filter(([name]) => p.files.includes(name))
+        .map(([name, text, download]) => (
+          <MuiLink
+            key={name}
+            href={href(name)}
+            title={name}
+            {...(download ? { download: true } : { target: "_blank", rel: "noreferrer" })}
+          >
+            {text}
+          </MuiLink>
+        ))}
+    </Box>
+  );
+}
+
+const PRODUCT_COLUMNS = 10;
+
+function ProductRows({ jobId, p }: { jobId: number; p: Product }) {
+  const [open, setOpen] = useState(false);
+  const st = p.stats;
+  const ds = p.downstream;
+  const dstats = ds.latest_job?.stats ?? {};
+  return (
+    <>
+      <TableRow sx={{ "& > td": { borderBottom: open ? "unset" : undefined } }}>
+        <TableCell padding="checkbox">
+          <IconButton
+            size="small"
+            aria-label={open ? "Hide merging statistics" : "Show merging statistics"}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? <ExpandLessIcon fontSize="small" /> : <ExpandMoreIcon fontSize="small" />}
+          </IconButton>
+        </TableCell>
+        <TableCell>{p.label}</TableCell>
+        <TableCell align="right">{fixed(st.d_max, 2)}</TableCell>
+        <TableCell align="right">{fixed(st.completeness, 1)}</TableCell>
+        <TableCell align="right">{fixed(st.multiplicity, 1)}</TableCell>
+        <TableCell align="right">{fixed(st.cc_one_half, 3)}</TableCell>
+        <TableCell>
+          <ProductFiles jobId={jobId} p={p} />
+        </TableCell>
+        <TableCell>
+          <StateChip state={ds.status} /> <Muted>{ds.detail}</Muted>
+          {ds.latest_job && (
+            <>
+              {" "}
+              <LogLink jobId={ds.latest_job.id} />
+            </>
+          )}
+        </TableCell>
+        <TableCell align="right">{String(dstats.r_work ?? "")}</TableCell>
+        <TableCell align="right">{String(dstats.r_free ?? "")}</TableCell>
+      </TableRow>
+      <TableRow>
+        <TableCell colSpan={PRODUCT_COLUMNS} sx={{ py: 0, ...(open ? {} : { border: 0 }) }}>
+          <Collapse in={open} unmountOnExit>
+            <Box sx={{ py: 1 }}>
+              <MergingTable jobId={jobId} label={p.label} />
+            </Box>
+          </Collapse>
+        </TableCell>
+      </TableRow>
+    </>
+  );
+}
+
+function Products({ d, jobId }: { d: Dataset; jobId: number }) {
   return (
     <Box sx={{ overflowX: "auto" }}>
       <Table>
         <TableHead>
           <TableRow>
+            <TableCell padding="checkbox" />
             <TableCell>Product</TableCell>
-            <TableCell align="right">d_min</TableCell>
+            <TableCell align="right">d_max</TableCell>
             <TableCell align="right">Completeness</TableCell>
             <TableCell align="right">Multiplicity</TableCell>
             <TableCell align="right">CC½</TableCell>
-            <TableCell>MTZ</TableCell>
+            <TableCell>Files</TableCell>
             <TableCell>Downstream</TableCell>
             <TableCell align="right">R-work</TableCell>
             <TableCell align="right">R-free</TableCell>
           </TableRow>
         </TableHead>
         <TableBody>
-          {d.products.map((p) => {
-            const st = p.stats;
-            const ds = p.downstream;
-            const dstats = ds.latest_job?.stats ?? {};
-            return (
-              <TableRow key={p.label}>
-                <TableCell>{p.label}</TableCell>
-                <TableCell align="right">{String(st.d_min ?? "")}</TableCell>
-                <TableCell align="right">{fixed(st.completeness, 1)}</TableCell>
-                <TableCell align="right">{fixed(st.multiplicity, 1)}</TableCell>
-                <TableCell align="right">{fixed(st.cc_one_half, 3)}</TableCell>
-                <TableCell>
-                  <Muted>{p.path}</Muted>
-                </TableCell>
-                <TableCell>
-                  <StateChip state={ds.status} /> <Muted>{ds.detail}</Muted>
-                  {ds.latest_job && (
-                    <>
-                      {" "}
-                      <LogLink jobId={ds.latest_job.id} />
-                    </>
-                  )}
-                </TableCell>
-                <TableCell align="right">{String(dstats.r_work ?? "")}</TableCell>
-                <TableCell align="right">{String(dstats.r_free ?? "")}</TableCell>
-              </TableRow>
-            );
-          })}
+          {d.products.map((p) => (
+            <ProductRows key={p.label} jobId={jobId} p={p} />
+          ))}
         </TableBody>
       </Table>
     </Box>
@@ -223,6 +358,8 @@ function XesSection({ d }: { d: Dataset }) {
 function DatasetCard({ d, onReduce }: { d: Dataset; onReduce: () => void }) {
   const { queue, dialog } = useQueue();
   const missing = Object.entries(d.missing);
+  const integrated = d.members.length - missing.length;
+  const partialOf = d.latest_done?.inputs.partial_of;
   return (
     <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
       <Box sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
@@ -237,8 +374,8 @@ function DatasetCard({ d, onReduce }: { d: Dataset; onReduce: () => void }) {
         <ReduceChip d={d} />
         <Muted>{d.reduce.detail}</Muted>
         <Box sx={{ flexGrow: 1 }} />
-        {d.complete &&
-          (d.reduce.status === "current" ? (
+        {d.complete ? (
+          d.reduce.status === "current" ? (
             <Button
               variant="outlined"
               onClick={() =>
@@ -256,7 +393,16 @@ function DatasetCard({ d, onReduce }: { d: Dataset; onReduce: () => void }) {
             <Button variant="outlined" onClick={onReduce}>
               Reduce now
             </Button>
-          ))}
+          )
+        ) : (
+          integrated > 0 && (
+            <Tooltip title="Reduce the runs integrated so far. The whole dataset is still reduced once every run is.">
+              <Button variant="outlined" onClick={onReduce}>
+                Reduce now ({integrated} of {d.members.length} runs)
+              </Button>
+            </Tooltip>
+          )
+        )}
       </Box>
       <Typography color="text.secondary" sx={{ my: 1 }}>
         Rule:{" "}
@@ -283,10 +429,13 @@ function DatasetCard({ d, onReduce }: { d: Dataset; onReduce: () => void }) {
           <Typography variant="h3" sx={{ mt: 2, mb: 1 }}>
             Products of job {d.latest_done.id}{" "}
             <Muted>
-              ({d.latest_done.approach}, {fmtTime(d.latest_done.finished_at)})
+              ({d.latest_done.approach}, {fmtTime(d.latest_done.finished_at)}
+              {typeof partialOf === "number" &&
+                `, early: ${(d.latest_done.inputs.integrate_jobs as unknown[]).length} of ${partialOf} runs`}
+              )
             </Muted>
           </Typography>
-          <Products d={d} />
+          <Products d={d} jobId={d.latest_done.id} />
         </>
       )}
       {d.reduce_jobs.length > 0 && (
@@ -303,7 +452,11 @@ function DatasetCard({ d, onReduce }: { d: Dataset; onReduce: () => void }) {
                       <StateChip state={j.state} />
                     </TableCell>
                     <TableCell>{j.approach}</TableCell>
-                    <TableCell>{Array.isArray(runs) ? `${runs.length} runs` : ""}</TableCell>
+                    <TableCell>
+                      {Array.isArray(runs) ? `${runs.length} runs` : ""}
+                      {typeof j.inputs.partial_of === "number" &&
+                        ` (early, of ${j.inputs.partial_of})`}
+                    </TableCell>
                     <TableCell>{fmtTime(j.created_at)}</TableCell>
                     <TableCell>
                       <Muted>{j.message ?? ""}</Muted>

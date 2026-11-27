@@ -357,6 +357,7 @@ class Scheduler:
                     job["stage"],
                     job["target"],
                     cells=(job.get("inputs") or {}).get("cells"),
+                    partial="partial_of" in (job.get("inputs") or {}),
                 )
             except Unresolvable as e:
                 self.db.update_job(
@@ -564,13 +565,15 @@ class Scheduler:
             except Unresolvable as e:
                 outcome[target] = f"not queued: {e}"
                 continue
-            existing = self.db.job_for_hash(stage, target, plan.input_hash)
-            if existing and existing["state"] in skip:
-                outcome[target] = f"already {existing['state']} (job {existing['id']})"
-                continue
-            job_id = create_job(self.config, self.db, plan, requested_by=who)
-            outcome[target] = f"queued (job {job_id})"
+            outcome[target] = self._queue(plan, who, skip)
         return outcome
+
+    def _queue(self, plan: Plan, who: str | None, skip: tuple[str, ...]) -> str:
+        existing = self.db.job_for_hash(plan.stage, plan.target, plan.input_hash)
+        if existing and existing["state"] in skip:
+            return f"already {existing['state']} (job {existing['id']})"
+        job_id = create_job(self.config, self.db, plan, requested_by=who)
+        return f"queued (job {job_id})"
 
     def reprocess_stale(
         self, stage: str, who: str | None, targets: list[str] | None = None
@@ -625,7 +628,14 @@ class Scheduler:
         return result
 
     def reduce_now(self, dataset: str, who: str | None) -> dict[str, str]:
-        return self.request("reduce", [dataset_target(dataset)], who)
+        """Reduce a dataset now; if it is incomplete, over the runs integrated
+        so far (plan_reduce's `partial`). The complete reduce still follows."""
+        target = dataset_target(dataset)
+        try:
+            plan = plan_reduce(self.config, self.db, dataset, partial=True)
+        except Unresolvable as e:
+            return {target: f"not queued: {e}"}
+        return {target: self._queue(plan, who, (*ACTIVE_STATES, "done"))}
 
 
 CANCELLED_BY = "cancelled by "

@@ -16,9 +16,11 @@ import asyncio
 import gzip
 import hashlib
 import json
+import re
 import time
 from collections.abc import Callable
 from dataclasses import asdict
+from html import escape as html_escape
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -26,6 +28,7 @@ import yaml
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import (
     FileResponse,
+    HTMLResponse,
     PlainTextResponse,
     Response,
     StreamingResponse,
@@ -69,7 +72,7 @@ from ..images import (
     read_frame,
     read_geometry,
 )
-from ..jobs import LOG_FILE, LogFollower, log_tail
+from ..jobs import LOG_FILE, LogFollower, log_tail, merging_table
 from ..pipeline import (
     Suggestion,
     TargetState,
@@ -77,6 +80,7 @@ from ..pipeline import (
     dataset_status,
     dataset_target,
     jungfrau_files,
+    path_name,
     plan_characterise,
     plan_integrate,
     plan_reduce,
@@ -402,11 +406,48 @@ class Pending(Model):
     characterise: CharacteriseInfo
 
 
+# A reduce product's files the API serves, by name: where each is in the
+# product directory, and for reports, the title to rewrite
+ProductFile = Literal[
+    "merged.mtz", "merged_full.mtz", "dials.merge.html", "dials.merge_full.html"
+]
+PRODUCT_FILES: dict[ProductFile, str] = {
+    "merged.mtz": "DataFiles/merged.mtz",
+    "merged_full.mtz": "DataFiles/merged_full.mtz",
+    "dials.merge.html": "LogFiles/dials.merge.html",
+    "dials.merge_full.html": "LogFiles/dials.merge_full.html",
+}
+MERGE_JSON = {
+    "merge": "LogFiles/dials.merge.json",
+    "full": "LogFiles/dials.merge_full.json",
+}
+
+
 class ProductRow(Model):
     label: str
     path: str
     stats: dict[str, Any]
     downstream: TargetStateOut
+    files: list[ProductFile] = Field(description="the PRODUCT_FILES that exist")
+
+
+class MergingRow(Model):
+    d_max: float | None
+    d_min: float | None
+    n_obs: int | None
+    n_uniq: int | None
+    multiplicity: float | None
+    completeness: float | None
+    i_over_sigma_mean: float | None
+    r_pim: float | None
+    r_split: float | None
+    cc_one_half: float | None
+    cc_anom: float | None
+
+
+class MergingTable(Model):
+    bins: list[MergingRow] = Field(description="low resolution first")
+    overall: MergingRow
 
 
 class DatasetOut(Model):
@@ -992,6 +1033,34 @@ def _usage_text(usage: dict[str, list]) -> str:
     return "; ".join(parts)
 
 
+def _product_stats(stats: dict) -> dict:
+    """Products recorded before d_max was parsed have a "d_min" that is
+    really d_max (dials' d_star_sq_max is the low-resolution end)."""
+    if "d_min" in stats and "d_max" not in stats:
+        stats = {**stats, "d_max": stats["d_min"]}
+        del stats["d_min"]
+    return stats
+
+
+_REPORT_TITLE = re.compile(r"DIALS merge report", re.IGNORECASE)
+
+
+def retitle_report(html: str, title: str) -> str:
+    """A dials.merge report with its heading, and its <title> (added if it
+    has none), naming the dataset."""
+    escaped = html_escape(title)
+    html = _REPORT_TITLE.sub(lambda _: escaped, html)
+    if not re.search(r"<title>", html, re.IGNORECASE):
+        html = re.sub(
+            r"<head[^>]*>",
+            lambda m: f"{m.group(0)}\n<title>{escaped}</title>",
+            html,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+    return html
+
+
 def _invalid(problems: str | list[str]) -> HTTPException:
     """A 400 whose detail is always a list of messages."""
     return HTTPException(400, [problems] if isinstance(problems, str) else problems)
@@ -1433,12 +1502,18 @@ def build_router(engine: Engine) -> APIRouter:
                     ds = target_state(
                         cfg, db, "downstream", product_target(name, p["label"])
                     )
+                    pdir = Path(p["path"]).parent.parent
                     products.append(
                         ProductRow(
                             label=p["label"],
                             path=p["path"],
-                            stats=p["stats"] or {},
+                            stats=_product_stats(p["stats"] or {}),
                             downstream=_state(ds),
+                            files=[
+                                f
+                                for f, rel in PRODUCT_FILES.items()
+                                if (pdir / rel).is_file()
+                            ],
                         )
                     )
             out.append(
@@ -1464,11 +1539,56 @@ def build_router(engine: Engine) -> APIRouter:
         if name not in engine.config.datasets:
             raise HTTPException(404, f"No dataset {name!r}")
         try:
-            plan_reduce(engine.config, engine.db, name)
+            plan_reduce(engine.config, engine.db, name, partial=True)
         except Unresolvable as e:
             raise _invalid(f"Cannot reduce {name}: {e}") from e
         outcome = engine.scheduler.reduce_now(name, who(request, body.who))
         return Outcome(stage="reduce", outcome=outcome)
+
+    def _product(job_id: int, label: str) -> tuple[dict, Path]:
+        """A reduce job's product, and its directory."""
+        product = next(
+            (p for p in engine.db.products(job_id) if p["label"] == label), None
+        )
+        if product is None:
+            raise HTTPException(404, f"Job {job_id} has no product {label!r}")
+        return product, Path(product["path"]).parent.parent
+
+    @api.get(
+        "/jobs/{job_id}/products/{label}/files/{name}",
+        response_class=Response,
+        responses={200: {"content": {"application/octet-stream": {}, "text/html": {}}}},
+    )
+    def product_file(job_id: int, label: str, name: ProductFile) -> Response:
+        """A reduce product's MTZ (as a download) or merge report, retitled
+        from "DIALS merge report" to the dataset's name."""
+        product, pdir = _product(job_id, label)
+        path = pdir / PRODUCT_FILES[name]
+        if not path.is_file():
+            raise HTTPException(404, f"No {name} for job {job_id} {label}")
+        dataset = product["dataset"]
+        stem = dataset if label == "all" else f"{dataset}_{label}"
+        if name.endswith(".mtz"):
+            return FileResponse(
+                path,
+                media_type="application/octet-stream",
+                filename=path_name(f"{stem}_{name}"),
+            )
+        title = dataset if label == "all" else f"{dataset} {label}"
+        title += " Full Merge Report" if "full" in name else " Merge Report"
+        return HTMLResponse(retitle_report(path.read_text(errors="replace"), title))
+
+    @api.get("/jobs/{job_id}/products/{label}/merging")
+    def product_merging(
+        job_id: int, label: str, which: Literal["merge", "full"] = "merge"
+    ) -> MergingTable:
+        """The merging statistics table by resolution bin from
+        dials.merge.json (`full`: dials.merge_full.json)."""
+        _, pdir = _product(job_id, label)
+        table = merging_table(pdir / MERGE_JSON[which])
+        if table is None:
+            raise HTTPException(404, f"No merging statistics for job {job_id} {label}")
+        return MergingTable.model_validate(table)
 
     # Staleness and reprocessing
 

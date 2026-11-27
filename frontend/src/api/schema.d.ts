@@ -587,6 +587,48 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/jobs/{job_id}/products/{label}/files/{name}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Product File
+     * @description A reduce product's MTZ (as a download) or merge report, retitled
+     *     from "DIALS merge report" to the dataset's name.
+     */
+    get: operations["product_file_api_jobs__job_id__products__label__files__name__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/jobs/{job_id}/products/{label}/merging": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Product Merging
+     * @description The merging statistics table by resolution bin from
+     *     dials.merge.json (`full`: dials.merge_full.json).
+     */
+    get: operations["product_merging_api_jobs__job_id__products__label__merging_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/jobs/{job_id}/retry": {
     parameters: {
       query?: never;
@@ -1677,6 +1719,40 @@ export interface components {
       everything: boolean;
       match: components["schemas"]["Match"] | null;
     };
+    /** MergingRow */
+    MergingRow: {
+      /** Cc Anom */
+      cc_anom: number | null;
+      /** Cc One Half */
+      cc_one_half: number | null;
+      /** Completeness */
+      completeness: number | null;
+      /** D Max */
+      d_max: number | null;
+      /** D Min */
+      d_min: number | null;
+      /** I Over Sigma Mean */
+      i_over_sigma_mean: number | null;
+      /** Multiplicity */
+      multiplicity: number | null;
+      /** N Obs */
+      n_obs: number | null;
+      /** N Uniq */
+      n_uniq: number | null;
+      /** R Pim */
+      r_pim: number | null;
+      /** R Split */
+      r_split: number | null;
+    };
+    /** MergingTable */
+    MergingTable: {
+      /**
+       * Bins
+       * @description low resolution first
+       */
+      bins: components["schemas"]["MergingRow"][];
+      overall: components["schemas"]["MergingRow"];
+    };
     /** Outcome */
     Outcome: {
       /** Outcome */
@@ -1737,6 +1813,11 @@ export interface components {
     /** ProductRow */
     ProductRow: {
       downstream: components["schemas"]["TargetStateOut"];
+      /**
+       * Files
+       * @description the PRODUCT_FILES that exist
+       */
+      files: ("merged.mtz" | "merged_full.mtz" | "dials.merge.html" | "dials.merge_full.html")[];
       /** Label */
       label: string;
       /** Path */
@@ -3297,6 +3378,74 @@ export interface operations {
         };
         content: {
           "text/event-stream": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  product_file_api_jobs__job_id__products__label__files__name__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: number;
+        label: string;
+        name: "merged.mtz" | "merged_full.mtz" | "dials.merge.html" | "dials.merge_full.html";
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/octet-stream": unknown;
+          "text/html": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  product_merging_api_jobs__job_id__products__label__merging_get: {
+    parameters: {
+      query?: {
+        which?: "merge" | "full";
+      };
+      header?: never;
+      path: {
+        job_id: number;
+        label: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MergingTable"];
         };
       };
       /** @description Validation Error */

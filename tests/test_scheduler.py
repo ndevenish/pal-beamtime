@@ -82,6 +82,33 @@ def test_reduce_waits_for_every_member(factory, db, clock):
     assert len(downstream) == 1 and downstream[0]["stats"]["r_free"] == 0.2412
 
 
+def test_reduce_now_on_an_incomplete_dataset(factory, db, clock):
+    backend = FakeBackend(fail_targets={"run:2"})
+    config, scheduler, backend = setup(factory, db, clock, [1, 2], backend=backend)
+    db.annotate([1, 2], {"sample": "cld", "tags": ["A"]})
+    db.confirm([1, 2], "test")
+    run_until_idle(scheduler)
+    assert db.jobs(stage="reduce") == []
+
+    # An early reduce over run 1, the only one integrated
+    assert "queued" in scheduler.reduce_now("cld_a", "test")["dataset:cld_a"]
+    run_until_idle(scheduler)
+    (early,) = db.jobs(stage="reduce")
+    assert early["state"] == "done", early["message"]
+    assert early["inputs"]["partial_of"] == 2
+    assert len(early["inputs"]["integrate_jobs"]) == 1
+    assert "already done" in scheduler.reduce_now("cld_a", "test")["dataset:cld_a"]
+    assert target_state(config, db, "reduce", "dataset:cld_a").status == "unresolvable"
+
+    # Once complete, the full reduce runs by itself
+    backend.fail_targets.clear()
+    scheduler.request("integrate", ["run:2"], "test")
+    run_until_idle(scheduler)
+    full = db.jobs(stage="reduce")[0]
+    assert full["state"] == "done" and "partial_of" not in full["inputs"]
+    assert len(full["inputs"]["integrate_jobs"]) == 2
+
+
 def test_new_member_triggers_rereduce(factory, db, clock):
     config, scheduler, backend = setup(factory, db, clock, [1, 2, 3])
     db.annotate([1, 2, 3], {"sample": "cld", "tags": ["A"]})

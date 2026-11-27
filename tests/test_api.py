@@ -167,6 +167,37 @@ def test_full_cycle(app_client):
     assert client.post("/api/datasets/nope/reduce", json={}).status_code == 404
 
 
+def test_reduce_products(app_client):
+    client, engine = app_client
+    client.post("/api/annotate", json={"runs": "1-2", "sample": "cld", "tags": ["A"]})
+    client.post("/api/confirm", json={"runs": [1, 2]})
+    for _ in range(5):
+        engine.scheduler.tick()
+    cld_a = {d["name"]: d for d in client.get("/api/datasets").json()}["cld_a"]
+    product = cld_a["products"][0]
+    assert product["stats"]["d_min"] == 2.0 and product["stats"]["d_max"] == 10.0
+    assert product["files"] == ["merged.mtz", "merged_full.mtz", "dials.merge.html"]
+    base = f"/api/jobs/{cld_a['latest_done']['id']}/products/all"
+
+    mtz = client.get(f"{base}/files/merged_full.mtz")
+    assert mtz.content == b"full"
+    assert 'filename="cld_a_merged_full.mtz"' in mtz.headers["content-disposition"]
+    report = client.get(f"{base}/files/dials.merge.html").text
+    assert "<title>cld_a Merge Report</title>" in report
+    assert "<h1>cld_a Merge Report</h1>" in report
+    assert client.get(f"{base}/files/dials.merge_full.html").status_code == 404
+    assert client.get(f"{base}/files/job.sh").status_code == 422
+
+    table = client.get(f"{base}/merging").json()
+    assert [(b["d_max"], b["d_min"], b["n_obs"]) for b in table["bins"]] == [
+        (10.0, 5.0, 100),
+        (5.0, 2.0, 50),
+    ]
+    assert table["overall"]["cc_one_half"] == 0.98
+    assert client.get(f"{base}/merging?which=full").status_code == 404
+    assert client.get("/api/jobs/1/products/nope/merging").status_code == 404
+
+
 def test_stale_and_reprocess(app_client):
     client, engine = app_client
     client.post("/api/annotate", json={"runs": "1-2", "sample": "cld", "tags": ["A"]})
