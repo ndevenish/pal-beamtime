@@ -1,6 +1,7 @@
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Paper from "@mui/material/Paper";
+import Popover from "@mui/material/Popover";
 import Table from "@mui/material/Table";
 import TableBody from "@mui/material/TableBody";
 import TableCell from "@mui/material/TableCell";
@@ -8,6 +9,7 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { call, client, type Schemas } from "../api/client";
 import {
   ErrorAlert,
@@ -21,6 +23,7 @@ import {
 import { useNotify } from "../components/notify";
 import { fixed, fmtTime } from "../format";
 import { useWho } from "../who";
+import { DatasetForm } from "./config/ConfigDatasets";
 
 type Dataset = Schemas["DatasetOut"];
 
@@ -76,6 +79,52 @@ function Products({ d }: { d: Dataset }) {
   );
 }
 
+/** The reduce target's status, said plainly: "unresolvable" is mostly
+ * runs still being integrated, which is waiting, not an error. */
+function ReduceChip({ d }: { d: Dataset }) {
+  const { status } = d.reduce;
+  if (status !== "unresolvable") {
+    return <StateChip state={status} label={`reduce: ${status}`} />;
+  }
+  return d.members.length && !d.complete ? (
+    <StateChip state="" label="reduce: waiting" />
+  ) : (
+    <StateChip state="unresolvable" label="reduce: can't run" />
+  );
+}
+
+function AddDataset() {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const page = useQuery({
+    queryKey: ["config", "datasets"],
+    queryFn: () => call(client.GET("/api/config/datasets")),
+    enabled: anchor !== null,
+  });
+  return (
+    <>
+      <Button variant="contained" onClick={(e) => setAnchor(e.currentTarget)}>
+        Add
+      </Button>
+      <Popover
+        open={anchor !== null}
+        anchorEl={anchor}
+        onClose={() => setAnchor(null)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}
+      >
+        <Box sx={{ p: 2, width: "min(720px, calc(100vw - 32px))" }}>
+          <Typography variant="h2" sx={{ mb: 1 }}>
+            Add a dataset
+          </Typography>
+          <Loaded query={page}>
+            {(p) => <DatasetForm page={p} onSaved={() => setAnchor(null)} />}
+          </Loaded>
+        </Box>
+      </Popover>
+    </>
+  );
+}
+
 function DatasetCard({ d, onReduce }: { d: Dataset; onReduce: () => void }) {
   const missing = Object.entries(d.missing);
   return (
@@ -89,7 +138,7 @@ function DatasetCard({ d, onReduce }: { d: Dataset; onReduce: () => void }) {
         ) : (
           <StateChip state="" label="no runs" />
         )}
-        <StateChip state={d.reduce.status} label={`reduce: ${d.reduce.status}`} />
+        <ReduceChip d={d} />
         <Muted>{d.reduce.detail}</Muted>
         <Box sx={{ flexGrow: 1 }} />
         {d.complete && (
@@ -189,9 +238,14 @@ export default function Datasets() {
   });
   return (
     <>
-      <PageTitle sub="A dataset is reduced automatically once every confirmed run it contains has a current integrate result. Datasets are defined in the config.">
-        Datasets
-      </PageTitle>
+      <Box sx={{ display: "flex", gap: 2, alignItems: "flex-start" }}>
+        <Box sx={{ flexGrow: 1 }}>
+          <PageTitle sub="A dataset is reduced automatically once every confirmed run it contains has a current integrate result. Datasets are defined in the config.">
+            Datasets
+          </PageTitle>
+        </Box>
+        <AddDataset />
+      </Box>
       <ErrorAlert error={reduce.error} />
       <Loaded query={datasets}>
         {(list) =>
@@ -201,7 +255,7 @@ export default function Datasets() {
             ))
           ) : (
             <Typography color="text.secondary">
-              No datasets defined. <Link to="/config/datasets">Add one</Link>.
+              No datasets defined yet: use Add, or <Link to="/config/datasets">the config</Link>.
             </Typography>
           )
         }

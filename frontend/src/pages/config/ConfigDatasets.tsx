@@ -66,7 +66,7 @@ function MatchPreview({ values }: { values: Values }) {
   );
 }
 
-function DatasetForm({
+export function DatasetForm({
   page,
   original,
   initial,
@@ -74,10 +74,10 @@ function DatasetForm({
 }: {
   page: Page;
   original?: string;
-  initial: Values;
+  initial?: Values;
   onSaved?: () => void;
 }) {
-  const [v, setV] = useState(initial);
+  const [v, setV] = useState(initial ?? BLANK);
   const config = useConfigOverview();
   const edit = useConfigEdit(() => {
     if (!original) setV(BLANK);
