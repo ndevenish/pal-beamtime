@@ -806,19 +806,30 @@ def xes_dataset_status(config: Config, db: Database, name: str) -> XesDatasetSta
     return XesDatasetStatus(name, members, complete, missing, jobs, sums)
 
 
-def plan_xes_reduce(config: Config, db: Database, name: str) -> Plan:
+def plan_xes_reduce(
+    config: Config, db: Database, name: str, partial: bool = False
+) -> Plan:
     """A dataset's summed spectra, from the detector sums its runs' xes jobs
     saved (xes_sum; the same result as rereading their Jungfrau files, at a
     fraction of the reading). One calibration has to cover them all: xes
-    sums detector images, which only line up between runs of one."""
+    sums detector images, which only line up between runs of one.
+    `partial`: as for plan_reduce, over the runs with spectra so far."""
     status = xes_dataset_status(config, db, name)
     if not status.members:
         raise Unresolvable(["no confirmed runs with Jungfrau data match this dataset"])
+    members = status.members
     if not status.complete:
-        raise Unresolvable(
-            [f"{len(status.missing)} of {len(status.members)} runs have no XES result"]
-        )
-    jobs = [status.jobs[r] for r in status.members]
+        if not partial:
+            raise Unresolvable(
+                [
+                    f"{len(status.missing)} of {len(status.members)} runs "
+                    "have no XES result"
+                ]
+            )
+        members = [r for r in status.members if r in status.jobs]
+        if not members:
+            raise Unresolvable(["no runs have XES results yet"])
+    jobs = [status.jobs[r] for r in members]
     contexts = [(j.get("inputs") or {}).get("context") or {} for j in jobs]
     calibrations = sorted({c.get("calibration") or "" for c in contexts})
     if len(calibrations) != 1 or not calibrations[0]:
@@ -826,11 +837,11 @@ def plan_xes_reduce(config: Config, db: Database, name: str) -> Plan:
             [f"runs span {len(calibrations)} xes calibrations; split the dataset"]
         )
     calibration = calibrations[0]
-    files = [str(status.sums[r]) for r in status.members]
+    files = [str(status.sums[r]) for r in members]
     approach_name, approach = config.approach("xes_reduce")
     context = {
         "dataset": name,
-        "members": status.members,
+        "members": members,
         "files": files,
         "calibration": calibration,
         "combine": True,
@@ -848,7 +859,10 @@ def plan_xes_reduce(config: Config, db: Database, name: str) -> Plan:
         approach,
         context,
         hash_inputs,
-        inputs={"xes_jobs": [j["id"] for j in jobs]},
+        inputs={
+            "xes_jobs": [j["id"] for j in jobs],
+            **({"partial_of": len(status.members)} if not status.complete else {}),
+        },
     )
 
 
@@ -861,7 +875,7 @@ def plan_for_target(
     partial: bool = False,
 ) -> Plan:
     """`cells`: for characterise, see plan_characterise; `partial`: for
-    reduce, see plan_reduce."""
+    reduce and xes_reduce, see plan_reduce."""
     kind, name = parse_target(target)
     if stage == "characterise" and kind == "run":
         return plan_characterise(config, db, int(name), cells)
@@ -876,7 +890,7 @@ def plan_for_target(
     if stage == "xes_reduce" and kind == "dataset":
         if name not in config.datasets:
             raise Unresolvable([f"unknown dataset {name!r}"])
-        return plan_xes_reduce(config, db, name)
+        return plan_xes_reduce(config, db, name, partial)
     if stage == "downstream" and kind == "product":
         dataset, _, label = name.partition("/")
         return plan_downstream(config, db, dataset, label)

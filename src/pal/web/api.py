@@ -82,8 +82,8 @@ from ..pipeline import (
     jungfrau_files,
     path_name,
     plan_characterise,
+    plan_for_target,
     plan_integrate,
-    plan_reduce,
     plan_xes,
     product_target,
     suggest_sample,
@@ -501,6 +501,10 @@ class Applied(Model):
 
 class WhoBody(Model):
     who: str = ""
+
+
+class ReduceBody(WhoBody):
+    stage: Literal["reduce", "xes_reduce"] = "reduce"
 
 
 class ClearJobsBody(Model):
@@ -1535,15 +1539,19 @@ def build_router(engine: Engine) -> APIRouter:
         return out
 
     @api.post("/datasets/{name}/reduce")
-    def reduce_now(name: str, body: WhoBody, request: Request) -> Outcome:
+    def reduce_now(name: str, body: ReduceBody, request: Request) -> Outcome:
+        """Reduce (`stage` reduce) or XES-reduce (xes_reduce) a dataset now,
+        over the runs with results so far if it is incomplete; the complete
+        reduce still follows by itself."""
         if name not in engine.config.datasets:
             raise HTTPException(404, f"No dataset {name!r}")
+        target = dataset_target(name)
         try:
-            plan_reduce(engine.config, engine.db, name, partial=True)
+            plan_for_target(engine.config, engine.db, body.stage, target, partial=True)
         except Unresolvable as e:
             raise _invalid(f"Cannot reduce {name}: {e}") from e
-        outcome = engine.scheduler.reduce_now(name, who(request, body.who))
-        return Outcome(stage="reduce", outcome=outcome)
+        outcome = engine.scheduler.reduce_now(name, who(request, body.who), body.stage)
+        return Outcome(stage=body.stage, outcome=outcome)
 
     def _product(job_id: int, label: str) -> tuple[dict, Path]:
         """A reduce job's product, and its directory."""

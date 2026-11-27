@@ -627,12 +627,15 @@ class Scheduler:
             self.db.set_cleared([job_id], who, True)
         return result
 
-    def reduce_now(self, dataset: str, who: str | None) -> dict[str, str]:
-        """Reduce a dataset now; if it is incomplete, over the runs integrated
-        so far (plan_reduce's `partial`). The complete reduce still follows."""
+    def reduce_now(
+        self, dataset: str, who: str | None, stage: str = "reduce"
+    ) -> dict[str, str]:
+        """Reduce (or xes_reduce) a dataset now; if it is incomplete, over the
+        runs with results so far (plan_reduce's `partial`). The complete
+        reduce still follows."""
         target = dataset_target(dataset)
         try:
-            plan = plan_reduce(self.config, self.db, dataset, partial=True)
+            plan = plan_for_target(self.config, self.db, stage, target, partial=True)
         except Unresolvable as e:
             return {target: f"not queued: {e}"}
         return {target: self._queue(plan, who, (*ACTIVE_STATES, "done"))}

@@ -436,7 +436,12 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Reduce Now */
+    /**
+     * Reduce Now
+     * @description Reduce (`stage` reduce) or XES-reduce (xes_reduce) a dataset now,
+     *     over the runs with results so far if it is incomplete; the complete
+     *     reduce still follows by itself.
+     */
     post: operations["reduce_now_api_datasets__name__reduce_post"];
     delete?: never;
     options?: never;
@@ -1900,6 +1905,20 @@ export interface components {
       /** Text */
       text: string;
     };
+    /** ReduceBody */
+    ReduceBody: {
+      /**
+       * Stage
+       * @default reduce
+       * @enum {string}
+       */
+      stage?: "reduce" | "xes_reduce";
+      /**
+       * Who
+       * @default
+       */
+      who?: string;
+    };
     /** ReferenceLine */
     ReferenceLine: {
       /** Energy Ev */
@@ -3139,7 +3158,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        "application/json": components["schemas"]["WhoBody"];
+        "application/json": components["schemas"]["ReduceBody"];
       };
     };
     responses: {

@@ -264,13 +264,14 @@ function AddDataset() {
 
 /** The dataset's summed XES: its state, what it waits for, and the spectra
  * of the newest finished xes_reduce job. */
-function XesSection({ d }: { d: Dataset }) {
+function XesSection({ d, onReduce }: { d: Dataset; onReduce: () => void }) {
   const { queue, error, dialog } = useQueue();
   const x = d.xes;
   if (!x) return null;
   const missing = Object.entries(x.missing);
   const { status } = x.state;
   const target = `dataset:${d.name}`;
+  const withSpectra = x.members.length - missing.length;
   return (
     <Box sx={{ mt: 2 }}>
       <ErrorAlert error={error} />
@@ -288,21 +289,29 @@ function XesSection({ d }: { d: Dataset }) {
           {status === "unresolvable" && x.complete && ` · ${x.state.detail}`}
         </Muted>
         <Box sx={{ flexGrow: 1 }} />
-        {x.complete && status !== "unresolvable" && (
-          <Button
-            variant="outlined"
-            onClick={() =>
-              queue({
-                kind: "resubmit",
-                stage: "xes_reduce",
-                targets: [target],
-                force: status === "current",
-              })
-            }
-          >
-            {status === "current" ? "Rerun XES reduce" : "XES reduce now"}
-          </Button>
-        )}
+        {x.complete
+          ? status !== "unresolvable" && (
+              <Button
+                variant="outlined"
+                onClick={() =>
+                  queue({
+                    kind: "resubmit",
+                    stage: "xes_reduce",
+                    targets: [target],
+                    force: status === "current",
+                  })
+                }
+              >
+                {status === "current" ? "Rerun XES reduce" : "XES reduce now"}
+              </Button>
+            )
+          : withSpectra > 0 && (
+              <Tooltip title="Sum the runs with spectra so far. The whole dataset is still reduced once every run has them.">
+                <Button variant="outlined" onClick={onReduce}>
+                  XES reduce now ({withSpectra} of {x.members.length} runs)
+                </Button>
+              </Tooltip>
+            )}
       </Box>
       {missing.length > 0 && (
         <details>
@@ -335,7 +344,11 @@ function XesSection({ d }: { d: Dataset }) {
                       <StateChip state={j.state} />
                     </TableCell>
                     <TableCell>{j.approach}</TableCell>
-                    <TableCell>{Array.isArray(runs) ? `${runs.length} runs` : ""}</TableCell>
+                    <TableCell>
+                      {Array.isArray(runs) ? `${runs.length} runs` : ""}
+                      {typeof j.inputs.partial_of === "number" &&
+                        ` (early, of ${j.inputs.partial_of})`}
+                    </TableCell>
                     <TableCell>{fmtTime(j.created_at)}</TableCell>
                     <TableCell>
                       <Muted>{j.message ?? ""}</Muted>
@@ -355,7 +368,13 @@ function XesSection({ d }: { d: Dataset }) {
   );
 }
 
-function DatasetCard({ d, onReduce }: { d: Dataset; onReduce: () => void }) {
+function DatasetCard({
+  d,
+  onReduce,
+}: {
+  d: Dataset;
+  onReduce: (stage: "reduce" | "xes_reduce") => void;
+}) {
   const { queue, dialog } = useQueue();
   const missing = Object.entries(d.missing);
   const integrated = d.members.length - missing.length;
@@ -390,14 +409,14 @@ function DatasetCard({ d, onReduce }: { d: Dataset; onReduce: () => void }) {
               Rerun reduce
             </Button>
           ) : (
-            <Button variant="outlined" onClick={onReduce}>
+            <Button variant="outlined" onClick={() => onReduce("reduce")}>
               Reduce now
             </Button>
           )
         ) : (
           integrated > 0 && (
             <Tooltip title="Reduce the runs integrated so far. The whole dataset is still reduced once every run is.">
-              <Button variant="outlined" onClick={onReduce}>
+              <Button variant="outlined" onClick={() => onReduce("reduce")}>
                 Reduce now ({integrated} of {d.members.length} runs)
               </Button>
             </Tooltip>
@@ -471,7 +490,7 @@ function DatasetCard({ d, onReduce }: { d: Dataset; onReduce: () => void }) {
           </Table>
         </details>
       )}
-      <XesSection d={d} />
+      <XesSection d={d} onReduce={() => onReduce("xes_reduce")} />
       {dialog}
     </Paper>
   );
@@ -486,11 +505,11 @@ export default function Datasets() {
   const notify = useNotify();
   const queryClient = useQueryClient();
   const reduce = useMutation({
-    mutationFn: (name: string) =>
+    mutationFn: ({ name, stage }: { name: string; stage: "reduce" | "xes_reduce" }) =>
       call(
         client.POST("/api/datasets/{name}/reduce", {
           params: { path: { name } },
-          body: { who },
+          body: { who, stage },
         }),
       ),
     onSuccess: (r) => {
@@ -517,7 +536,11 @@ export default function Datasets() {
         {(list) =>
           list.length ? (
             list.map((d) => (
-              <DatasetCard key={d.name} d={d} onReduce={() => reduce.mutate(d.name)} />
+              <DatasetCard
+                key={d.name}
+                d={d}
+                onReduce={(stage) => reduce.mutate({ name: d.name, stage })}
+              />
             ))
           ) : (
             <Typography color="text.secondary">

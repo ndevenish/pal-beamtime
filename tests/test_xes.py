@@ -154,6 +154,31 @@ def test_xes_result_without_a_sum_needs_rerunning(factory, db, clock):
     assert [j["state"] for j in db.jobs(stage="xes_reduce")] == ["done"]
 
 
+def test_early_xes_reduce(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1, 2])
+    run_until_idle(scheduler)
+    old = next(j for j in db.jobs(stage="xes") if j["target"] == "run:2")
+    (Path(old["workdir"]) / "spectra" / "run_0000002_sum.h5").unlink()
+    db.annotate([1, 2], {"sample": "cld", "tags": ["A"]})
+    db.confirm([1, 2], "test")
+    run_until_idle(scheduler)
+    assert db.jobs(stage="xes_reduce") == []
+
+    out = scheduler.reduce_now("cld_a", "test", "xes_reduce")
+    assert "queued" in out["dataset:cld_a"]
+    assert db.jobs(stage="reduce", target="dataset:cld_a")[0]["state"] == "done"
+    run_until_idle(scheduler)
+    (early,) = db.jobs(stage="xes_reduce")
+    assert early["state"] == "done", early["message"]
+    assert early["inputs"]["partial_of"] == 2
+    assert early["inputs"]["context"]["members"] == [1]
+
+    scheduler.request("xes", ["run:2"], "test", force=True)
+    run_until_idle(scheduler)
+    full = db.jobs(stage="xes_reduce")[0]
+    assert full["state"] == "done" and full["inputs"]["context"]["members"] == [1, 2]
+
+
 def test_dataset_spanning_calibrations_is_refused(factory, db, clock):
     root = factory.root
     config, scheduler, _ = setup(
