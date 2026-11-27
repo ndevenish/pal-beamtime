@@ -309,3 +309,13 @@ def test_distance_table():
         set_range_table("distance", [("1-", "-3")])
     with pytest.raises(EditError, match="needs both a run range and a distance"):
         set_range_table("distance", [("1-", "")])
+
+
+def test_adding_the_first_approach_of_a_stage_keeps_the_current_one(factory):
+    doc = load_doc(factory.path.read_text())
+    set_approach(
+        "integrate", "tuned-v2", {"extends": "default-v1", "params": {"x": 1}}
+    )(doc)
+    config = config_from_text(dump_doc(doc), factory.path)
+    assert config.approaches["integrate"].current == "default-v1"
+    assert "tuned-v2" in config.approaches["integrate"].available

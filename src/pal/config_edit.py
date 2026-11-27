@@ -30,6 +30,7 @@ from typing import Any
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
+from .approaches import BUILTIN_CURRENT
 from .config import STAGES, Config, config_from_text
 from .crystal import check_symmetry, space_group_name
 from .db import Database
@@ -374,7 +375,9 @@ def set_approach(
 
     def edit(doc: CommentedMap) -> None:
         stage_map = _section(_section(doc, "approaches"), stage)
-        stage_map.setdefault("current", name)
+        # A new section keeps the built-in current approach: adding one
+        # doesn't make it current (set_current_approach does)
+        stage_map.setdefault("current", BUILTIN_CURRENT[stage])
         available = _section(stage_map, "available")
         if name in available and name != original:
             raise EditError(f"{stage} approach {name!r} already exists")
