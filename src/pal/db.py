@@ -154,6 +154,11 @@ class Database:
     def __init__(self, path: Path | str):
         self.path = str(path)
         self._lock = threading.RLock()
+        # One connection, kept open and shared under the lock: on a network
+        # filesystem (Lustre at PAL) opening and closing one costs ~10-20 ms,
+        # which used to be paid on every query.
+        self._conn: sqlite3.Connection | None = None
+        self._depth = 0
         with self.connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
@@ -161,14 +166,34 @@ class Database:
 
     @contextmanager
     def connect(self) -> Generator[sqlite3.Connection]:
+        """The shared connection, as a transaction: the outermost `connect`
+        commits on success and rolls back on an exception."""
         with self._lock:
-            conn = sqlite3.connect(self.path, timeout=30)
-            conn.row_factory = sqlite3.Row
+            if self._conn is None:
+                self._conn = sqlite3.connect(
+                    self.path, timeout=30, check_same_thread=False
+                )
+                self._conn.row_factory = sqlite3.Row
+            conn = self._conn
+            if self._depth:
+                self._depth += 1
+                try:
+                    yield conn
+                finally:
+                    self._depth -= 1
+                return
+            self._depth = 1
             try:
                 with conn:
                     yield conn
             finally:
-                conn.close()
+                self._depth = 0
+
+    def close(self) -> None:
+        with self._lock:
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None
 
     # Change counter, so the UI can tell when to refresh
 
