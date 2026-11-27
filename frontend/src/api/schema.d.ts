@@ -465,6 +465,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/jobs/cancel": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Cancel Jobs
+     * @description Cancel active jobs; ids of jobs no longer active are skipped.
+     *     Returns how many were cancelled.
+     */
+    post: operations["cancel_jobs_api_jobs_cancel_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/jobs/clear": {
     parameters: {
       query?: never;
@@ -1099,6 +1120,16 @@ export interface components {
        * @description s without new runs before it stops
        */
       period: number;
+    };
+    /** CancelJobsBody */
+    CancelJobsBody: {
+      /** Ids */
+      ids: number[];
+      /**
+       * Who
+       * @default
+       */
+      who?: string;
     };
     /** ChangeOut */
     ChangeOut: {
@@ -2898,6 +2929,39 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Job"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  cancel_jobs_api_jobs_cancel_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CancelJobsBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Changed"];
         };
       };
       /** @description Validation Error */

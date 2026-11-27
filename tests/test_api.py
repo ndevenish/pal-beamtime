@@ -193,6 +193,19 @@ def test_stale_and_reprocess(app_client):
     assert queued[0]["requested_by"] == "t"
     cancelled = client.post(f"/api/jobs/{queued[0]['id']}/cancel").json()
     assert cancelled["state"] == "cancelled"
+    # In bulk: ids no longer active are skipped
+    client.post(
+        "/api/reprocess", json={"stage": "integrate", "targets": ["run:1", "run:2"]}
+    )
+    both = [j["id"] for j in client.get("/api/jobs?state=active").json()]
+    assert len(both) == 2
+    r = client.post(
+        "/api/jobs/cancel", json={"ids": [queued[0]["id"], *both], "who": "me"}
+    )
+    assert r.json() == {"changed": 2}
+    for job_id in both:
+        job = client.get(f"/api/jobs/{job_id}").json()
+        assert (job["state"], job["message"]) == ("cancelled", "cancelled by me")
     assert client.post("/api/reprocess", json={"stage": "bogus"}).status_code == 400
 
 

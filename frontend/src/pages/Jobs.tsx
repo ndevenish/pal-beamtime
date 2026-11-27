@@ -5,6 +5,10 @@ import UnarchiveIcon from "@mui/icons-material/UnarchiveOutlined";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Dialog from "@mui/material/Dialog";
+import DialogActions from "@mui/material/DialogActions";
+import DialogContent from "@mui/material/DialogContent";
+import DialogTitle from "@mui/material/DialogTitle";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import IconButton from "@mui/material/IconButton";
 import Switch from "@mui/material/Switch";
@@ -100,29 +104,47 @@ export default function Jobs() {
     },
   });
   const held = (jobs.data ?? []).filter((j) => j.state === "held");
-  // Failed jobs can be ticked and retried together. Only the ticked jobs
-  // still shown count, so a job that has gone from the list isn't retried.
+  // Failed jobs can be ticked and retried together, and active ones
+  // cancelled together (shift-click ticks a range). Only the ticked jobs
+  // still shown count, so a job that has gone from the list isn't acted on.
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const failed = (jobs.data ?? []).filter((j) => j.state === "failed");
-  const ticked = failed.filter((j) => selected.has(j.id)).map((j) => j.id);
-  const toggle = (ids: number[]) => {
+  const active = (jobs.data ?? []).filter((j) => ACTIVE.includes(j.state));
+  const selectable = state === "failed" ? failed : state === "active" ? active : [];
+  const ticked = selectable.filter((j) => selected.has(j.id)).map((j) => j.id);
+  const setMany = (ids: number[], on: boolean) => {
     const next = new Set(selected);
-    const all = ids.every((id) => next.has(id));
     for (const id of ids) {
-      if (all) next.delete(id);
-      else next.add(id);
+      if (on) next.add(id);
+      else next.delete(id);
     }
     setSelected(next);
   };
+  const toggle = (ids: number[]) => setMany(ids, !ids.every((id) => selected.has(id)));
   const selection: Selection<Job> | undefined =
-    state === "failed" && failed.length > 0
+    selectable.length > 0
       ? {
           checked: (j) => selected.has(j.id),
           onToggle: (j) => toggle([j.id]),
-          all: ticked.length === 0 ? false : ticked.length === failed.length ? true : "some",
-          onToggleAll: () => toggle(failed.map((j) => j.id)),
+          onSetMany: (rows, on) =>
+            setMany(
+              rows.map((j) => j.id),
+              on,
+            ),
+          all: ticked.length === 0 ? false : ticked.length === selectable.length ? true : "some",
+          onToggleAll: () => toggle(selectable.map((j) => j.id)),
         }
       : undefined;
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const cancelMany = useMutation({
+    mutationFn: (ids: number[]) => call(client.POST("/api/jobs/cancel", { body: { ids, who } })),
+    onSuccess: (r) => {
+      setSelected(new Set());
+      setConfirmCancel(false);
+      notify(`Cancelled ${plural(r.changed, "job")}`);
+      queryClient.invalidateQueries();
+    },
+  });
   const setFilter = (key: string, value: string) => {
     const next = new URLSearchParams(params);
     next.set(key, value);
@@ -294,7 +316,18 @@ export default function Jobs() {
             Clear all {clearable.length}
           </Button>
         )}
-        {selection && (
+        {selection && state === "active" && (
+          <Button
+            variant="contained"
+            color="error"
+            startIcon={<CancelIcon />}
+            disabled={!ticked.length || cancelMany.isPending}
+            onClick={() => setConfirmCancel(true)}
+          >
+            Cancel {ticked.length ? `${ticked.length} selected` : "selected"}
+          </Button>
+        )}
+        {selection && state === "failed" && (
           <Button
             variant="contained"
             startIcon={<ReplayIcon />}
@@ -324,7 +357,26 @@ export default function Jobs() {
           set <code>backend.condor.avoid_hosts</code> first if a node is to blame.
         </Alert>
       )}
-      <ErrorAlert error={cancel.error ?? retry.error} />
+      <Dialog open={confirmCancel} onClose={() => setConfirmCancel(false)}>
+        <DialogTitle>Cancel {plural(ticked.length, "job")}?</DialogTitle>
+        <DialogContent>
+          Running jobs are removed from condor and their work is lost. Jobs the scheduler starts by
+          itself (characterise of a run with no sample, integrate of a confirmed run) are queued
+          again on its next pass, with the current settings: mark the run to stop that.
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmCancel(false)}>Keep them</Button>
+          <Button
+            color="error"
+            variant="contained"
+            disabled={cancelMany.isPending}
+            onClick={() => cancelMany.mutate(ticked)}
+          >
+            Cancel {plural(ticked.length, "job")}
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <ErrorAlert error={cancel.error ?? retry.error ?? cancelMany.error} />
       <ErrorAlert error={jobs.error} title="Not refreshed:" />
       <DataTable
         rows={jobs.data ?? []}

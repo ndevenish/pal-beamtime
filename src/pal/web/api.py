@@ -387,6 +387,11 @@ class ClearJobsBody(Model):
     who: str = ""
 
 
+class CancelJobsBody(Model):
+    ids: list[int]
+    who: str = ""
+
+
 class Changed(Model):
     changed: int
 
@@ -1391,6 +1396,14 @@ def build_router(engine: Engine) -> APIRouter:
         """Clear failed or cancelled jobs from the job lists (they stay in the
         database), or with `cleared: false` bring them back."""
         changed = engine.db.set_cleared(body.ids, who(request, body.who), body.cleared)
+        return Changed(changed=changed)
+
+    @api.post("/jobs/cancel")
+    def cancel_jobs(body: CancelJobsBody, request: Request) -> Changed:
+        """Cancel active jobs; ids of jobs no longer active are skipped.
+        Returns how many were cancelled."""
+        name = who(request, body.who)
+        changed = sum(engine.scheduler.cancel(i, name) for i in body.ids)
         return Changed(changed=changed)
 
     @api.get("/jobs/{job_id}")

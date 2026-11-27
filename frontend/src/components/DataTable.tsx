@@ -11,7 +11,7 @@ import TablePagination from "@mui/material/TablePagination";
 import TableRow from "@mui/material/TableRow";
 import TableSortLabel from "@mui/material/TableSortLabel";
 import type { SxProps, Theme } from "@mui/material/styles";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Muted } from "./common";
 
 /**
@@ -46,6 +46,11 @@ export type Checked = boolean | "some";
 export interface Selection<R> {
   checked: (row: R) => Checked;
   onToggle: (row: R) => void;
+  /**
+   * Shift-click: tick (or untick) every row shown from the last one clicked
+   * to this one, as the clicked row is going. Without it shift-click toggles.
+   */
+  onSetMany?: (rows: R[], checked: boolean) => void;
   /** Whether the shown rows are all, some or none selected. */
   all: Checked;
   onToggleAll: () => void;
@@ -99,6 +104,9 @@ export function DataTable<R>({
     onSortChange?.(s);
   };
   const [page, setPage] = useState(0);
+  // The last row ticked or unticked, and whether shift was held for this click
+  const anchor = useRef<string | number | null>(null);
+  const shift = useRef(false);
   const [perPage, setPerPage] = useState(pageSize ?? 0);
 
   const sorted = useMemo(() => {
@@ -190,12 +198,28 @@ export function DataTable<R>({
               return (
                 <TableRow key={getRowId(row)} hover selected={checked === true} sx={rowSx?.(row)}>
                   {selection && (
-                    <TableCell padding="checkbox">
+                    <TableCell
+                      padding="checkbox"
+                      // Shift-click selects rows, not the text between them
+                      onMouseDown={(e) => e.shiftKey && e.preventDefault()}
+                    >
                       <Checkbox
                         size="small"
                         checked={checked === true}
                         indeterminate={checked === "some"}
-                        onChange={() => selection.onToggle(row)}
+                        onClick={(e) => (shift.current = e.shiftKey)}
+                        onChange={() => {
+                          const id = getRowId(row);
+                          const from = visible.findIndex((r) => getRowId(r) === anchor.current);
+                          const to = visible.indexOf(row);
+                          anchor.current = id;
+                          if (shift.current && selection.onSetMany && from >= 0) {
+                            const [lo, hi] = from < to ? [from, to] : [to, from];
+                            selection.onSetMany(visible.slice(lo, hi + 1), checked !== true);
+                          } else {
+                            selection.onToggle(row);
+                          }
+                        }}
                         slotProps={{ input: { "aria-label": "Select row" } }}
                       />
                     </TableCell>

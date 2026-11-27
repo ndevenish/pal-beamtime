@@ -412,18 +412,20 @@ class Scheduler:
         ]
         return self.request(stage, stale, who)
 
-    def cancel(self, job_id: int) -> None:
+    def cancel(self, job_id: int, who: str | None = None) -> bool:
+        """Cancel an active job. Returns whether it was one."""
         job = self.db.job(job_id)
         if job is None or job["state"] not in ACTIVE_STATES:
-            return
+            return False
         if job["state"] != "queued":
             self.backend.cancel(job)
         self.db.update_job(
             job_id,
             state="cancelled",
-            message="cancelled by user",
+            message=f"cancelled by {who or 'user'}",
             finished_at=time.time(),
         )
+        return True
 
     def retry(self, job_id: int, who: str | None) -> str:
         """Run a held or failed job's target again with its current inputs.
