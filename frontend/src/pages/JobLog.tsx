@@ -8,6 +8,7 @@ import { call, client, logStreamUrl, logUrl } from "../api/client";
 import { AnsiSpans } from "../components/ansi";
 import { parseAnsiTexts } from "../components/ansiParse";
 import { ErrorAlert, Muted, PageTitle, StateChip, TargetLink } from "../components/common";
+import { XesSpectra } from "../components/XesSpectra";
 
 // Keep the page responsive on a huge log: only the end is kept
 const MAX_CHARS = 2_000_000;
@@ -225,6 +226,14 @@ export default function JobLog() {
           plain text (whole log)
         </MuiLink>
       </Box>
+      {j && (j.stage === "xes" || j.stage === "xes_reduce") && shown === "done" && (
+        <Box component="details" open sx={{ mb: 1.5 }}>
+          <Box component="summary" sx={{ cursor: "pointer", mb: 1 }}>
+            Spectra
+          </Box>
+          <XesSpectra jobId={jobId} />
+        </Box>
+      )}
       <Box
         component="pre"
         ref={pre}

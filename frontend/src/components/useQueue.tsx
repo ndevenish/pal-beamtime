@@ -15,8 +15,8 @@ import { useWho } from "../who";
 import { Link, TargetLink } from "./common";
 
 /**
- * Queue jobs (`resubmit`: with current inputs; `reprocess`: only the stale
- * ones) and show what happened to each target in a dialog.
+ * Queue jobs (`resubmit`: with current inputs, and with `force` even if done
+ * with them; `reprocess`: only the stale ones) and show what happened to each target in a dialog.
  */
 export function useQueue() {
   const { who } = useWho();
@@ -27,15 +27,23 @@ export function useQueue() {
       kind,
       stage,
       targets,
+      runs,
+      force = false,
     }: {
       kind: "resubmit" | "reprocess";
       stage: string;
-      targets: string[];
+      targets?: string[];
+      /** resubmit only: a run list such as 1-5,8 */
+      runs?: string;
+      /** resubmit only: also targets already done with their current inputs */
+      force?: boolean;
     }) =>
       call(
         kind === "resubmit"
-          ? client.POST("/api/resubmit", { body: { stage, targets, who } })
-          : client.POST("/api/reprocess", { body: { stage, targets, who } }),
+          ? client.POST("/api/resubmit", {
+              body: { stage, targets: targets ?? [], runs: runs ?? null, force, who },
+            })
+          : client.POST("/api/reprocess", { body: { stage, targets: targets ?? null, who } }),
       ),
     onSuccess: (r) => {
       setOutcome(r);

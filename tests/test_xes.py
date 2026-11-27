@@ -235,6 +235,12 @@ def test_api(factory, clock):
             json={"stage": "xes", "targets": ["run:1"], "force": True, "who": "t"},
         ).json()
         assert r["outcome"]["run:1"].startswith("queued")
+        r = client.post(
+            "/api/resubmit",
+            json={"stage": "xes", "runs": "1-2", "force": True, "who": "t"},
+        ).json()
+        assert r["outcome"]["run:1"].startswith("already queued")
+        assert r["outcome"]["run:2"].startswith("queued")
 
         integrate = engine.db.jobs(stage="integrate")[0]
         assert client.get(f"/api/jobs/{integrate['id']}/spectra").status_code == 400

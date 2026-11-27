@@ -30,6 +30,7 @@ import {
 } from "../components/DataTable";
 import { ErrorAlert, Link, LogLink, Muted, PageTitle, StateChip } from "../components/common";
 import { useNotify } from "../components/notify";
+import { useQueue } from "../components/useQueue";
 import { TagChips, TagsInput } from "../components/TagsInput";
 import {
   bare,
@@ -258,6 +259,26 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
     summed("indexed", "Indexed", 80, (r) => stat(r, "n_indexed_images")),
     summed("integrated", "Integrated", 90, (r) => stat(r, "n_integrated")),
     {
+      field: "xes",
+      headerName: "XES",
+      minWidth: 110,
+      value: (row) => (row.kind === "run" ? (row.run.xes?.state ?? "") : ""),
+      render: (row) => {
+        if (row.kind === "run") {
+          const job = row.run.xes;
+          return job && <StateChip state={job.state} title={job.message ?? undefined} />;
+        }
+        const states = counts(row.runs.flatMap((r) => (r.xes ? [r.xes.state] : [])));
+        return (
+          <Box component="span" sx={{ display: "inline-flex", gap: 0.5 }}>
+            {states.map(([state, n]) => (
+              <StateChip key={state} state={state} label={`${n} ${state}`} />
+            ))}
+          </Box>
+        );
+      },
+    },
+    {
       field: "log",
       headerName: "",
       minWidth: 50,
@@ -465,7 +486,10 @@ export default function Runs() {
     mutationFn: () => call(client.POST("/api/unconfirm", { body: { runs: runsText } })),
     onSuccess: (r) => done(`Unconfirmed ${plural(r.runs.length, "run")}`),
   });
-  const error = annotate.error ?? mark.error ?? unconfirm.error;
+  // Run a stage again for the runs, even those done with their current inputs
+  const [rerunMenu, setRerunMenu] = useState<HTMLElement | null>(null);
+  const rerun = useQueue();
+  const error = annotate.error ?? mark.error ?? unconfirm.error ?? rerun.error;
   const set = (key: keyof typeof EMPTY) => (e: { target: { value: string } }) =>
     setFields((f) => ({ ...f, [key]: e.target.value }));
 
@@ -591,6 +615,37 @@ export default function Runs() {
               Unmark
             </MenuItem>
           </Menu>
+          <Button
+            variant="outlined"
+            disabled={!runsText || rerun.pending}
+            endIcon={<ArrowDropDownIcon />}
+            onClick={(e) => setRerunMenu(e.currentTarget)}
+          >
+            Rerun
+          </Button>
+          <Menu anchorEl={rerunMenu} open={!!rerunMenu} onClose={() => setRerunMenu(null)}>
+            <ListSubheader sx={{ lineHeight: 2.5 }}>
+              Queue again, even if done with current inputs:
+            </ListSubheader>
+            {(
+              [
+                ["integrate", "Integrate"],
+                ["characterise", "Characterise"],
+                ["xes", "XES"],
+              ] as const
+            ).map(([stage, label]) => (
+              <MenuItem
+                key={stage}
+                onClick={() => {
+                  setRerunMenu(null);
+                  rerun.queue({ kind: "resubmit", stage, runs: runsText, force: true });
+                }}
+              >
+                {label}
+              </MenuItem>
+            ))}
+          </Menu>
+          {rerun.dialog}
           <Tooltip title="Send back to Pending: no new jobs until confirmed again, and out of its datasets. Results are kept.">
             <span>
               <Button variant="outlined" disabled={!runsText} onClick={() => unconfirm.mutate()}>

@@ -92,7 +92,7 @@ def _number(text: str) -> float | None:
 def _read(path: Path, header: list[str]) -> Spectrum | None:
     """A spectrum CSV of the expected kind; rows with no energy (an
     uncalibrated crystal) are left out. None if it isn't one."""
-    with path.open(newline="") as f:
+    with path.open(newline="", encoding="utf-8") as f:
         reader = csv.reader(f)
         if next(reader, None) != header:
             return None
@@ -149,7 +149,7 @@ def _log_facts(workdir: Path) -> dict[str, Any]:
     log = workdir / "job.log"
     if not log.is_file():
         return {}
-    text = log.read_text(errors="replace")
+    text = log.read_text(encoding="utf-8", errors="replace")
     frames = [int(m) for m in re.findall(r": (\d+) frames of \d+×\d+ from ", text)]
     offsets = re.findall(r"run \S+: y offset ([+-]?\d+) rows", text)
     return {
@@ -165,7 +165,9 @@ def xes_stats(workdir: Path) -> dict[str, Any]:
     label, lines = read_lines(workdir)
     version = workdir / VERSION_FILE
     out: dict[str, Any] = {
-        "xes_version": version.read_text().strip() if version.is_file() else None,
+        "xes_version": version.read_text(encoding="utf-8").strip()
+        if version.is_file()
+        else None,
         "label": label,
         **_log_facts(workdir),
         "lines": {},

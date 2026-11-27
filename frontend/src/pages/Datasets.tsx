@@ -21,6 +21,8 @@ import {
   StateChip,
 } from "../components/common";
 import { useNotify } from "../components/notify";
+import { useQueue } from "../components/useQueue";
+import { XesSpectra } from "../components/XesSpectra";
 import { fixed, fmtTime } from "../format";
 import { useWho } from "../who";
 import { DatasetForm } from "./config/ConfigDatasets";
@@ -125,7 +127,101 @@ function AddDataset() {
   );
 }
 
+/** The dataset's summed XES: its state, what it waits for, and the spectra
+ * of the newest finished xes_reduce job. */
+function XesSection({ d }: { d: Dataset }) {
+  const { queue, error, dialog } = useQueue();
+  const x = d.xes;
+  if (!x) return null;
+  const missing = Object.entries(x.missing);
+  const { status } = x.state;
+  const target = `dataset:${d.name}`;
+  return (
+    <Box sx={{ mt: 2 }}>
+      <ErrorAlert error={error} />
+      <Box sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
+        <Typography variant="h3">XES</Typography>
+        {status === "unresolvable" && x.members.length && !x.complete ? (
+          <StateChip state="" label="xes reduce: waiting" />
+        ) : (
+          <StateChip state={status} label={`xes reduce: ${status}`} />
+        )}
+        <Muted>
+          {x.members.length} runs with Jungfrau data
+          {missing.length > 0 && ` · ${missing.length} without current spectra`}
+          {status !== "unresolvable" && x.state.detail && ` · ${x.state.detail}`}
+          {status === "unresolvable" && x.complete && ` · ${x.state.detail}`}
+        </Muted>
+        <Box sx={{ flexGrow: 1 }} />
+        {x.complete && status !== "unresolvable" && (
+          <Button
+            variant="outlined"
+            onClick={() =>
+              queue({
+                kind: "resubmit",
+                stage: "xes_reduce",
+                targets: [target],
+                force: status === "current",
+              })
+            }
+          >
+            {status === "current" ? "Rerun XES reduce" : "XES reduce now"}
+          </Button>
+        )}
+      </Box>
+      {missing.length > 0 && (
+        <details>
+          <summary>Runs without current spectra</summary>
+          <Box component="ul" sx={{ mt: 0.5 }}>
+            {missing.map(([run, why]) => (
+              <li key={run}>
+                <Link to={`/runs/${run}`}>{run}</Link>: {why}
+              </li>
+            ))}
+          </Box>
+        </details>
+      )}
+      {x.latest_done && (
+        <Box sx={{ mt: 1 }}>
+          <XesSpectra jobId={x.latest_done.id} />
+        </Box>
+      )}
+      {x.jobs.length > 0 && (
+        <details style={{ marginTop: 12 }}>
+          <summary>Recent XES reduce jobs</summary>
+          <Table>
+            <TableBody>
+              {x.jobs.map((j) => {
+                const runs = j.inputs.xes_jobs;
+                return (
+                  <TableRow key={j.id}>
+                    <TableCell>{j.id}</TableCell>
+                    <TableCell>
+                      <StateChip state={j.state} />
+                    </TableCell>
+                    <TableCell>{j.approach}</TableCell>
+                    <TableCell>{Array.isArray(runs) ? `${runs.length} runs` : ""}</TableCell>
+                    <TableCell>{fmtTime(j.created_at)}</TableCell>
+                    <TableCell>
+                      <Muted>{j.message ?? ""}</Muted>
+                    </TableCell>
+                    <TableCell>
+                      <LogLink jobId={j.id} />
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </details>
+      )}
+      {dialog}
+    </Box>
+  );
+}
+
 function DatasetCard({ d, onReduce }: { d: Dataset; onReduce: () => void }) {
+  const { queue, dialog } = useQueue();
   const missing = Object.entries(d.missing);
   return (
     <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
@@ -141,11 +237,26 @@ function DatasetCard({ d, onReduce }: { d: Dataset; onReduce: () => void }) {
         <ReduceChip d={d} />
         <Muted>{d.reduce.detail}</Muted>
         <Box sx={{ flexGrow: 1 }} />
-        {d.complete && (
-          <Button variant="outlined" onClick={onReduce}>
-            Reduce now
-          </Button>
-        )}
+        {d.complete &&
+          (d.reduce.status === "current" ? (
+            <Button
+              variant="outlined"
+              onClick={() =>
+                queue({
+                  kind: "resubmit",
+                  stage: "reduce",
+                  targets: [`dataset:${d.name}`],
+                  force: true,
+                })
+              }
+            >
+              Rerun reduce
+            </Button>
+          ) : (
+            <Button variant="outlined" onClick={onReduce}>
+              Reduce now
+            </Button>
+          ))}
       </Box>
       <Typography color="text.secondary" sx={{ my: 1 }}>
         Rule:{" "}
@@ -207,6 +318,8 @@ function DatasetCard({ d, onReduce }: { d: Dataset; onReduce: () => void }) {
           </Table>
         </details>
       )}
+      <XesSection d={d} />
+      {dialog}
     </Paper>
   );
 }

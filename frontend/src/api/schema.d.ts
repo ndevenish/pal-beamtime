@@ -2216,6 +2216,11 @@ export interface components {
        * @default false
        */
       force?: boolean;
+      /**
+       * Runs
+       * @description resubmit: runs (`1-5,8`, `156-`) to add as run:N targets
+       */
+      runs?: string | null;
       /** Stage */
       stage: string;
       /** Targets */

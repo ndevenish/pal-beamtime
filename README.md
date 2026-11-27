@@ -100,6 +100,39 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   them as detached processes and records `host:pid:start` as the job's
   backend id, so they keep running through a server restart, `pal tick` can
   start them too, and any pal process on that host follows them.
+- **XES (Jungfrau).** With `xes.enabled`, the files of detectors of
+  `kind: jungfrau` go through xes, the von Hamos spectra tool (README in its
+  own repository). Stage `xes` runs `xes process` on each run's Jungfrau file
+  as soon as that file is stable, without waiting for confirmation (it needs
+  no annotation), unless the run is marked. Stage `xes_reduce` runs
+  `xes process --combine` on each dataset's confirmed runs that have
+  Jungfrau data, once all of them have current spectra, and again as runs
+  join. The calibrated `xes.toml` comes from `xes.calibration`, a run-range
+  table like `geometry`; a calibration file that changes makes its runs'
+  spectra stale. A dataset whose runs span two calibrations isn't reduced
+  (xes sums detector images, which only line up within one): split it by
+  runs. `xes.program` is the binary; one under a cargo `target/` directory is
+  copied once per build, like quicken. The run page, the dataset card and the
+  job page plot the spectra (Kα and Kβ, energy below and wavelength above,
+  reference lines marked; drag to zoom, double-click to reset, "Each crystal"
+  overlays each analyser crystal, scaled).
+
+  ```yaml
+  detectors:
+    jungfrau: {raw_data: raw_data_jf, glob: "*/*_JF*.h5",
+               run_regex: '^(?P<run>\d+)/(?P=run)_JF[^/]*\.h5$',
+               kind: jungfrau, role: track}
+  xes:
+    enabled: true
+    program: ../scratch/nickd/xeswork/xes/target/release/xes
+    calibration:
+      157-: /pal/data/dls/ue_261126_SFX/proc/xes/xes156.toml
+  ```
+- **Rerunning.** The run page, the Runs page (Rerun, for the selected runs)
+  and the dataset card can queue a stage again even when its result is
+  current, e.g. after a new build of a program, which the input hash doesn't
+  see. The old job's directory is kept beside the new one, with an
+  `.attempt-<time>` suffix, and the old job points there.
 - **Approaches.** Each stage runs a named approach: a Jinja template for a bash
   script, plus parameters. Every job records an input hash (approach
   fingerprint, resolved parameters, input file identities, upstream job ids).
@@ -200,6 +233,7 @@ All can be switched off; processing never depends on them.
 
 | Part | Config | What it does |
 | --- | --- | --- |
+| XES | `xes.enabled` | Spectra from the Jungfrau for each run and each dataset (xes) |
 | Characterise | `characterise.enabled` | Screen every run with quicken (hit rate), and suggest the sample for runs with none from their cell |
 | Results files | `visit.hitfind_results` | Each integrate job writes `pia.json` / `index.json` (ssx-live's format) |
 | DCServer + Expeye API | `features.dcserver_api` | `/dcserver/...` and `/expeye/samples` so ssx-live reads runs, samples and results from pal, and its sample picker writes pal annotations |

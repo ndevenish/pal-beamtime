@@ -550,6 +550,10 @@ class TargetsBody(WhoBody):
         default=False,
         description="resubmit: also run again targets already done with these inputs",
     )
+    runs: str | None = Field(
+        default=None,
+        description="resubmit: runs (`1-5,8`, `156-`) to add as run:N targets",
+    )
 
 
 # Config models
@@ -1508,8 +1512,17 @@ def build_router(engine: Engine) -> APIRouter:
     def resubmit(body: TargetsBody, request: Request) -> Outcome:
         """Queue targets with their current inputs, unless already done or active."""
         check_stage(body.stage)
+        targets = list(body.targets or [])
+        if body.runs:
+            if body.stage not in ("characterise", "integrate", "xes"):
+                raise _invalid(f"{body.stage} targets aren't runs")
+            try:
+                seen = [r["run"] for r in engine.db.runs()]
+                targets += [f"run:{r}" for r in expand(body.runs, seen)]
+            except ValueError as e:
+                raise _invalid(str(e)) from e
         outcome = engine.scheduler.request(
-            body.stage, body.targets or [], who(request, body.who), force=body.force
+            body.stage, targets, who(request, body.who), force=body.force
         )
         engine.invalidate()
         return Outcome(stage=body.stage, outcome=outcome)

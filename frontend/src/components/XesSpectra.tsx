@@ -1,0 +1,339 @@
+import Box from "@mui/material/Box";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import Switch from "@mui/material/Switch";
+import Typography from "@mui/material/Typography";
+import useMediaQuery from "@mui/material/useMediaQuery";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import uPlot from "uplot";
+import "uplot/dist/uPlot.min.css";
+import { call, client, type Schemas } from "../api/client";
+import { Loaded, Muted } from "./common";
+
+type Line = Schemas["XesLineOut"];
+type Spectrum = Schemas["SpectrumOut"];
+
+const HC_EV_A = 12398.419843;
+const GREEK: Record<string, string> = { Ka: "Kα", Kb: "Kβ" };
+
+// Chart colours by role; canvas needs them resolved, so one set per scheme.
+// Crystals take the categorical slots in a fixed order.
+const COLORS = {
+  light: {
+    ink: "#191919",
+    muted: "#666666",
+    grid: "rgba(0,0,0,0.08)",
+    band: "rgba(25,25,25,0.14)",
+    reference: "#c4314b",
+    series: ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2"],
+  },
+  dark: {
+    ink: "#efefef",
+    muted: "#9c9c9c",
+    grid: "rgba(255,255,255,0.09)",
+    band: "rgba(239,239,239,0.16)",
+    reference: "#eb6263",
+    series: ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef"],
+  },
+};
+type Colors = (typeof COLORS)["light"];
+
+/** 1, 2 or 5 times a power of ten, near `raw`. */
+function niceStep(raw: number): number {
+  const p = 10 ** Math.floor(Math.log10(raw));
+  const f = raw / p;
+  return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p;
+}
+
+/** A crystal's spectrum on the merged energy grid (linear interpolation),
+ * scaled so its maximum matches the merged maximum, to compare shapes. */
+function onGrid(grid: number[], s: Spectrum, top: number): (number | null)[] {
+  const out: (number | null)[] = [];
+  // Crystal spectra are per pixel and may run either way in energy
+  const order = s.energy.map((_, i) => i).sort((a, b) => s.energy[a] - s.energy[b]);
+  const e = order.map((i) => s.energy[i]);
+  const v = order.map((i) => s.signal[i]);
+  let j = 0;
+  for (const x of grid) {
+    if (x < e[0] || x > e[e.length - 1]) {
+      out.push(null);
+      continue;
+    }
+    while (j < e.length - 2 && e[j + 1] < x) j++;
+    const t = e[j + 1] === e[j] ? 0 : (x - e[j]) / (e[j + 1] - e[j]);
+    out.push(v[j] + t * (v[j + 1] - v[j]));
+  }
+  const max = Math.max(...out.map((y) => y ?? -Infinity));
+  const k = max > 0 ? top / max : 1;
+  return out.map((y) => (y == null ? null : y * k));
+}
+
+function fmtEnergy(e: number | null): string {
+  return e == null ? "—" : `${e.toFixed(2)} eV · ${(HC_EV_A / e).toFixed(5)} Å`;
+}
+
+function fmtCount(v: number | null): string {
+  return v == null ? "—" : Math.abs(v) >= 1e4 ? v.toExponential(3) : v.toFixed(1);
+}
+
+function options(line: Line, width: number, c: Colors, crystals: boolean): uPlot.Options {
+  const m = line.merged;
+  const font = "12px system-ui, sans-serif";
+  const axis = {
+    stroke: c.muted,
+    font,
+    labelFont: font,
+    grid: { stroke: c.grid, width: 1 },
+    ticks: { stroke: c.grid, width: 1 },
+  };
+  return {
+    width,
+    height: 320,
+    cursor: { drag: { x: true, y: false }, points: { size: 7 } },
+    scales: { x: { time: false } },
+    legend: { live: true },
+    series: [
+      { label: "Energy", value: (_u, v) => fmtEnergy(v) },
+      {
+        label: `${line.element} ${GREEK[line.emission]} merged`,
+        stroke: c.ink,
+        width: 2,
+        value: (_u, v) => fmtCount(v),
+      },
+      ...(crystals
+        ? line.crystals.map((s, i) => ({
+            label: `${s.name} (scaled)`,
+            stroke: c.series[i % c.series.length],
+            width: 1,
+            spanGaps: false,
+            value: (_u: uPlot, v: number | null) => fmtCount(v),
+          }))
+        : []),
+    ],
+    axes: [
+      {
+        ...axis,
+        label: "Energy (eV)",
+        values: (_u, splits) => splits.map((v) => v.toFixed(0)),
+      },
+      { ...axis, label: "Photons", size: 64, values: (_u, s) => s.map(fmtCount) },
+      {
+        ...axis,
+        scale: "x",
+        side: 0,
+        label: "Wavelength (Å)",
+        grid: { show: false },
+        // Ticks at round wavelengths, placed on the energy scale
+        splits: (_u, _i, min, max) => {
+          const lo = HC_EV_A / max;
+          const hi = HC_EV_A / min;
+          const step = niceStep((hi - lo) / 6);
+          const out = [];
+          for (let w = Math.ceil(lo / step) * step; w <= hi; w += step) out.push(HC_EV_A / w);
+          return out;
+        },
+        values: (_u, splits) => {
+          if (splits.length < 2) return splits.map((e) => (HC_EV_A / e).toFixed(4));
+          const step = Math.abs(HC_EV_A / splits[0] - HC_EV_A / splits[1]);
+          const digits = Math.max(0, Math.ceil(-Math.log10(step) + 0.01));
+          return splits.map((e) => (HC_EV_A / e).toFixed(digits));
+        },
+      },
+    ],
+    hooks: {
+      // Error band under the merged line, before the series are drawn
+      drawAxes: [
+        (u) => {
+          const ctx = u.ctx;
+          const n = m.energy.length;
+          if (!n) return;
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height);
+          ctx.clip();
+          ctx.beginPath();
+          for (let i = 0; i < n; i++) {
+            const x = u.valToPos(m.energy[i], "x", true);
+            const y = u.valToPos(m.signal[i] + m.error[i], "y", true);
+            if (i) ctx.lineTo(x, y);
+            else ctx.moveTo(x, y);
+          }
+          for (let i = n - 1; i >= 0; i--) {
+            ctx.lineTo(
+              u.valToPos(m.energy[i], "x", true),
+              u.valToPos(m.signal[i] - m.error[i], "y", true),
+            );
+          }
+          ctx.closePath();
+          ctx.fillStyle = c.band;
+          ctx.fill();
+          ctx.restore();
+        },
+      ],
+      // Reference lines, labelled with energy and wavelength
+      draw: [
+        (u) => {
+          const ctx = u.ctx;
+          const { left, top, width: w, height: h } = u.bbox;
+          const px = devicePixelRatio;
+          const min = u.scales.x.min ?? 0;
+          const max = u.scales.x.max ?? 0;
+          const shown = line.reference
+            .filter((r) => r.energy_ev >= min && r.energy_ev <= max)
+            .sort((a, b) => a.energy_ev - b.energy_ev);
+          ctx.save();
+          ctx.font = `${11 * px}px system-ui, sans-serif`;
+          const rowEnds: number[] = [];
+          for (const r of shown) {
+            const x = u.valToPos(r.energy_ev, "x", true);
+            ctx.strokeStyle = c.reference;
+            ctx.lineWidth = px;
+            ctx.setLineDash([5 * px, 4 * px]);
+            ctx.beginPath();
+            ctx.moveTo(x, top);
+            ctx.lineTo(x, top + h);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            // Two-line label; a lower row when it would overlap the last one
+            const texts = [
+              r.label,
+              `${r.energy_ev.toFixed(2)} eV`,
+              `${r.wavelength_a.toFixed(4)} Å`,
+            ];
+            const tw = Math.max(...texts.map((t) => ctx.measureText(t).width));
+            const right = x + 4 * px + tw > left + w;
+            const x0 = right ? x - 4 * px - tw : x + 4 * px;
+            let row = rowEnds.findIndex((end) => end < Math.min(x0, x));
+            if (row < 0) row = rowEnds.length;
+            rowEnds[row] = Math.max(x0 + tw, x);
+            const y0 = top + (6 + row * 44) * px;
+            ctx.fillStyle = c.ink;
+            ctx.textBaseline = "top";
+            texts.forEach((t, k) => {
+              if (k === 1) ctx.fillStyle = c.muted;
+              ctx.fillText(t, x0, y0 + k * 13 * px);
+            });
+          }
+          ctx.restore();
+        },
+      ],
+    },
+  };
+}
+
+function LinePlot({ line, crystals }: { line: Line; crystals: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  const dark = useMediaQuery("(prefers-color-scheme: dark)");
+  const data = useMemo(() => {
+    const m = line.merged;
+    const top = Math.max(...m.signal);
+    return [
+      m.energy,
+      m.signal,
+      ...(crystals ? line.crystals.map((s) => onGrid(m.energy, s, top)) : []),
+    ] as uPlot.AlignedData;
+  }, [line, crystals]);
+
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const plot = new uPlot(
+      options(line, el.clientWidth || 600, dark ? COLORS.dark : COLORS.light, crystals),
+      data,
+      el,
+    );
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth && el.clientWidth !== plot.width)
+        plot.setSize({ width: el.clientWidth, height: 320 });
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      plot.destroy();
+    };
+  }, [line, data, dark, crystals]);
+
+  return (
+    <Box
+      ref={box}
+      sx={{
+        width: "100%",
+        minWidth: 0,
+        "& .u-legend": { textAlign: "left", fontSize: 12, color: "text.primary" },
+        "& .u-legend .u-series th": { fontWeight: 400 },
+        "& .u-select": { background: dark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.07)" },
+      }}
+    />
+  );
+}
+
+function statsLine(stats: Record<string, unknown>): string {
+  const parts = [];
+  if (typeof stats.runs_read === "number" && stats.runs_read > 1)
+    parts.push(`${stats.runs_read} runs`);
+  if (typeof stats.frames === "number") parts.push(`${stats.frames.toLocaleString()} frames`);
+  if (typeof stats.y_offset === "number")
+    parts.push(`y offset ${stats.y_offset > 0 ? "+" : ""}${stats.y_offset} rows`);
+  if (typeof stats.xes_version === "string") parts.push(stats.xes_version);
+  return parts.join(" · ");
+}
+
+/** A finished xes or xes_reduce job's spectra, a plot per emission line.
+ * Drag to zoom in energy, double-click to zoom out; click a legend entry to
+ * hide its series. */
+export function XesSpectra({ jobId }: { jobId: number }) {
+  const [crystals, setCrystals] = useState(false);
+  const query = useQuery({
+    queryKey: ["spectra", jobId],
+    queryFn: () =>
+      call(client.GET("/api/jobs/{job_id}/spectra", { params: { path: { job_id: jobId } } })),
+    // A job's spectra don't change once it is done
+    staleTime: Infinity,
+  });
+  return (
+    <Loaded query={query}>
+      {(s) =>
+        s.lines.length ? (
+          <>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
+              <Muted>
+                Job {s.job_id}
+                {s.label && ` · ${s.label}`} · {statsLine(s.stats)} · drag to zoom, double-click to
+                reset
+              </Muted>
+              <FormControlLabel
+                control={
+                  <Switch
+                    size="small"
+                    checked={crystals}
+                    onChange={(e) => setCrystals(e.target.checked)}
+                  />
+                }
+                label={<Typography variant="body2">Each crystal</Typography>}
+              />
+            </Box>
+            <Box
+              sx={{
+                display: "grid",
+                gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" },
+                gap: 2,
+                mt: 1,
+              }}
+            >
+              {s.lines.map((line) => (
+                <Box key={line.tag} sx={{ minWidth: 0 }}>
+                  <Typography variant="h3" sx={{ mb: 0.5 }}>
+                    {line.element} {GREEK[line.emission]}
+                  </Typography>
+                  <LinePlot line={line} crystals={crystals} />
+                </Box>
+              ))}
+            </Box>
+          </>
+        ) : (
+          <Muted>Job {s.job_id} has no spectra.</Muted>
+        )
+      }
+    </Loaded>
+  );
+}

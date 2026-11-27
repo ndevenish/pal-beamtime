@@ -23,6 +23,7 @@ import { JobTable } from "../components/JobTable";
 import { SuggestionChip } from "../components/Suggestion";
 import { TagChips } from "../components/TagsInput";
 import { useQueue } from "../components/useQueue";
+import { XesSpectra } from "../components/XesSpectra";
 import { fmtTime } from "../format";
 import { useWho } from "../who";
 
@@ -88,10 +89,17 @@ export default function RunDetail() {
                   <Button
                     variant="outlined"
                     onClick={() =>
-                      queue({ kind: "resubmit", stage: "integrate", targets: [target] })
+                      queue({
+                        kind: "resubmit",
+                        stage: "integrate",
+                        targets: [target],
+                        force: d.integrate.status === "current",
+                      })
                     }
                   >
-                    Queue integrate with current inputs
+                    {d.integrate.status === "current"
+                      ? "Rerun integrate"
+                      : "Queue integrate with current inputs"}
                   </Button>
                 )}
                 {d.has_images && (
@@ -130,10 +138,15 @@ export default function RunDetail() {
                     <Button
                       variant="outlined"
                       onClick={() =>
-                        queue({ kind: "resubmit", stage: "characterise", targets: [target] })
+                        queue({
+                          kind: "resubmit",
+                          stage: "characterise",
+                          targets: [target],
+                          force: latestChar?.state === "done",
+                        })
                       }
                     >
-                      Queue characterise
+                      {latestChar?.state === "done" ? "Rerun characterise" : "Queue characterise"}
                     </Button>
                   )}
                 </Box>
@@ -145,6 +158,43 @@ export default function RunDetail() {
                   </Typography>
                 )}
                 <JobTable jobs={d.characterise_jobs} />
+              </>
+            )}
+
+            {d.xes && (
+              <>
+                <SectionTitle>XES</SectionTitle>
+                <Box
+                  sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap", mb: 1 }}
+                >
+                  <StateChip state={d.xes.state.status} label={`xes: ${d.xes.state.status}`} />
+                  <Muted>{d.xes.problems.join("; ") || d.xes.state.detail}</Muted>
+                  {d.xes.problems.length === 0 && (
+                    <Button
+                      variant="outlined"
+                      onClick={() =>
+                        queue({
+                          kind: "resubmit",
+                          stage: "xes",
+                          targets: [target],
+                          force: d.xes!.state.status === "current",
+                        })
+                      }
+                    >
+                      {d.xes.state.status === "current" ? "Rerun XES" : "Queue XES"}
+                    </Button>
+                  )}
+                </Box>
+                {d.xes.latest_done ? (
+                  <Paper variant="outlined" sx={{ p: 2, mb: 1 }}>
+                    <XesSpectra jobId={d.xes.latest_done.id} />
+                  </Paper>
+                ) : (
+                  <Typography sx={{ mb: 1 }}>
+                    <Muted>No spectra yet.</Muted>
+                  </Typography>
+                )}
+                <JobTable jobs={d.xes.jobs} />
               </>
             )}
 
