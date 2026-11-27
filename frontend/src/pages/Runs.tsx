@@ -425,6 +425,8 @@ export default function Runs() {
     notify(message);
     queryClient.invalidateQueries();
   };
+  // "-" in the Chip field removes the runs' chip, as "-tag" removes a tag
+  const removeChip = fields.chip.trim() === "-";
   const annotate = useMutation({
     mutationFn: () =>
       call(
@@ -432,8 +434,11 @@ export default function Runs() {
           body: {
             runs: runsText,
             sample: fields.sample === NO_SAMPLE ? null : fields.sample || null,
-            clear: fields.sample === NO_SAMPLE ? ["sample"] : [],
-            chip: fields.chip || null,
+            clear: [
+              ...(fields.sample === NO_SAMPLE ? (["sample"] as const) : []),
+              ...(removeChip ? (["chip"] as const) : []),
+            ],
+            chip: removeChip ? null : fields.chip || null,
             notes: fields.notes || null,
             add_tags: tags.filter((t) => !isRemoval(t)),
             remove_tags: tags.filter(isRemoval).map(bare),
@@ -526,6 +531,7 @@ export default function Runs() {
           label="Chip"
           value={fields.chip}
           onChange={set("chip")}
+          helperText="- to remove"
           sx={{ flex: "0 1 100px", minWidth: 70 }}
         />
         <TagsInput
@@ -619,7 +625,7 @@ export default function Runs() {
             />
           }
           label={
-            <Tooltip title="Show consecutive runs with the same sample, chip, tags and state as one row. Sorting by a column shows every run.">
+            <Tooltip title="Show consecutive runs on the same chip as one row, and runs with no chip when their sample, tags and state match. Sorting by a column shows every run.">
               <span>Fold runs</span>
             </Tooltip>
           }
