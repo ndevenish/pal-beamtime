@@ -9,7 +9,8 @@ Automatic rules (anything else needs a person):
   - downstream: a current reduce product, unless the downstream approach
     changed since its last job.
 Jobs are created `queued`, and submitted only while fewer than
-`backend.max_in_flight` are active. The server starts making each run's .nxs
+`backend.max_in_flight` are active, and characterise jobs only while fewer
+than `characterise.max_per_group` from the same group of runs (fold.py) are. The server starts making each run's .nxs
 once the run is ready; a job that reads it waits, queued, until it exists
 (see nexus.py).
 """
@@ -24,6 +25,7 @@ from typing import Literal, Protocol
 from . import nexus
 from .config import Config
 from .db import ACTIVE_STATES, Database, read_started
+from .fold import fold_groups
 from .jobs import (
     Backend,
     collect_results,
@@ -248,9 +250,16 @@ class Scheduler:
         if slots <= 0:
             return 0
         submitted = 0
-        for job in sorted(self.db.jobs(states=("queued",)), key=lambda j: j["id"]):
+        queued = sorted(self.db.jobs(states=("queued",)), key=lambda j: j["id"])
+        group_room = self._characterise_group_room(queued)
+        for job in queued:
             if submitted >= slots:
                 break
+            group = None
+            if group_room is not None and job["stage"] == "characterise":
+                group = group_room[0].get(_target_run(job))
+                if group is not None and group_room[1].get(group, group_room[2]) <= 0:
+                    continue
             if job["stage"] == "characterise" and job["requested_by"] == "auto":
                 run = self.db.run(int(job["target"].partition(":")[2])) or {}
                 if run.get("sample"):
@@ -304,7 +313,27 @@ class Scheduler:
                 submitted_at=time.time(),
             )
             submitted += 1
+            if group_room is not None and group is not None:
+                room = group_room[1]
+                room[group] = room.get(group, group_room[2]) - 1
         return submitted
+
+    def _characterise_group_room(
+        self, queued: list[dict]
+    ) -> tuple[dict[int, int], dict[int, int], int] | None:
+        """For `characterise.max_per_group`: each run's group, how many more
+        characterise jobs each group with active ones may have, and the limit
+        (for groups with none). None when there's no limit or nothing to limit."""
+        limit = self.config.characterise.max_per_group
+        if limit is None or not any(j["stage"] == "characterise" for j in queued):
+            return None
+        groups = fold_groups(self.db.runs(), self.db.detector_counts())
+        room: dict[int, int] = {}
+        for job in self.db.jobs(stage="characterise", states=ACTIVE_STATES):
+            group = groups.get(_target_run(job))
+            if job["state"] != "queued" and group is not None:
+                room[group] = room.get(group, limit) - 1
+        return groups, room, limit
 
     def prepare_nexus(self) -> int:
         """In the background only: start making the .nxs of each ready run
@@ -422,3 +451,7 @@ class Scheduler:
 
     def reduce_now(self, dataset: str, who: str | None) -> dict[str, str]:
         return self.request("reduce", [dataset_target(dataset)], who)
+
+
+def _target_run(job: dict) -> int:
+    return int(job["target"].partition(":")[2])

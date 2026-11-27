@@ -379,6 +379,16 @@ class Database:
             ).fetchone()
             return _decode(row, ("tags",))
 
+    def detector_counts(self) -> dict[int, dict[str, int]]:
+        """How many files each run has from each detector."""
+        out: dict[int, dict[str, int]] = {}
+        with self.connect() as conn:
+            for run, detector, n in conn.execute(
+                "SELECT run, detector, COUNT(*) FROM files GROUP BY run, detector"
+            ):
+                out.setdefault(run, {})[detector] = n
+        return out
+
     def max_run(self) -> int | None:
         with self.connect() as conn:
             row = conn.execute("SELECT MAX(run) FROM runs").fetchone()

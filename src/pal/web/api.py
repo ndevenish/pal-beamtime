@@ -918,10 +918,7 @@ def build_router(engine: Engine) -> APIRouter:
     def runs() -> list[RunSummary]:
         """Every run seen, newest first, with its latest integrate job."""
         latest = engine.db.latest_jobs("integrate")
-        counts: dict[int, dict[str, int]] = {}
-        for f in engine.db.files():
-            per_run = counts.setdefault(f["run"], {})
-            per_run[f["detector"]] = per_run.get(f["detector"], 0) + 1
+        counts = engine.db.detector_counts()
         return [
             RunSummary.model_validate(
                 {

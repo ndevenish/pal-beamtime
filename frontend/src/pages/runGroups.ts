@@ -1,4 +1,8 @@
-/** Folding consecutive runs that look alike into one row of the Runs table. */
+/**
+ * Folding consecutive runs that look alike into one row of the Runs table.
+ * src/pal/fold.py mirrors this for the server (characterise.max_per_group):
+ * keep the two in step.
+ */
 
 /**
  * What a run must share with its neighbours to fold with them: its chip, if it

@@ -14,6 +14,7 @@ from pydantic import (
     ConfigDict,
     Field,
     SecretStr,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -267,12 +268,17 @@ class CharacteriseConfig(Strict):
     # ...unless the runner-up indexes at least this fraction of the best's rate,
     # which flags the run as possibly mixed instead
     mixed_ratio: float = 0.25
+    # At most this many characterise jobs submitted or running at once from
+    # one group of runs (a folded block on the Runs page: consecutive runs
+    # with the same chip, or alike in everything else); the rest wait
+    # queued. null for no limit beyond backend.max_in_flight.
+    max_per_group: int | None = 2
 
-    @field_validator("max_images")
+    @field_validator("max_images", "max_per_group")
     @classmethod
-    def _positive(cls, value: int) -> int:
-        if value < 1:
-            raise ValueError("max_images must be at least 1")
+    def _positive(cls, value: int | None, info: ValidationInfo) -> int | None:
+        if value is not None and value < 1:
+            raise ValueError(f"{info.field_name} must be at least 1")
         return value
 
 

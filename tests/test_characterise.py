@@ -1,5 +1,6 @@
 import importlib.util
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import FakeBackend
@@ -7,6 +8,7 @@ from fastapi.testclient import TestClient
 from test_scheduler import run_until_idle, setup
 
 from pal.config import Config
+from pal.fold import fold_groups
 from pal.jobs import render_script
 from pal.pipeline import plan_characterise, plan_integrate, suggest_sample
 from pal.web.app import create_app
@@ -215,3 +217,54 @@ def test_evenly_spaced():
     assert tool.evenly_spaced(10, 3) == [0, 3, 6]
     picks = tool.evenly_spaced(20000, 1000)
     assert len(picks) == 1000 and picks[0] == 0 and picks[-1] == 19980
+
+
+def test_max_per_group(factory, db, clock):
+    config, scheduler, backend = setup(
+        factory,
+        db,
+        clock,
+        [1, 2, 3, 4, 10, 11, 12],
+        updates={"characterise": {"enabled": True, "max_per_group": 2}},
+    )
+    db.annotate([12], {"chip": "B"})  # a group of its own
+    scheduler.auto_create()
+    scheduler.submit_queued()
+    # Two from 1-4, two from 10-11, and 12; a gap always starts a group
+    assert [j["target"] for j in backend.submitted] == [
+        "run:1",
+        "run:2",
+        "run:10",
+        "run:11",
+        "run:12",
+    ]
+    scheduler.submit_queued()
+    assert len(backend.submitted) == 5  # 1-4 still full
+    run_until_idle(scheduler)
+    assert len(backend.submitted) == 7
+
+
+def test_max_per_group_null_is_no_limit(factory, db, clock):
+    config, scheduler, backend = setup(
+        factory,
+        db,
+        clock,
+        [1, 2, 3, 4],
+        updates={"characterise": {"enabled": True, "max_per_group": None}},
+    )
+    scheduler.auto_create()
+    assert scheduler.submit_queued() == 4
+
+
+def test_fold_groups_match_the_runs_page():
+    runs: list[dict[str, Any]] = [
+        {"run": 1, "ready_at": 1.0, "tags": ["a", "b"]},
+        {"run": 2, "ready_at": 1.0, "tags": ["b", "a"]},
+        {"run": 3, "ready_at": 1.0, "chip": "X", "sample": "cld"},
+        {"run": 4, "ready_at": 1.0, "chip": "X"},  # chip alone decides
+        {"run": 6, "ready_at": 1.0, "chip": "X"},  # after a gap
+        {"run": 7, "ready_at": 1.0},
+        {"run": 8, "ready_at": None},
+    ]
+    detectors = {r["run"]: {"rayonix": 1} for r in runs}
+    assert fold_groups(runs, detectors) == {1: 1, 2: 1, 3: 3, 4: 3, 6: 6, 7: 7, 8: 8}
