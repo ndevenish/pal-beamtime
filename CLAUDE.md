@@ -7,6 +7,7 @@ pal-beamtime tracks and processes serial crystallography runs at PAL-XFEL: it wa
 ## Commands
 
 ```sh
+git submodule update --init               # frontend/lib/diffrant (image viewer)
 uv sync                                   # add --extra rabbitmq for live ssx-live updates
 (cd frontend && npm ci && npm run build)  # web UI into src/pal/web/dist/ (gitignored)
 uv run pytest                             # all tests (DIALS e2e test skips without env vars)
@@ -53,7 +54,7 @@ Python code is in `src/pal/`, the web UI in `frontend/`. One process (`pal serve
 
 **Config editing from the UI** (`config_edit.py`, `web/api.py`): the YAML file stays the source of truth. Each edit is a function on the ruamel round-trip document (comments preserved), previewed with a diff and its effect (what goes stale, which runs it blocks), and refused on save if the file changed since the preview. Over the API each edit is a `.../preview` endpoint returning the new text, diff, impact and base hash, then a shared `/api/config/commit` (409 if the file changed). Saves are atomic, back up to `.pal-config-history/`, and optionally git-commit. Samples/approaches in use can't be renamed or deleted; space group/unit cell consistency is checked with gemmi (`crystal.py`).
 
-**Image viewer**: `images.py` reads single frames from a run's raw Rayonix h5 (no .nxs) with the geometry `rayonix2nxs` would write (`PALRayonixRun.pixel_size`/`stored_beam_centre`, shared with it) plus `nexus.distance`; `/api/runs/{run}/images[/{frame}[/metadata]]` serves them in diffrant's format (raw LE u16, gzip level 1; frames from 1). The frontend's `ImageViewer` page wraps diffrant's `SeriesViewer`, outside the Layout so it fills the window. diffrant is a git dependency in `frontend/package.json` pinned to a commit (built by its `prepare` script); bump the commit to pick up changes.
+**Image viewer**: `images.py` reads single frames from a run's raw Rayonix h5 (no .nxs) with the geometry `rayonix2nxs` would write (`PALRayonixRun.pixel_size`/`stored_beam_centre`, shared with it) plus `nexus.distance`; `/api/runs/{run}/images[/{frame}[/metadata]]` serves them in diffrant's format (raw LE u16, gzip level 1; frames from 1). The frontend's `ImageViewer` page wraps diffrant's `SeriesViewer`, outside the Layout so it fills the window. diffrant is the git submodule `frontend/lib/diffrant`, a `file:` dependency in `package.json` (so npm installs its dependencies); Vite (alias) and tsc (`paths`) resolve `diffrant` to its `src/diffrant/index.ts`, as ssx-live does, so its `dist/` is never used and its components import their own CSS. eslint and prettier skip `lib/`. To pick up or make diffrant changes, commit in the submodule and commit the new gitlink here.
 
 **Optional ssx-live integration**, which processing never depends on: `dcserver.py` is a DCServer/Expeye-compatible API whose field names must match the DCServer wire format exactly (ssx-live has contract tests against `pal fixtures` output); `publish.py` sends RabbitMQ notifications in zocalo format; integrate jobs can write `pia.json`/`index.json` results files.
 

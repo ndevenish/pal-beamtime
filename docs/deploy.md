@@ -30,15 +30,16 @@ also read, because NeXus generation runs `software.pal_python -m pal.rayonix2nxs
 inside jobs:
 
 ```sh
-git clone <repo> /pal/data/orville/SOFTWARE/pal-beamtime
+git clone --recurse-submodules <repo> /pal/data/orville/SOFTWARE/pal-beamtime
 cd /pal/data/orville/SOFTWARE/pal-beamtime && uv sync --extra rabbitmq
 cd frontend && npm ci && npm run build      # the web UI, into src/pal/web/dist/
 ```
 
 The web UI needs Node 20+ and npm registry access to build (both checked on
-the analysis machine, 2026-11), and GitHub access: the image viewer, diffrant,
-is a git dependency that npm fetches and builds. Rebuild after each `git pull` that touches
-`frontend/`; the server picks up a new build without a restart. If a build
+the analysis machine, 2026-11). The image viewer, diffrant, is a git
+submodule (`frontend/lib/diffrant`), so cloning needs GitHub access; without
+it, copy the submodule's files across. After each `git pull`, run
+`git submodule update --init` too, and rebuild if either touched `frontend/`; the server picks up a new build without a restart. If a build
 isn't possible on site, build it elsewhere and copy `src/pal/web/dist/` across:
 nothing at runtime needs Node.
 

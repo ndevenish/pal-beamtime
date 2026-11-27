@@ -9,6 +9,7 @@ every run; optionally it also feeds [ssx-live](../ssx-live).
 ## Quick start
 
 ```sh
+git submodule update --init               # diffrant, the image viewer (frontend/lib/diffrant)
 uv sync                                   # add --extra rabbitmq for ssx-live live updates
 (cd frontend && npm ci && npm run build)  # the web UI; needs Node 20+
 uv run pal demo /tmp/paldemo              # synthetic visit + config

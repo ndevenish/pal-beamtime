@@ -1,4 +1,5 @@
 import { execSync } from "node:child_process";
+import { resolve } from "node:path";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 
@@ -29,6 +30,16 @@ function buildId(): Plugin {
 // The build goes inside the Python package, where `pal serve` finds it.
 export default defineConfig({
   plugins: [react(), buildId()],
+  // diffrant is the lib/diffrant submodule, compiled from source (its
+  // components import their own CSS), so its dist/ never needs rebuilding.
+  resolve: {
+    alias: [
+      {
+        find: /^diffrant$/,
+        replacement: resolve(import.meta.dirname, "lib/diffrant/src/diffrant/index.ts"),
+      },
+    ],
+  },
   build: {
     outDir: "../src/pal/web/dist",
     emptyOutDir: true,
