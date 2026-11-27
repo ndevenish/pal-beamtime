@@ -7,7 +7,13 @@ from conftest import FakeBackend
 from fastapi.testclient import TestClient
 
 from pal.jobs import render_script
-from pal.pipeline import Unresolvable, plan_xes, plan_xes_reduce, target_state
+from pal.pipeline import (
+    Unresolvable,
+    plan_xes,
+    plan_xes_reduce,
+    target_state,
+    xes_dataset_status,
+)
 from pal.scheduler import Scheduler
 from pal.watcher import Watcher
 from pal.web.app import create_app
@@ -114,7 +120,11 @@ def test_dataset_reduces_once_every_member_has_spectra(factory, db, clock):
     assert job["state"] == "done"
     context = job["inputs"]["context"]
     assert context["combine"] is True and context["members"] == [1, 2]
-    assert len(context["files"]) == 2
+    # The sums the runs' xes jobs saved, not the raw Jungfrau files
+    xes_jobs = {j["target"]: j for j in db.jobs(stage="xes", states=("done",))}
+    assert context["files"] == [
+        f"{xes_jobs[f'run:{r}']['workdir']}/spectra/run_{r:07d}_sum.h5" for r in (1, 2)
+    ]
     assert job["stats"]["label"] == "0000001-0000002_2runs"
     assert job["stats"]["runs_read"] == 2
 
@@ -125,6 +135,23 @@ def test_dataset_reduces_once_every_member_has_spectra(factory, db, clock):
     reduces = db.jobs(stage="xes_reduce")
     assert len(reduces) == 2
     assert reduces[0]["inputs"]["context"]["members"] == [1, 2, 3]
+
+
+def test_xes_result_without_a_sum_needs_rerunning(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1, 2])
+    run_until_idle(scheduler)  # xes needs no confirmation
+    old = next(j for j in db.jobs(stage="xes") if j["target"] == "run:1")
+    (Path(old["workdir"]) / "spectra" / "run_0000001_sum.h5").unlink()
+    db.annotate([1, 2], {"sample": "cld", "tags": ["A"]})
+    db.confirm([1, 2], "test")
+    run_until_idle(scheduler)
+    assert db.jobs(stage="xes_reduce") == []
+    status = xes_dataset_status(config, db, "cld_a")
+    assert "rerun xes" in status.missing[1] and 2 not in status.missing
+
+    scheduler.request("xes", ["run:1"], "test", force=True)
+    run_until_idle(scheduler)
+    assert [j["state"] for j in db.jobs(stage="xes_reduce")] == ["done"]
 
 
 def test_dataset_spanning_calibrations_is_refused(factory, db, clock):

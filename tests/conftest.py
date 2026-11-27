@@ -161,10 +161,12 @@ def write_xes_outputs(workdir: Path) -> None:
     """What `xes process` writes: a merged Fe Kα spectrum, peaking at Kα1, and
     one crystal's (with an uncalibrated-looking row, which is skipped)."""
     context = json.loads((workdir / "job.json").read_text())["context"]
-    runs = [Path(f).name.split("_")[0] for f in context["files"]]
+    runs = [Path(f).name.removeprefix("run_").split("_")[0] for f in context["files"]]
     label = runs[0] if len(runs) == 1 else f"{runs[0]}-{runs[-1]}_{len(runs)}runs"
     out = workdir / "spectra"
     out.mkdir()
+    if not context["combine"]:
+        (out / f"run_{label}_sum.h5").write_bytes(b"sum")
     rows = ["energy_ev,wavelength_a,signal_photons,error,n_rois"]
     for i in range(5):
         e = 6402.84 + 0.5 * i

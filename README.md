@@ -107,10 +107,14 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   `kind: jungfrau` go through xes, the von Hamos spectra tool (README in its
   own repository). Stage `xes` runs `xes process` on each run's Jungfrau file
   as soon as that file is stable, without waiting for confirmation (it needs
-  no annotation), unless the run is marked. Stage `xes_reduce` runs
-  `xes process --combine` on each dataset's confirmed runs that have
-  Jungfrau data, once all of them have current spectra, and again as runs
-  join. The calibrated `xes.toml` comes from `xes.calibration`, a run-range
+  no annotation), unless the run is marked; xes also saves the run's
+  detector sum (`spectra/run_<label>_sum.h5`, a few MB). Stage `xes_reduce`
+  runs `xes process --combine` on those sums for each dataset's confirmed
+  runs that have Jungfrau data, once all of them have current spectra, and
+  again as runs join: the same result as rereading the raw frames, without
+  the tens of GB. A run whose spectra were made by an xes from before it
+  saved sums holds the dataset back until xes is rerun for it (Rerun XES on
+  the run page, or Rerun → XES on the Runs page for a range). The calibrated `xes.toml` comes from `xes.calibration`, a run-range
   table like `geometry`; a calibration file that changes makes its runs'
   spectra stale. A dataset whose runs span two calibrations isn't reduced
   (xes sums detector images, which only line up within one): split it by

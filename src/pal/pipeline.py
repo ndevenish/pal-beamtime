@@ -743,6 +743,15 @@ class XesDatasetStatus:
     complete: bool
     missing: dict[int, str]
     jobs: dict[int, dict]
+    sums: dict[int, Path]  # each run's saved detector sum, from its xes job
+
+
+def xes_sum(job: dict) -> Path | None:
+    """The detector sum an xes job saved (`spectra/run_<label>_sum.h5`),
+    which xes_reduce combines instead of rereading the raw frames. xes
+    builds from before it saved sums didn't write one."""
+    sums = sorted((Path(job["workdir"]) / "spectra").glob("run_*_sum.h5"))
+    return sums[0] if len(sums) == 1 else None
 
 
 def frozen_xes(db: Database, run: int) -> dict | None:
@@ -753,41 +762,54 @@ def frozen_xes(db: Database, run: int) -> dict | None:
 def xes_dataset_status(config: Config, db: Database, name: str) -> XesDatasetStatus:
     """Like dataset_status, for XES: the dataset's runs with a Jungfrau file
     (others have no XES to add), each needing a current xes result. A frozen
-    run uses its newest finished one."""
+    run uses its newest finished one. That result has to include the saved
+    detector sum (xes_sum)."""
     rule = config.datasets[name]
     frozen = {r["run"] for r in db.runs() if r.get("mark") == FROZEN}
     members: list[int] = []
     missing: dict[int, str] = {}
     jobs: dict[int, dict] = {}
+    sums: dict[int, Path] = {}
     for run in dataset_members(config, db, rule):
         if not jungfrau_files(config, db, run):
             continue
         members.append(run)
+        job: dict | None
         if run in frozen:
-            if job := frozen_xes(db, run):
-                jobs[run] = job
-            else:
+            job = frozen_xes(db, run)
+            if job is None:
                 missing[run] = "frozen with no XES result"
-            continue
-        try:
-            plan = plan_xes(config, db, run)
-        except Unresolvable as e:
-            missing[run] = str(e)
-            continue
-        job = db.job_for_hash("xes", plan.target, plan.input_hash)
-        if job is None:
-            missing[run] = "no XES result with current inputs"
-        elif job["state"] != "done":
-            missing[run] = f"xes {job['state']}"
+                continue
         else:
-            jobs[run] = job
+            try:
+                plan = plan_xes(config, db, run)
+            except Unresolvable as e:
+                missing[run] = str(e)
+                continue
+            job = db.job_for_hash("xes", plan.target, plan.input_hash)
+            if job is None:
+                missing[run] = "no XES result with current inputs"
+                continue
+            if job["state"] != "done":
+                missing[run] = f"xes {job['state']}"
+                continue
+        path = xes_sum(job)
+        if path is None:
+            missing[run] = (
+                f"xes job {job['id']} saved no detector sum (an older xes): "
+                "rerun xes for this run"
+            )
+            continue
+        jobs[run] = job
+        sums[run] = path
     complete = bool(members) and not missing
-    return XesDatasetStatus(name, members, complete, missing, jobs)
+    return XesDatasetStatus(name, members, complete, missing, jobs, sums)
 
 
 def plan_xes_reduce(config: Config, db: Database, name: str) -> Plan:
-    """A dataset's summed spectra, from the Jungfrau files of the runs whose
-    xes results it waits for. One calibration has to cover them all: xes
+    """A dataset's summed spectra, from the detector sums its runs' xes jobs
+    saved (xes_sum; the same result as rereading their Jungfrau files, at a
+    fraction of the reading). One calibration has to cover them all: xes
     sums detector images, which only line up between runs of one."""
     status = xes_dataset_status(config, db, name)
     if not status.members:
@@ -804,7 +826,7 @@ def plan_xes_reduce(config: Config, db: Database, name: str) -> Plan:
             [f"runs span {len(calibrations)} xes calibrations; split the dataset"]
         )
     calibration = calibrations[0]
-    files = [f for c in contexts for f in c.get("files") or []]
+    files = [str(status.sums[r]) for r in status.members]
     approach_name, approach = config.approach("xes_reduce")
     context = {
         "dataset": name,

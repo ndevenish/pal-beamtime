@@ -221,10 +221,11 @@ fi
 """
 
 # xes (the von Hamos XES tool) on a run's Jungfrau file, or with --combine on
-# every file of a dataset, which sums the images before extracting spectra.
-# The calibration is copied in, so the job records what it used. xes writes
-# into spectra/: run_<label>_<El><Ka|Kb>.csv (merged), run_<label>_<roi>.csv
-# (per crystal) and PNGs; pal reads the CSVs (jobs.xes_stats). It uses every
+# the detector sums a dataset's xes jobs saved (run_<label>_sum.h5), which it
+# adds before extracting spectra. The calibration is copied in, so the job
+# records what it used. xes writes into spectra/: run_<label>_<El><Ka|Kb>.csv
+# (merged), run_<label>_<roi>.csv (per crystal) and PNGs, and for a single
+# run run_<label>_sum.h5; pal reads the CSVs (jobs.xes_stats). It uses every
 # core it sees (rayon), so it is held to the batch allocation.
 XES_PROCESS = r"""
 {%- if params.get("nproc") %}
