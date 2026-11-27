@@ -8,6 +8,7 @@ export interface Foldable {
   tags: string[];
   confirmed_at?: number | null;
   bad: boolean;
+  mark?: string | null;
   ready_at?: number | null;
   detectors: Record<string, number>;
 }
@@ -19,6 +20,7 @@ export function foldKey(r: Foldable): string {
     [...r.tags].sort(),
     r.confirmed_at != null,
     r.bad,
+    r.mark ?? null,
     r.ready_at != null,
     Object.entries(r.detectors).sort(),
   ]);

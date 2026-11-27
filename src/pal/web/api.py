@@ -132,6 +132,9 @@ class Run(Row):
     confirmed_at: float | None = None
     confirmed_by: str | None = None
     bad: bool = False
+    mark: str | None = Field(
+        default=None, description="why it isn't processed, if marked (bad is then true)"
+    )
     sample: str | None = None
     chip: str | None = None
     tags: list[str] = []
@@ -379,8 +382,9 @@ class RunsBody(Model):
     runs: str
 
 
-class BadBody(RunsBody):
-    bad: bool = True
+class MarkBody(RunsBody):
+    mark: str | None = Field(description="one of the config's run_marks; null unmarks")
+    who: str = ""
 
 
 class TargetsBody(WhoBody):
@@ -445,6 +449,7 @@ class ConfigOverview(Model):
     samples: list[SampleSummary]
     characterise: CharacteriseInfo
     edits: list[ConfigEditOut]
+    run_marks: list[str]
 
 
 class ChangeOut(Model):
@@ -1007,10 +1012,15 @@ def build_router(engine: Engine) -> APIRouter:
         engine.db.unconfirm(run_list)
         return Annotated(runs=run_list)
 
-    @api.post("/bad")
-    def mark_bad(body: BadBody) -> Annotated:
+    @api.post("/mark")
+    def mark(body: MarkBody, request: Request) -> Annotated:
+        """Mark runs as not for processing, with a reason, or unmark them."""
         run_list = _ranges(body.runs)
-        engine.db.set_bad(run_list, body.bad)
+        if body.mark is not None and body.mark not in engine.config.run_marks:
+            raise _invalid(
+                f"Unknown mark {body.mark!r}: one of {', '.join(engine.config.run_marks)}"
+            )
+        engine.db.set_mark(run_list, body.mark, who(request, body.who))
         engine.invalidate()
         return Annotated(runs=run_list)
 
@@ -1387,6 +1397,7 @@ def _config_routes(
                 ConfigEditOut.model_validate(e)
                 for e in engine.db.config_edits(limit=10)
             ],
+            run_marks=cfg.run_marks,
         )
 
     @api.post("/config/commit")

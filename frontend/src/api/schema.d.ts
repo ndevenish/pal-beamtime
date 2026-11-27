@@ -24,23 +24,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/api/bad": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Mark Bad */
-    post: operations["mark_bad_api_bad_post"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   "/api/config": {
     parameters: {
       query?: never;
@@ -563,6 +546,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/mark": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Mark
+     * @description Mark runs as not for processing, with a reason, or unmark them.
+     */
+    post: operations["mark_api_mark_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/pending": {
     parameters: {
       query?: never;
@@ -957,16 +960,6 @@ export interface components {
       /** Stages */
       stages: components["schemas"]["StageApproachesOut"][];
     };
-    /** BadBody */
-    BadBody: {
-      /**
-       * Bad
-       * @default true
-       */
-      bad?: boolean;
-      /** Runs */
-      runs: string;
-    };
     /** ChangeOut */
     ChangeOut: {
       /** After */
@@ -1058,6 +1051,8 @@ export interface components {
       /** Edits */
       edits: components["schemas"]["ConfigEditOut"][];
       features: components["schemas"]["Features"];
+      /** Run Marks */
+      run_marks: string[];
       /** Samples */
       samples: components["schemas"]["SampleSummary"][];
       /** Source */
@@ -1408,6 +1403,21 @@ export interface components {
       /** Who */
       who: string | null;
     };
+    /** MarkBody */
+    MarkBody: {
+      /**
+       * Mark
+       * @description one of the config's run_marks; null unmarks
+       */
+      mark: string | null;
+      /** Runs */
+      runs: string;
+      /**
+       * Who
+       * @default
+       */
+      who?: string;
+    };
     /** Match */
     Match: {
       /** N */
@@ -1615,6 +1625,11 @@ export interface components {
       confirmed_by: string | null;
       /** First Seen */
       first_seen: number;
+      /**
+       * Mark
+       * @description why it isn't processed, if marked (bad is then true)
+       */
+      mark: string | null;
       /** N Frames */
       n_frames: number | null;
       /** Notes */
@@ -1684,6 +1699,11 @@ export interface components {
       /** First Seen */
       first_seen: number;
       job: components["schemas"]["Job"] | null;
+      /**
+       * Mark
+       * @description why it isn't processed, if marked (bad is then true)
+       */
+      mark: string | null;
       /** N Frames */
       n_frames: number | null;
       /** Notes */
@@ -1966,39 +1986,6 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["AnnotateBody"];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Annotated"];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  mark_bad_api_bad_post: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["BadBody"];
       };
     };
     responses: {
@@ -2878,6 +2865,39 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Outcome"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  mark_api_mark_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MarkBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Annotated"];
         };
       };
       /** @description Validation Error */

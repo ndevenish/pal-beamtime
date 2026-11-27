@@ -211,7 +211,11 @@ def status(config_path: Path, show_all: bool) -> None:
     )
     for r in rows:
         job = latest.get(f"run:{r['run']}")
-        data = "bad" if r["bad"] else ("ready" if r["ready_at"] else "arriving")
+        data = (
+            (r["mark"] or "bad")
+            if r["bad"]
+            else ("ready" if r["ready_at"] else "arriving")
+        )
         click.echo(
             f"{r['run']:>7}  {data:8} {(r['sample'] or ''):10} {(r['chip'] or ''):10} "
             f"{'yes' if r['confirmed_at'] else '':9} {job['state'] + ' ' + job['approach'] if job else ''}"

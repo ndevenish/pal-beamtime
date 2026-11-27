@@ -361,9 +361,22 @@ class Config(Strict):
     approaches: dict[str, StageApproaches] = {}
     datasets: dict[str, DatasetRule] = {}
     characterise: CharacteriseConfig = CharacteriseConfig()
+    # What a run can be marked as, from the Runs page: a marked run is never
+    # processed (and isn't pending), whatever the reason
+    run_marks: list[str] = ["bad", "non-diffracting"]
 
     # Not part of the file: where it was loaded from
     source: Path | None = Field(default=None, exclude=True)
+
+    @field_validator("run_marks")
+    @classmethod
+    def _check_marks(cls, value: list[str]) -> list[str]:
+        for mark in value:
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _.-]*", mark):
+                raise ValueError(f"not a usable mark: {mark!r}")
+        if len(set(value)) != len(value):
+            raise ValueError("run_marks has duplicates")
+        return value
 
     @field_validator("geometry", "mask", mode="before")
     @classmethod

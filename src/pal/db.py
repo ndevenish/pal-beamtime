@@ -19,7 +19,10 @@ CREATE TABLE IF NOT EXISTS runs (
     n_frames INTEGER,
     confirmed_at REAL,
     confirmed_by TEXT,
-    bad INTEGER NOT NULL DEFAULT 0
+    -- Marked not for processing: `bad` is set whenever `mark` (the reason,
+    -- one of the config's run_marks) is, and is what processing checks
+    bad INTEGER NOT NULL DEFAULT 0,
+    mark TEXT
 );
 CREATE TABLE IF NOT EXISTS files (
     path TEXT PRIMARY KEY,
@@ -140,6 +143,10 @@ def _add_columns(conn: sqlite3.Connection) -> None:
     for column, kind in (("cleared_at", "REAL"), ("cleared_by", "TEXT")):
         if column not in jobs:
             conn.execute(f"ALTER TABLE jobs ADD COLUMN {column} {kind}")
+    runs = {r[1] for r in conn.execute("PRAGMA table_info(runs)")}
+    if "mark" not in runs:
+        conn.execute("ALTER TABLE runs ADD COLUMN mark TEXT")
+        conn.execute("UPDATE runs SET mark='bad' WHERE bad=1")
 
 
 def _drop_condition(conn: sqlite3.Connection) -> None:
@@ -368,13 +375,33 @@ class Database:
             if changed:
                 self.bump(conn)
 
-    def set_bad(self, runs: list[int], bad: bool) -> None:
+    def set_mark(
+        self, runs: list[int], mark: str | None, who: str | None = None
+    ) -> int:
+        """Mark runs as not for processing, with a reason ("bad",
+        "non-diffracting"), or with None unmark them. Logged with the
+        annotations. Returns how many changed."""
+        now = time.time()
         with self.connect() as conn:
-            changed = sum(
-                self._set(conn, "runs", "run", run, bad=int(bad)) for run in runs
-            )
+            changed = 0
+            for run in runs:
+                row = conn.execute(
+                    "SELECT mark FROM runs WHERE run=?", (run,)
+                ).fetchone()
+                if row is None or row["mark"] == mark:
+                    continue
+                self._set(
+                    conn, "runs", "run", run, mark=mark, bad=int(mark is not None)
+                )
+                conn.execute(
+                    "INSERT INTO annotation_log(run, field, old, new, at, who) "
+                    "VALUES (?, 'mark', ?, ?, ?, ?)",
+                    (run, row["mark"], mark, now, who),
+                )
+                changed += 1
             if changed:
                 self.bump(conn)
+            return changed
 
     # Annotations
 

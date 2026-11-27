@@ -214,7 +214,7 @@ def test_noop_writes_leave_the_change_counter_alone(db):
     db.mark_file("/r/1.h5", ready_at=5.0, n_frames=3)
     db.set_run_ready(1, 5.0, 3)
     db.update_job(job, state="running", message=None)
-    db.set_bad([1], False)
+    db.set_mark([1], None)
     db.unconfirm([1])
     assert db.confirm([], "x") == 0
     db.annotate([1], {"chip": None})

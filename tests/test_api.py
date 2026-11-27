@@ -75,8 +75,18 @@ def test_annotate_and_confirm(app_client):
     assert engine.db.run(1)["tags"] == [] and engine.db.run(1)["chip"] is None
     client.post("/api/unconfirm", json={"runs": "2"})
     assert engine.db.run(2)["confirmed_at"] is None
-    client.post("/api/bad", json={"runs": "2", "bad": True})
-    assert engine.db.run(2)["bad"]
+    client.post("/api/mark", json={"runs": "2", "mark": "non-diffracting", "who": "me"})
+    run2 = engine.db.run(2)
+    assert run2["bad"] and run2["mark"] == "non-diffracting"
+    assert (
+        client.post("/api/mark", json={"runs": "2", "mark": "nope"}).status_code == 400
+    )
+    entry = engine.db.annotation_log(2)[0]  # newest first
+    assert (entry["field"], entry["new"], entry["who"]) == (
+        "mark",
+        "non-diffracting",
+        "me",
+    )
     assert client.get("/api/pending").json()["items"] == []
 
 
@@ -401,7 +411,7 @@ def test_version_changes_only_with_data(app_client, factory):
     engine.scheduler.tick()
     assert client.get("/api/version").json()["version"] == v0["version"]
     # Nor does a write that changes nothing
-    client.post("/api/bad", json={"runs": "1", "bad": False})
+    client.post("/api/mark", json={"runs": "1", "mark": None})
     assert client.get("/api/version").json()["version"] == v0["version"]
 
     client.post("/api/annotate", json={"runs": "1", "chip": "c1"})

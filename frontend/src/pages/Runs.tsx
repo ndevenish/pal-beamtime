@@ -1,14 +1,18 @@
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Divider from "@mui/material/Divider";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import IconButton from "@mui/material/IconButton";
 import InputAdornment from "@mui/material/InputAdornment";
+import ListSubheader from "@mui/material/ListSubheader";
+import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
 import Paper from "@mui/material/Paper";
 import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import ArrowDropDownIcon from "@mui/icons-material/ArrowDropDown";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import ClearIcon from "@mui/icons-material/Clear";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
@@ -95,7 +99,7 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
           return (
             <Box component="span" sx={{ pl: row.member ? 4 : 0 }}>
               <Link to={`/runs/${row.run.run}`}>{row.run.run}</Link>{" "}
-              {row.run.bad && <StateChip state="bad" />}
+              {row.run.bad && <StateChip state="bad" label={row.run.mark ?? "bad"} />}
             </Box>
           );
         }
@@ -113,7 +117,7 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
               <ChevronRightIcon fontSize="small" sx={{ verticalAlign: "middle" }} />
             )}
             {compressRuns(runs)} <Muted>({row.runs.length})</Muted>{" "}
-            {row.runs[0].bad && <StateChip state="bad" />}
+            {row.runs[0].bad && <StateChip state="bad" label={row.runs[0].mark ?? "bad"} />}
           </Box>
         );
       },
@@ -288,6 +292,7 @@ export default function Runs() {
             r.chip,
             ...r.tags,
             r.notes,
+            r.mark,
             r.job?.state,
             r.job?.approach,
           ])),
@@ -382,16 +387,19 @@ export default function Runs() {
       done(`Annotated ${plural(r.runs.length, "run")}`);
     },
   });
-  const markBad = useMutation({
-    mutationFn: (bad: boolean) => call(client.POST("/api/bad", { body: { runs: runsText, bad } })),
-    onSuccess: (r, bad) =>
-      done(`${plural(r.runs.length, "run")} ${bad ? "marked" : "unmarked"} bad`),
+  // Marked runs are never processed; the mark says why
+  const [markMenu, setMarkMenu] = useState<HTMLElement | null>(null);
+  const mark = useMutation({
+    mutationFn: (value: string | null) =>
+      call(client.POST("/api/mark", { body: { runs: runsText, mark: value, who } })),
+    onSuccess: (r, value) =>
+      done(`${plural(r.runs.length, "run")} ${value ? `marked ${value}` : "unmarked"}`),
   });
   const unconfirm = useMutation({
     mutationFn: () => call(client.POST("/api/unconfirm", { body: { runs: runsText } })),
     onSuccess: (r) => done(`Unconfirmed ${plural(r.runs.length, "run")}`),
   });
-  const error = annotate.error ?? markBad.error ?? unconfirm.error;
+  const error = annotate.error ?? mark.error ?? unconfirm.error;
   const set = (key: keyof typeof EMPTY) => (e: { target: { value: string } }) =>
     setFields((f) => ({ ...f, [key]: e.target.value }));
 
@@ -477,12 +485,37 @@ export default function Runs() {
           </Button>
         </Box>
         <Box className="buttons" sx={{ ml: "auto" }}>
-          <Button variant="outlined" disabled={!runsText} onClick={() => markBad.mutate(true)}>
-            Mark bad
+          <Button
+            variant="outlined"
+            disabled={!runsText || mark.isPending}
+            endIcon={<ArrowDropDownIcon />}
+            onClick={(e) => setMarkMenu(e.currentTarget)}
+          >
+            Mark
           </Button>
-          <Button variant="outlined" disabled={!runsText} onClick={() => markBad.mutate(false)}>
-            Unmark bad
-          </Button>
+          <Menu anchorEl={markMenu} open={!!markMenu} onClose={() => setMarkMenu(null)}>
+            <ListSubheader sx={{ lineHeight: 2.5 }}>Not for processing:</ListSubheader>
+            {(config.data?.run_marks ?? []).map((m) => (
+              <MenuItem
+                key={m}
+                onClick={() => {
+                  setMarkMenu(null);
+                  mark.mutate(m);
+                }}
+              >
+                {m}
+              </MenuItem>
+            ))}
+            <Divider />
+            <MenuItem
+              onClick={() => {
+                setMarkMenu(null);
+                mark.mutate(null);
+              }}
+            >
+              Unmark
+            </MenuItem>
+          </Menu>
           <Tooltip title="Send back to Pending: no new jobs until confirmed again, and out of its datasets. Results are kept.">
             <span>
               <Button variant="outlined" disabled={!runsText} onClick={() => unconfirm.mutate()}>

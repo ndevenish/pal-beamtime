@@ -74,3 +74,38 @@ def test_old_database_gets_the_new_columns(tmp_path):
     db = Database(path)
     job_id = _job(db, "failed")
     assert db.set_cleared([job_id], "me", True) == 1
+
+
+def test_marks(tmp_path):
+    db = Database(tmp_path / "pal.db")
+    db.upsert_file("/r/1.h5", 1, "rayonix", 10, 1.0, 1.0)
+    db.upsert_file("/r/2.h5", 2, "rayonix", 10, 1.0, 1.0)
+    assert db.set_mark([1, 2], "non-diffracting", "me") == 2
+    one = db.run(1) or {}
+    assert one["bad"] and one["mark"] == "non-diffracting"
+    assert db.set_mark([1], "non-diffracting") == 0
+    assert db.set_mark([1], None) == 1
+    one = db.run(1) or {}
+    assert not one["bad"] and one["mark"] is None
+    assert [(e["old"], e["new"]) for e in db.annotation_log(1)] == [
+        ("non-diffracting", None),
+        (None, "non-diffracting"),
+    ]
+
+
+def test_old_bad_runs_are_marked_bad(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "pal.db"
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE runs (run INTEGER PRIMARY KEY, first_seen REAL NOT NULL, "
+        "ready_at REAL, n_frames INTEGER, confirmed_at REAL, confirmed_by TEXT, "
+        "bad INTEGER NOT NULL DEFAULT 0)"
+    )
+    conn.execute("INSERT INTO runs(run, first_seen, bad) VALUES (1, 0, 1), (2, 0, 0)")
+    conn.commit()
+    conn.close()
+    db = Database(path)
+    assert (db.run(1) or {})["mark"] == "bad"
+    assert (db.run(2) or {})["mark"] is None
