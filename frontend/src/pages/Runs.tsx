@@ -1,18 +1,30 @@
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import IconButton from "@mui/material/IconButton";
+import InputAdornment from "@mui/material/InputAdornment";
 import MenuItem from "@mui/material/MenuItem";
 import Paper from "@mui/material/Paper";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import { DataGrid, type GridColDef, type GridRowSelectionModel } from "@mui/x-data-grid";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import ClearIcon from "@mui/icons-material/Clear";
+import SearchIcon from "@mui/icons-material/Search";
+import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { call, client, type Schemas } from "../api/client";
 import { useConfigOverview } from "../api/queries";
 import { ErrorAlert, Link, LogLink, Muted, PageTitle, StateChip } from "../components/common";
 import { useNotify } from "../components/notify";
 import { TagChips, TagsInput } from "../components/TagsInput";
-import { bare, compressRuns, fmtTime, isRemoval, plural } from "../format";
+import {
+  bare,
+  compressRuns,
+  fmtTime,
+  isRemoval,
+  matchesSearch,
+  plural,
+  runFilter,
+} from "../format";
 import { useWho } from "../who";
 
 type RunRow = Schemas["RunSummary"];
@@ -127,6 +139,29 @@ const columns: GridColDef<RunRow>[] = [
 
 const EMPTY = { sample: "", chip: "", notes: "" };
 
+const NO_SELECTION: GridRowSelectionModel = { type: "include", ids: new Set() };
+
+/** A text field's ✕ button, and Esc, both calling `onClear`. */
+function clearable(value: string, onClear: () => void, start?: ReactNode) {
+  return {
+    onKeyDown: (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClear();
+    },
+    slotProps: {
+      input: {
+        startAdornment: start,
+        endAdornment: value ? (
+          <InputAdornment position="end">
+            <IconButton aria-label="Clear" size="small" edge="end" onClick={onClear}>
+              <ClearIcon fontSize="small" />
+            </IconButton>
+          </InputAdornment>
+        ) : undefined,
+      },
+    },
+  };
+}
+
 function selectedRuns(model: GridRowSelectionModel, rows: RunRow[]): number[] {
   const ids = [...model.ids].map(Number);
   return model.type === "include" ? ids : rows.map((r) => r.run).filter((r) => !model.ids.has(r));
@@ -144,12 +179,47 @@ export default function Runs() {
   const [runsText, setRunsText] = useState("");
   const [fields, setFields] = useState(EMPTY);
   const [tags, setTags] = useState<string[]>([]);
-  const [selection, setSelection] = useState<GridRowSelectionModel>({
-    type: "include",
-    ids: new Set(),
-  });
+  const [selection, setSelection] = useState<GridRowSelectionModel>(NO_SELECTION);
+  // What was typed in the Runs box, which filters the list. Selecting rows
+  // changes the Runs box but not this, so the list doesn't jump.
+  const [filterText, setFilterText] = useState("");
+  const [search, setSearch] = useState("");
   const rows = useMemo(() => runs.data ?? [], [runs.data]);
   const knownTags = useMemo(() => [...new Set(rows.flatMap((r) => r.tags))].sort(), [rows]);
+  const sampleNames = useMemo(
+    () => new Map(config.data?.samples.map((s) => [s.key, s.name])),
+    [config.data],
+  );
+  const shown = useMemo(() => {
+    const inRuns = runFilter(filterText);
+    return rows.filter(
+      (r) =>
+        (!inRuns || inRuns(r.run)) &&
+        (!search.trim() ||
+          matchesSearch(search, [
+            r.run,
+            r.sample,
+            r.sample && sampleNames.get(r.sample),
+            r.chip,
+            ...r.tags,
+            r.notes,
+            r.job?.state,
+            r.job?.approach,
+          ])),
+    );
+  }, [rows, filterText, search, sampleNames]);
+
+  const typeRuns = (text: string) => {
+    setRunsText(text);
+    setFilterText(text);
+    const inRuns = runFilter(text);
+    setSelection(
+      inRuns
+        ? { type: "include", ids: new Set(rows.filter((r) => inRuns(r.run)).map((r) => r.run)) }
+        : NO_SELECTION,
+    );
+  };
+  const clearRuns = () => typeRuns("");
 
   const done = (message: string) => {
     notify(message);
@@ -223,9 +293,10 @@ export default function Runs() {
           label="Runs"
           placeholder="2362-2387, 2400"
           value={runsText}
-          onChange={(e) => setRunsText(e.target.value)}
+          onChange={(e) => typeRuns(e.target.value)}
           required
           helperText="or select rows below"
+          {...clearable(runsText, clearRuns)}
           sx={{ flex: "0 1 170px", minWidth: 120 }}
         />
         <TextField
@@ -287,8 +358,28 @@ export default function Runs() {
       </Paper>
       <ErrorAlert error={error} />
       <ErrorAlert error={runs.error} title="Not refreshed:" />
+      <Box sx={{ display: "flex", alignItems: "center", gap: 2, mb: 1 }}>
+        <TextField
+          placeholder="Search: run, sample, chip, tag, notes…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          sx={{ width: 360 }}
+          {...clearable(
+            search,
+            () => setSearch(""),
+            <InputAdornment position="start">
+              <SearchIcon fontSize="small" />
+            </InputAdornment>,
+          )}
+        />
+        {shown.length !== rows.length && (
+          <Muted>
+            showing {shown.length} of {plural(rows.length, "run")}
+          </Muted>
+        )}
+      </Box>
       <DataGrid
-        rows={rows}
+        rows={shown}
         getRowId={(r) => r.run}
         columns={columns}
         loading={runs.isPending}
@@ -297,14 +388,16 @@ export default function Runs() {
         rowSelectionModel={selection}
         onRowSelectionModelChange={(model) => {
           setSelection(model);
-          setRunsText(compressRuns(selectedRuns(model, rows)));
+          setRunsText(compressRuns(selectedRuns(model, shown)));
         }}
         density="compact"
         autoHeight
         initialState={{ pagination: { paginationModel: { pageSize: 100 } } }}
         pageSizeOptions={[25, 50, 100]}
         localeText={{
-          noRowsLabel: `No runs seen yet in ${config.data?.data_paths.join(" or ") ?? "the data directories"}`,
+          noRowsLabel: rows.length
+            ? "No runs match"
+            : `No runs seen yet in ${config.data?.data_paths.join(" or ") ?? "the data directories"}`,
         }}
         sx={{ bgcolor: "background.paper" }}
       />

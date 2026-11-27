@@ -32,6 +32,34 @@ export function compressRuns(runs: Iterable<number>): string {
   return parts.join(", ");
 }
 
+/**
+ * A test for whether a run is in `text` ("2362-2387, 2400"), or null if it
+ * names no runs yet. Lenient, for filtering as someone types: "2362-" is open
+ * ended and parts that aren't ranges are skipped.
+ */
+export function runFilter(text: string): ((run: number) => boolean) | null {
+  const ranges: [number, number][] = [];
+  for (const part of text.split(/[\s,]+/)) {
+    const m = /^(\d+)(?:-(\d*))?$/.exec(part);
+    if (!m) continue;
+    const start = Number(m[1]);
+    const end = m[2] === undefined ? start : m[2] === "" ? Infinity : Number(m[2]);
+    ranges.push([start, Math.max(start, end)]);
+  }
+  if (!ranges.length) return null;
+  return (run) => ranges.some(([a, b]) => a <= run && run <= b);
+}
+
+/** Whether every whitespace-separated word of `query` is in one of `fields`. */
+export function matchesSearch(query: string, fields: (string | number | null | undefined)[]) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const text = fields
+    .filter((f) => f != null && f !== "")
+    .join("\n")
+    .toLowerCase();
+  return words.every((w) => text.includes(w));
+}
+
 export function fixed(value: unknown, digits: number): string {
   return typeof value === "number" ? value.toFixed(digits) : "";
 }
