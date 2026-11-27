@@ -2,9 +2,11 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import MuiLink from "@mui/material/Link";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
 import { call, client, logStreamUrl, logUrl } from "../api/client";
+import { AnsiSpans } from "../components/ansi";
+import { parseAnsiTexts } from "../components/ansiParse";
 import { ErrorAlert, Muted, PageTitle, StateChip, TargetLink } from "../components/common";
 
 // Keep the page responsive on a huge log: only the end is kept
@@ -137,6 +139,8 @@ export default function JobLog() {
   });
   const { log, state, status } = useLogStream(jobId);
   const { before, chunks } = log;
+  // Colours and bold from ANSI codes, each chunk carrying on the last's style
+  const styled = useMemo(() => parseAnsiTexts(chunks.map((c) => c.text)), [chunks]);
   const pre = useRef<HTMLPreElement>(null);
   const [follow, setFollow] = useState(true);
 
@@ -229,7 +233,7 @@ export default function JobLog() {
                   {c.at && timeFormat.format(c.at)}
                 </Box>
                 <Box component="span" sx={{ flex: 1, minWidth: 0 }}>
-                  {c.text}
+                  <AnsiSpans spans={styled[i]} />
                 </Box>
               </Box>
             ))
