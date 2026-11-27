@@ -72,7 +72,7 @@ from ..images import (
     read_frame,
     read_geometry,
 )
-from ..jobs import LOG_FILE, LogFollower, log_tail, merging_table
+from ..jobs import LOG_FILE, LogFollower, log_tail, merging_summary
 from ..pipeline import (
     Suggestion,
     TargetState,
@@ -417,18 +417,6 @@ PRODUCT_FILES: dict[ProductFile, str] = {
     "dials.merge.html": "LogFiles/dials.merge.html",
     "dials.merge_full.html": "LogFiles/dials.merge_full.html",
 }
-MERGE_JSON = {
-    "merge": "LogFiles/dials.merge.json",
-    "full": "LogFiles/dials.merge_full.json",
-}
-
-
-class ProductRow(Model):
-    label: str
-    path: str
-    stats: dict[str, Any]
-    downstream: TargetStateOut
-    files: list[ProductFile] = Field(description="the PRODUCT_FILES that exist")
 
 
 class MergingRow(Model):
@@ -439,15 +427,29 @@ class MergingRow(Model):
     multiplicity: float | None
     completeness: float | None
     i_over_sigma_mean: float | None
+    r_merge: float | None
+    r_meas: float | None
     r_pim: float | None
     r_split: float | None
     cc_one_half: float | None
     cc_anom: float | None
 
 
-class MergingTable(Model):
-    bins: list[MergingRow] = Field(description="low resolution first")
+class MergingSummary(Model):
     overall: MergingRow
+    low: MergingRow = Field(description="the lowest-resolution bin")
+    high: MergingRow = Field(description="the highest-resolution bin")
+
+
+class ProductRow(Model):
+    label: str
+    path: str
+    stats: dict[str, Any]
+    downstream: TargetStateOut
+    files: list[ProductFile] = Field(description="the PRODUCT_FILES that exist")
+    merging: MergingSummary | None = Field(
+        description="dials.merge's statistics: overall, lowest and highest bin"
+    )
 
 
 class DatasetOut(Model):
@@ -1507,11 +1509,16 @@ def build_router(engine: Engine) -> APIRouter:
                         cfg, db, "downstream", product_target(name, p["label"])
                     )
                     pdir = Path(p["path"]).parent.parent
+                    stats = _product_stats(p["stats"] or {})
+                    merging = stats.pop("merging", None) or merging_summary(pdir)
                     products.append(
                         ProductRow(
                             label=p["label"],
                             path=p["path"],
-                            stats=_product_stats(p["stats"] or {}),
+                            stats=stats,
+                            merging=MergingSummary.model_validate(merging)
+                            if merging
+                            else None,
                             downstream=_state(ds),
                             files=[
                                 f
@@ -1585,18 +1592,6 @@ def build_router(engine: Engine) -> APIRouter:
         title = dataset if label == "all" else f"{dataset} {label}"
         title += " Full Merge Report" if "full" in name else " Merge Report"
         return HTMLResponse(retitle_report(path.read_text(errors="replace"), title))
-
-    @api.get("/jobs/{job_id}/products/{label}/merging")
-    def product_merging(
-        job_id: int, label: str, which: Literal["merge", "full"] = "merge"
-    ) -> MergingTable:
-        """The merging statistics table by resolution bin from
-        dials.merge.json (`full`: dials.merge_full.json)."""
-        _, pdir = _product(job_id, label)
-        table = merging_table(pdir / MERGE_JSON[which])
-        if table is None:
-            raise HTTPException(404, f"No merging statistics for job {job_id} {label}")
-        return MergingTable.model_validate(table)
 
     # Staleness and reprocessing
 

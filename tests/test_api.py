@@ -188,14 +188,12 @@ def test_reduce_products(app_client):
     assert client.get(f"{base}/files/dials.merge_full.html").status_code == 404
     assert client.get(f"{base}/files/job.sh").status_code == 422
 
-    table = client.get(f"{base}/merging").json()
-    assert [(b["d_max"], b["d_min"], b["n_obs"]) for b in table["bins"]] == [
-        (10.0, 5.0, 100),
-        (5.0, 2.0, 50),
-    ]
-    assert table["overall"]["cc_one_half"] == 0.98
-    assert client.get(f"{base}/merging?which=full").status_code == 404
-    assert client.get("/api/jobs/1/products/nope/merging").status_code == 404
+    merging = product["merging"]
+    assert (merging["low"]["d_max"], merging["low"]["d_min"]) == (10.0, 5.0)
+    assert (merging["high"]["d_max"], merging["high"]["d_min"]) == (5.0, 2.0)
+    assert merging["high"]["cc_one_half"] == 0.5
+    assert merging["overall"]["cc_one_half"] == 0.98
+    assert "merging" not in product["stats"]
 
 
 def test_stale_and_reprocess(app_client):

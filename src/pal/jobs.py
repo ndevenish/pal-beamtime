@@ -454,6 +454,8 @@ MERGE_COLUMNS = (
     "multiplicity",
     "completeness",
     "i_over_sigma_mean",
+    "r_merge",
+    "r_meas",
     "r_pim",
     "r_split",
     "cc_one_half",
@@ -485,7 +487,40 @@ def _merging_stats(path: Path) -> dict | None:
     return data[next(iter(data))].get("merging_stats") or {}
 
 
+def _summary(merging: dict) -> dict | None:
+    """Overall, lowest- and highest-resolution-bin rows of a merging_stats
+    section, as dials' "Table 1" reports them; each has d_max, d_min and
+    MERGE_COLUMNS. None if there are no bins."""
+    n = len(merging.get("n_obs") or [])
+    if not n:
+        return None
+
+    def row(i: int) -> dict:
+        return {
+            **_resolution(
+                {
+                    k: (merging.get(k) or [None] * n)[i]
+                    for k in ("d_star_sq_min", "d_star_sq_max")
+                }
+            ),
+            **{k: (merging.get(k) or [None] * n)[i] for k in MERGE_COLUMNS},
+        }
+
+    overall = merging.get("overall", {})
+    return {
+        "overall": {
+            **_resolution(overall),
+            **{k: overall.get(k) for k in MERGE_COLUMNS},
+        },
+        "low": row(0),
+        "high": row(n - 1),
+    }
+
+
 def _merge_stats(product_dir: Path) -> dict | None:
+    """A product's overall merging statistics, and in "merging" its
+    overall/low/high table (_summary), so the UI needn't read the json,
+    which runs to tens of MB."""
     merging = _merging_stats(product_dir / "LogFiles" / MERGE_JSON)
     if merging is None:
         return None
@@ -502,49 +537,27 @@ def _merge_stats(product_dir: Path) -> dict | None:
         )
     }
     stats.update({k: v for k, v in _resolution(overall).items() if v})
+    stats["merging"] = _summary(merging)
     return stats
 
 
-_TABLE_CACHE: dict[str, tuple[int, dict | None]] = {}
+_SUMMARY_CACHE: dict[str, tuple[int, dict | None]] = {}
 
 
-def merging_table(path: Path) -> dict | None:
-    """The merging statistics table from a dials.merge json: one row per
-    resolution bin (low resolution first) and the overall row, each with
-    d_max, d_min and MERGE_COLUMNS. These files run to tens of MB, so the
-    result is kept per path until the file changes."""
+def merging_summary(product_dir: Path) -> dict | None:
+    """_summary of a product's dials.merge.json, for products recorded
+    before _merge_stats kept it. Kept per path until the file changes."""
+    path = product_dir / "LogFiles" / MERGE_JSON
     if not path.is_file():
         return None
     mtime = path.stat().st_mtime_ns
-    cached = _TABLE_CACHE.get(str(path))
+    cached = _SUMMARY_CACHE.get(str(path))
     if cached and cached[0] == mtime:
         return cached[1]
     merging = _merging_stats(path)
-    table = None
-    if merging is not None:
-        overall = merging.get("overall", {})
-        n = len(merging.get("n_obs") or [])
-        bins = [
-            {
-                **_resolution(
-                    {
-                        k: (merging.get(k) or [None] * n)[i]
-                        for k in ("d_star_sq_min", "d_star_sq_max")
-                    }
-                ),
-                **{k: (merging.get(k) or [None] * n)[i] for k in MERGE_COLUMNS},
-            }
-            for i in range(n)
-        ]
-        table = {
-            "bins": bins,
-            "overall": {
-                **_resolution(overall),
-                **{k: overall.get(k) for k in MERGE_COLUMNS},
-            },
-        }
-    _TABLE_CACHE[str(path)] = (mtime, table)
-    return table
+    summary = _summary(merging) if merging is not None else None
+    _SUMMARY_CACHE[str(path)] = (mtime, summary)
+    return summary
 
 
 _DIMPLE_R = re.compile(r"R/Rfree\s+[\d.]+/[\d.]+\s*-+>\s*([\d.]+)/([\d.]+)")

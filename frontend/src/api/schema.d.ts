@@ -613,27 +613,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/api/jobs/{job_id}/products/{label}/merging": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Product Merging
-     * @description The merging statistics table by resolution bin from
-     *     dials.merge.json (`full`: dials.merge_full.json).
-     */
-    get: operations["product_merging_api_jobs__job_id__products__label__merging_get"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   "/api/jobs/{job_id}/retry": {
     parameters: {
       query?: never;
@@ -1744,18 +1723,21 @@ export interface components {
       n_obs: number | null;
       /** N Uniq */
       n_uniq: number | null;
+      /** R Meas */
+      r_meas: number | null;
+      /** R Merge */
+      r_merge: number | null;
       /** R Pim */
       r_pim: number | null;
       /** R Split */
       r_split: number | null;
     };
-    /** MergingTable */
-    MergingTable: {
-      /**
-       * Bins
-       * @description low resolution first
-       */
-      bins: components["schemas"]["MergingRow"][];
+    /** MergingSummary */
+    MergingSummary: {
+      /** @description the highest-resolution bin */
+      high: components["schemas"]["MergingRow"];
+      /** @description the lowest-resolution bin */
+      low: components["schemas"]["MergingRow"];
       overall: components["schemas"]["MergingRow"];
     };
     /** Outcome */
@@ -1825,6 +1807,8 @@ export interface components {
       files: ("merged.mtz" | "merged_full.mtz" | "dials.merge.html" | "dials.merge_full.html")[];
       /** Label */
       label: string;
+      /** @description dials.merge's statistics: overall, lowest and highest bin */
+      merging: components["schemas"]["MergingSummary"] | null;
       /** Path */
       path: string;
       /** Stats */
@@ -3431,40 +3415,6 @@ export interface operations {
         content: {
           "application/octet-stream": unknown;
           "text/html": unknown;
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  product_merging_api_jobs__job_id__products__label__merging_get: {
-    parameters: {
-      query?: {
-        which?: "merge" | "full";
-      };
-      header?: never;
-      path: {
-        job_id: number;
-        label: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["MergingTable"];
         };
       };
       /** @description Validation Error */

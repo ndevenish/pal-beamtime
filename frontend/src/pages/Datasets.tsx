@@ -38,73 +38,59 @@ type Dataset = Schemas["DatasetOut"];
 type Product = Schemas["ProductRow"];
 type MergingRow = Schemas["MergingRow"];
 
-const pct = (v: number | null) => fixed(v, 1);
+type MergingSummary = NonNullable<Product["merging"]>;
 
-/** One row of the merging statistics table (a resolution bin, or overall). */
-function MergingCells({ r }: { r: MergingRow }) {
-  return (
-    <>
-      <TableCell align="right">
-        {fixed(r.d_max, 2)} – {fixed(r.d_min, 2)}
-      </TableCell>
-      <TableCell align="right">{r.n_obs ?? ""}</TableCell>
-      <TableCell align="right">{r.n_uniq ?? ""}</TableCell>
-      <TableCell align="right">{fixed(r.multiplicity, 1)}</TableCell>
-      <TableCell align="right">{pct(r.completeness)}</TableCell>
-      <TableCell align="right">{fixed(r.i_over_sigma_mean, 2)}</TableCell>
-      <TableCell align="right">{fixed(r.r_pim, 3)}</TableCell>
-      <TableCell align="right">{fixed(r.r_split, 3)}</TableCell>
-      <TableCell align="right">{fixed(r.cc_one_half, 3)}</TableCell>
-      <TableCell align="right">{fixed(r.cc_anom, 3)}</TableCell>
-    </>
-  );
-}
+/** Table 1 rows: label, and the value's text from one column. */
+const MERGING_ROWS: [string, (r: MergingRow) => string][] = [
+  ["High resolution limit (Å)", (r) => fixed(r.d_min, 2)],
+  ["Low resolution limit (Å)", (r) => fixed(r.d_max, 2)],
+  ["Completeness (%)", (r) => fixed(r.completeness, 1)],
+  ["Multiplicity", (r) => fixed(r.multiplicity, 1)],
+  ["I/σ", (r) => fixed(r.i_over_sigma_mean, 1)],
+  ["Rmerge", (r) => fixed(r.r_merge, 3)],
+  ["Rmeas", (r) => fixed(r.r_meas, 3)],
+  ["Rpim", (r) => fixed(r.r_pim, 3)],
+  ["Rsplit", (r) => fixed(r.r_split, 3)],
+  ["CC½", (r) => fixed(r.cc_one_half, 3)],
+  ["CCanom", (r) => fixed(r.cc_anom, 3)],
+  ["Observations", (r) => (r.n_obs ?? "").toString()],
+  ["Unique reflections", (r) => (r.n_uniq ?? "").toString()],
+];
 
-/** The merging statistics by resolution bin, from dials.merge.json. */
-function MergingTable({ jobId, label }: { jobId: number; label: string }) {
-  const table = useQuery({
-    queryKey: ["merging", jobId, label],
-    queryFn: () =>
-      call(
-        client.GET("/api/jobs/{job_id}/products/{label}/merging", {
-          params: { path: { job_id: jobId, label } },
-        }),
-      ),
-    staleTime: Infinity,
-  });
+/** dials.merge's statistics as its Table 1: overall, low and high bins. */
+function MergingTable({ m }: { m: MergingSummary }) {
+  const columns: [string, MergingRow][] = [
+    ["Overall", m.overall],
+    ["Low", m.low],
+    ["High", m.high],
+  ];
   return (
-    <Loaded query={table}>
-      {(t) => (
-        <Box sx={{ overflowX: "auto" }}>
-          <Table size="small">
-            <TableHead>
-              <TableRow>
-                <TableCell align="right">Resolution (Å)</TableCell>
-                <TableCell align="right">N obs</TableCell>
-                <TableCell align="right">N uniq</TableCell>
-                <TableCell align="right">Multiplicity</TableCell>
-                <TableCell align="right">Completeness</TableCell>
-                <TableCell align="right">I/σ</TableCell>
-                <TableCell align="right">Rpim</TableCell>
-                <TableCell align="right">Rsplit</TableCell>
-                <TableCell align="right">CC½</TableCell>
-                <TableCell align="right">CCanom</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {t.bins.map((r, i) => (
-                <TableRow key={i}>
-                  <MergingCells r={r} />
-                </TableRow>
-              ))}
-              <TableRow sx={{ "& td": { fontWeight: "bold" } }}>
-                <MergingCells r={t.overall} />
-              </TableRow>
-            </TableBody>
-          </Table>
-        </Box>
-      )}
-    </Loaded>
+    <Table size="small" sx={{ width: "auto" }}>
+      <TableHead>
+        <TableRow>
+          <TableCell />
+          {columns.map(([name]) => (
+            <TableCell key={name} align="right">
+              {name}
+            </TableCell>
+          ))}
+        </TableRow>
+      </TableHead>
+      <TableBody>
+        {MERGING_ROWS.map(([label, value]) => (
+          <TableRow key={label}>
+            <TableCell component="th" scope="row">
+              {label}
+            </TableCell>
+            {columns.map(([name, r]) => (
+              <TableCell key={name} align="right">
+                {value(r)}
+              </TableCell>
+            ))}
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
   );
 }
 
@@ -147,13 +133,15 @@ function ProductRows({ jobId, p }: { jobId: number; p: Product }) {
     <>
       <TableRow sx={{ "& > td": { borderBottom: open ? "unset" : undefined } }}>
         <TableCell padding="checkbox">
-          <IconButton
-            size="small"
-            aria-label={open ? "Hide merging statistics" : "Show merging statistics"}
-            onClick={() => setOpen(!open)}
-          >
-            {open ? <ExpandLessIcon fontSize="small" /> : <ExpandMoreIcon fontSize="small" />}
-          </IconButton>
+          {p.merging && (
+            <IconButton
+              size="small"
+              aria-label={open ? "Hide merging statistics" : "Show merging statistics"}
+              onClick={() => setOpen(!open)}
+            >
+              {open ? <ExpandLessIcon fontSize="small" /> : <ExpandMoreIcon fontSize="small" />}
+            </IconButton>
+          )}
         </TableCell>
         <TableCell>{p.label}</TableCell>
         <TableCell align="right">{fixed(st.d_max, 2)}</TableCell>
@@ -177,10 +165,8 @@ function ProductRows({ jobId, p }: { jobId: number; p: Product }) {
       </TableRow>
       <TableRow>
         <TableCell colSpan={PRODUCT_COLUMNS} sx={{ py: 0, ...(open ? {} : { border: 0 }) }}>
-          <Collapse in={open} unmountOnExit>
-            <Box sx={{ py: 1 }}>
-              <MergingTable jobId={jobId} label={p.label} />
-            </Box>
+          <Collapse in={open && !!p.merging} unmountOnExit>
+            <Box sx={{ py: 1 }}>{p.merging && <MergingTable m={p.merging} />}</Box>
           </Collapse>
         </TableCell>
       </TableRow>
