@@ -88,6 +88,10 @@ def test_annotate_and_confirm(app_client):
         "me",
     )
     assert client.get("/api/pending").json()["items"] == []
+    # Frozen is always available, whatever run_marks says
+    assert client.get("/api/config").json()["run_marks"][-1] == "frozen"
+    client.post("/api/mark", json={"runs": "2", "mark": "frozen"})
+    assert engine.db.run(2)["mark"] == "frozen"
 
 
 def test_annotate_add_remove_tags(app_client):

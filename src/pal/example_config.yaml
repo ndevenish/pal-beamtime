@@ -109,6 +109,8 @@ characterise:
 
 # What a run can be marked as from the Runs page ("Mark"). A marked run is
 # never processed, whatever the reason; the reason is shown and logged.
+# `frozen` is always offered as well: a frozen run isn't reprocessed either,
+# but its last finished integrate still goes into its datasets' reduce.
 run_marks: [bad, non-diffracting]
 
 # Run ranges: N, N-M (inclusive) or N- (open). Overlapping ranges are an error.

@@ -1407,7 +1407,7 @@ export interface components {
     MarkBody: {
       /**
        * Mark
-       * @description one of the config's run_marks; null unmarks
+       * @description one of the config's run_marks, or frozen; null unmarks
        */
       mark: string | null;
       /** Runs */

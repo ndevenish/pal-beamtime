@@ -54,6 +54,14 @@ const stat = (row: RunRow, key: string): number | null => {
   return typeof value === "number" ? value : null;
 };
 
+// A frozen run isn't reprocessed, but its last result still counts, so it
+// isn't shown as an error like the other marks
+const markState = (mark: string) => (mark === "frozen" ? "frozen" : "bad");
+const markTitle = (mark: string) =>
+  mark === "frozen"
+    ? "frozen: never reprocessed; its last integrate still goes into reduces"
+    : "marked: not processed";
+
 const detectorText = (row: RunRow) =>
   Object.entries(row.detectors)
     .map(([det, n]) => (n > 1 ? `${det}×${n}` : det))
@@ -149,9 +157,9 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
                 return (
                   <StateChip
                     key={s}
-                    state={bad ? "bad" : s}
+                    state={bad ? markState(label) : s}
                     label={states.length > 1 ? `${n} ${label}` : label}
-                    title={bad ? "marked: not processed" : undefined}
+                    title={bad ? markTitle(label) : undefined}
                   />
                 );
               })}
@@ -160,7 +168,8 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
         }
         const r = row.run;
         if (r.bad) {
-          return <StateChip state="bad" label={r.mark ?? "bad"} title="marked: not processed" />;
+          const mark = r.mark ?? "bad";
+          return <StateChip state={markState(mark)} label={mark} title={markTitle(mark)} />;
         }
         return r.ready_at ? (
           <StateChip state="ready" title={fmtTime(r.ready_at)} />

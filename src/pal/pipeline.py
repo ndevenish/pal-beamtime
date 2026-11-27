@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .config import Approach, Config, DatasetRule
+from .config import FROZEN, Approach, Config, DatasetRule
 from .db import Database
 from .geometry import GeometryError, read_refined
 
@@ -449,10 +449,22 @@ class DatasetStatus:
     integrate_jobs: dict[int, dict]
 
 
+def frozen_integrate(db: Database, run: int) -> dict | None:
+    """A frozen run's result: its newest finished integrate, whatever its inputs."""
+    jobs = db.jobs(stage="integrate", target=run_target(run), states=("done",), limit=1)
+    return jobs[0] if jobs else None
+
+
 def dataset_members(config: Config, db: Database, rule: DatasetRule) -> list[int]:
+    """Confirmed runs that match, leaving out marked ones, except frozen runs
+    with a finished integrate."""
     out = []
     for row in db.runs():
-        if row["bad"] or row["confirmed_at"] is None:
+        if row["confirmed_at"] is None:
+            continue
+        if row["bad"] and not (
+            row.get("mark") == FROZEN and frozen_integrate(db, row["run"])
+        ):
             continue
         ann = {k: row.get(k) for k in ("sample", "chip", "tags")}
         if rule.matches(row["run"], ann):
@@ -465,7 +477,13 @@ def dataset_status(config: Config, db: Database, name: str) -> DatasetStatus:
     members = dataset_members(config, db, rule)
     missing: dict[int, str] = {}
     jobs: dict[int, dict] = {}
+    frozen = {r["run"] for r in db.runs() if r.get("mark") == FROZEN}
     for run in members:
+        if run in frozen:
+            job = frozen_integrate(db, run)
+            assert job is not None  # a member only if it has one
+            jobs[run] = job
+            continue
         try:
             plan = plan_integrate(config, db, run)
         except Unresolvable as e:

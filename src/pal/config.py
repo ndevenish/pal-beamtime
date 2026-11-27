@@ -23,6 +23,11 @@ from .crystal import check_symmetry
 from .ranges import RangeMap, RunRange, parse_run_list
 
 STAGES = ("characterise", "integrate", "reduce", "downstream")
+# A run marked frozen is never reprocessed, like any marked run, but its last
+# finished integrate still goes into its datasets' reduce, whatever it was made
+# with: for old chips that shouldn't be redone with new approaches
+FROZEN = "frozen"
+
 Stage = Literal["characterise", "integrate", "reduce", "downstream"]
 
 
@@ -362,11 +367,17 @@ class Config(Strict):
     datasets: dict[str, DatasetRule] = {}
     characterise: CharacteriseConfig = CharacteriseConfig()
     # What a run can be marked as, from the Runs page: a marked run is never
-    # processed (and isn't pending), whatever the reason
+    # processed (and isn't pending), whatever the reason. FROZEN is always
+    # available too.
     run_marks: list[str] = ["bad", "non-diffracting"]
 
     # Not part of the file: where it was loaded from
     source: Path | None = Field(default=None, exclude=True)
+
+    @property
+    def marks(self) -> list[str]:
+        """The marks a run can be given: run_marks, and FROZEN."""
+        return [*self.run_marks, *([] if FROZEN in self.run_marks else [FROZEN])]
 
     @field_validator("run_marks")
     @classmethod

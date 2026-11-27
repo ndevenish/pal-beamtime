@@ -240,3 +240,41 @@ def test_retry_a_held_job(factory, db, clock):
     assert old["state"] == "cancelled" and "Permission denied" in old["message"]
     assert [j["state"] for j in db.jobs(stage="integrate")].count("queued") == 1
     assert scheduler.retry(job["id"], "me") == "not retried: cancelled"
+
+
+def test_frozen_runs_keep_their_result_in_reduce(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1, 2, 3])
+    db.annotate([1, 2, 3], {"sample": "cld", "tags": ["A"]})
+    db.confirm([1, 2], "test")
+    run_until_idle(scheduler)
+    old = {j["target"]: j["id"] for j in db.jobs(stage="integrate")}
+    db.set_mark([1], "frozen", "test")
+    db.confirm([3], "test")
+    db.set_mark([3], "frozen", "test")  # never integrated: left out
+
+    _, approach = config.approach("integrate")
+    factory.write(
+        approaches={
+            "integrate": {
+                "current": "v2",
+                "available": {
+                    "v2": {"script": approach.script, "params": {"extra_args": ["x=1"]}}
+                },
+            }
+        }
+    )
+    config = factory.load()
+    scheduler.config = config
+    outcome = scheduler.reprocess_stale("integrate", "test")
+    assert list(outcome) == ["run:2"]  # the frozen run isn't stale
+    run_until_idle(scheduler)
+
+    status = dataset_status(config, db, "cld_a")
+    assert status.members == [1, 2] and status.complete
+    assert status.integrate_jobs[1]["id"] == old["run:1"]
+    assert status.integrate_jobs[2]["id"] != old["run:2"]
+    (latest, *_) = db.jobs(stage="reduce")
+    assert sorted(latest["inputs"]["integrate_jobs"]) == sorted(
+        [old["run:1"], status.integrate_jobs[2]["id"]]
+    )
+    assert target_state(config, db, "reduce", "dataset:cld_a").status == "current"

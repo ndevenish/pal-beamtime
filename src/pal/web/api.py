@@ -28,7 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from ..approaches import BUILTIN_APPROACHES
-from ..config import STAGES, DatasetRule
+from ..config import FROZEN, STAGES, DatasetRule
 from ..config_edit import (
     ConflictError,
     Edit,
@@ -383,7 +383,9 @@ class RunsBody(Model):
 
 
 class MarkBody(RunsBody):
-    mark: str | None = Field(description="one of the config's run_marks; null unmarks")
+    mark: str | None = Field(
+        description="one of the config's run_marks, or frozen; null unmarks"
+    )
     who: str = ""
 
 
@@ -1016,9 +1018,9 @@ def build_router(engine: Engine) -> APIRouter:
     def mark(body: MarkBody, request: Request) -> Annotated:
         """Mark runs as not for processing, with a reason, or unmark them."""
         run_list = _ranges(body.runs)
-        if body.mark is not None and body.mark not in engine.config.run_marks:
+        if body.mark is not None and body.mark not in engine.config.marks:
             raise _invalid(
-                f"Unknown mark {body.mark!r}: one of {', '.join(engine.config.run_marks)}"
+                f"Unknown mark {body.mark!r}: one of {', '.join(engine.config.marks)}"
             )
         engine.db.set_mark(run_list, body.mark, who(request, body.who))
         engine.invalidate()
@@ -1397,7 +1399,7 @@ def _config_routes(
                 ConfigEditOut.model_validate(e)
                 for e in engine.db.config_edits(limit=10)
             ],
-            run_marks=cfg.run_marks,
+            run_marks=cfg.marks,
         )
 
     @api.post("/config/commit")
@@ -1495,7 +1497,7 @@ def _config_routes(
     def match_summary(rule: DatasetRule) -> Match:
         matched, confirmed = [], []
         for row in engine.db.runs():
-            if row["bad"]:
+            if row["bad"] and row.get("mark") != FROZEN:
                 continue
             ann = {k: row.get(k) for k in ("sample", "chip", "tags")}
             if rule.matches(row["run"], ann):

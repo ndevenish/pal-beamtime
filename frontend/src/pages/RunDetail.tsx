@@ -64,7 +64,12 @@ export default function RunDetail() {
                     label={`confirmed ${fmtTime(r.confirmed_at)} by ${r.confirmed_by ?? "?"}`}
                   />
                 )}
-                {r.bad && <StateChip state="bad" label={`marked ${r.mark ?? "bad"}`} />}
+                {r.bad && (
+                  <StateChip
+                    state={r.mark === "frozen" ? "frozen" : "bad"}
+                    label={`marked ${r.mark ?? "bad"}`}
+                  />
+                )}
                 <StateChip state={d.integrate.status} label={`integrate: ${d.integrate.status}`} />
                 <Muted>{d.integrate.detail}</Muted>
               </Box>
