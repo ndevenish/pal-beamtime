@@ -183,6 +183,7 @@ All can be switched off; processing never depends on them.
 | `pal confirm RUNS` | Approve runs for processing |
 | `pal render STAGE TARGET` | Print the job script, e.g. `pal render integrate run:2362` |
 | `pal nexus RUNS [--force]` | Make ready runs' .nxs files now, as the server would, with the best geometry known |
+| `pal extract RUN FRAMES [-o OUT]` | Copy frames of a run (from 1: `17`, `10-20`, `1,5,10-12`) into a standalone .nxs that doesn't need the h5, with the same geometry |
 | `pal rayonix2nxs FILE.h5 [-o OUT] [-d MM] ...` | Convert any Rayonix h5 to NeXus |
 | `pal reprocess STAGE [--yes]` | Show (then queue) stale targets |
 | `pal tick` | One watcher + scheduler pass, for cron instead of `serve` |

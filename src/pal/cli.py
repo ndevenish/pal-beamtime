@@ -286,6 +286,39 @@ def nexus(config_path: Path, runs: str, force: bool, dry_run: bool) -> None:
         sys.exit(1)
 
 
+@main.command()
+@_config_option
+@click.argument("run", type=int)
+@click.argument("frames")
+@click.option(
+    "-o",
+    "--output",
+    type=click.Path(path_type=Path),
+    help="File or directory to write. Default: RUN_FRAMES.nxs here.",
+)
+def extract(config_path: Path, run: int, frames: str, output: Path | None) -> None:
+    """Copy FRAMES of RUN (from 1, e.g. 17, 10-20 or 1,5,10-12) into a
+    standalone .nxs, which doesn't need the h5, made with the geometry the
+    server would use (see `pal nexus`)."""
+    from . import rayonix2nxs as converter
+    from .pipeline import Unresolvable, nexus_target
+
+    config, db = _load(config_path)
+    try:
+        target = nexus_target(config, db, run)
+    except Unresolvable as e:
+        raise click.ClickException(f"run {run}: {e}") from e
+    name = f"{target.raw.stem}_{frames.replace(',', '_')}.nxs"
+    if output is None:
+        output = Path(name)
+    elif output.is_dir():
+        output = output / name
+    click.echo(f"run {run}: frames {frames} -> {output} ({target.source})")
+    converter.main(
+        [str(target.raw), "-o", str(output), f"--frames={frames}", *target.args()]
+    )
+
+
 @main.command(
     context_settings={"ignore_unknown_options": True, "help_option_names": []},
     add_help_option=False,

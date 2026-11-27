@@ -458,6 +458,38 @@ class PyFAIGeometry(BaseModel):
     beam_slow: float
 
 
+def _frame_list(text: str) -> list[int]:
+    """Frame numbers from text like 5, 10-20 or 1,5,10-12."""
+    frames: list[int] = []
+    for part in text.split(","):
+        first, _, last = part.strip().partition("-")
+        lo = int(first)
+        hi = int(last) if last else lo
+        if hi < lo:
+            raise ValueError(f"{part}: range goes backwards")
+        frames.extend(range(lo, hi + 1))
+    return frames
+
+
+def _copy_frames(
+    data: h5py.Dataset, frames: list[int], group: h5py.Group, source: Path
+) -> None:
+    """Copy `frames` (from 0) of `data` into `group`, one frame at a time."""
+    out = group.create_dataset(
+        "data_000001",
+        shape=(len(frames), *data.shape[1:]),
+        dtype=data.dtype,
+        chunks=(1, *data.shape[1:]),
+        compression="gzip",
+        compression_opts=1,
+    )
+    for i, frame in enumerate(frames):
+        out[i] = data[frame]
+    # Where they came from, as attributes, which NXmx readers ignore
+    out.attrs["source_file"] = str(source)
+    out.attrs["source_frames"] = np.array(frames) + 1
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = ArgumentParser(description="Convert PAL Rayonix H5 file to nexus")
     parser.add_argument(
@@ -502,6 +534,18 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "-w", "--wavelength", help="Known wavelength (Angstrom)", type=float
     )
+    parser.add_argument(
+        "--frames",
+        metavar="SPEC",
+        type=_frame_list,
+        help="Only these frames (from 1), e.g. 5, 10-20 or 1,5,10-12; "
+        "implies --standalone",
+    )
+    parser.add_argument(
+        "--standalone",
+        action="store_true",
+        help="Copy the image data into the file instead of linking to the h5",
+    )
     args = parser.parse_args(argv)
 
     if not args.output:
@@ -512,15 +556,30 @@ def main(argv: list[str] | None = None) -> None:
     print(f"Reading {BOLD}{args.input}{NC}")
 
     source = PALH5(args.input)
+    data = source[source.run.data_path]
+    total = data.shape[0]
+    # Frames (from 0) copied into the file; None links to the h5's data
+    frames: list[int] | None = None
+    if args.frames is not None:
+        outside = [f for f in args.frames if not 1 <= f <= total]
+        if outside:
+            sys.exit(f"Error: frame {outside[0]} is outside 1-{total}")
+        frames = [f - 1 for f in args.frames]
+    elif args.standalone:
+        frames = list(range(total))
+    num_images = total if frames is None else len(frames)
+
     if args.input.resolve().parent == args.output.resolve().parent:
         if args.input.name == args.output.name:
             sys.exit("Error: Output filename is same as input filename")
-        print("Output to same folder as input; doing relative links")
-        source.filename = Path(args.input.name)
+        if frames is None:
+            print("Output to same folder as input; doing relative links")
+            source.filename = Path(args.input.name)
+    if frames is not None:
+        print(f"  copying {num_images} of {total} frames into the file")
 
     # NXmx requires an estimated end time
     rate = source.run["header/xray_repetition_rate"][()]
-    num_images = source[source.run.data_path].shape[0]
     end_time_estimated = source.run.time + datetime.timedelta(seconds=num_images / rate)
     pal_frequency = pint.Quantity(rate, "Hz")
 
@@ -649,7 +708,9 @@ def main(argv: list[str] | None = None) -> None:
                 type="Free-Electron Laser",
                 frequency=pal_frequency,
             ),
-            data=NXdata(data=h5py.ExternalLink(source.filename, source.run.data_path)),
+            data=NXdata(data=h5py.ExternalLink(source.filename, source.run.data_path))
+            if frames is None
+            else NXdata(),
             sample=sample,
             instrument=NXinstrument(
                 name=AttrStringShortName(value="PAL-SFX", short_name="PAL-SFX"),
@@ -671,11 +732,11 @@ def main(argv: list[str] | None = None) -> None:
     )
 
     assert root.entry is not None and root.entry.instrument is not None
+    wavelength = np.array(source.run.wavelength)
+    if frames is not None and wavelength.ndim == 1 and len(wavelength) == total:
+        wavelength = wavelength[frames]
     root.entry.instrument.beam = NXbeam(
-        incident_wavelength=pint.Quantity(
-            np.array(source.run.wavelength),
-            units="angstrom",
-        )
+        incident_wavelength=pint.Quantity(wavelength, units="angstrom")
     )
 
     print(f"Writing to {BOLD}{args.output}{NC}")
@@ -687,6 +748,8 @@ def main(argv: list[str] | None = None) -> None:
     try:
         with h5py.File(partial, "w") as nxs:
             root.apply_to_node(nxs)
+            if frames is not None:
+                _copy_frames(data, frames, nxs["entry/data"], args.input.resolve())
         partial.replace(args.output)
     finally:
         partial.unlink(missing_ok=True)

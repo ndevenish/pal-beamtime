@@ -33,6 +33,54 @@ def test_rayonix2nxs_output_directory(tmp_path):
     assert not (source.parent / "0000005.nxs").exists()
 
 
+def test_rayonix2nxs_copies_chosen_frames(tmp_path):
+    source = write_rayonix_h5(tmp_path / "0000005.h5", 5, n_frames=6, shape=(32, 48))
+    out = tmp_path / "out.nxs"
+    rayonix2nxs([str(source), "-o", str(out), "--frames", "2,4-5"])
+    with h5py.File(source, "r") as raw, h5py.File(out, "r") as f:
+        (run,) = raw.keys()
+        frames = raw[f"{run}/scan_dat/raymx_data"]
+        data = f["entry/data/data_000001"]
+        assert not isinstance(
+            f["entry/data"].get("data_000001", getlink=True), h5py.ExternalLink
+        )
+        assert data.shape == (3, 32, 48)
+        assert (data[0] == frames[1]).all() and (data[2] == frames[4]).all()
+        assert list(data.attrs["source_frames"]) == [2, 4, 5]
+        assert f["entry/sample/transformations/omega"].shape == (3,)
+        assert f["entry/instrument/beam/incident_wavelength"].shape == (3,)
+    source.unlink()  # stands alone
+    with h5py.File(out, "r") as f:
+        assert f["entry/data/data_000001"][1].shape == (32, 48)
+
+
+def test_rayonix2nxs_rejects_frames_outside_the_run(tmp_path):
+    source = write_rayonix_h5(tmp_path / "0000005.h5", 5, n_frames=4)
+    with pytest.raises(SystemExit, match="frame 5 is outside 1-4"):
+        rayonix2nxs([str(source), "-o", str(tmp_path / "x.nxs"), "--frames", "3-5"])
+
+
+def test_pal_extract(factory, db, clock, tmp_path):
+    factory.write(nexus={"distance": {"1-": 150}})
+    config = factory.load()
+    factory.add_run(1)
+    watcher = Watcher(config, db, clock=clock)
+    watcher.scan()
+    clock.advance(20)
+    watcher.scan()
+    out = tmp_path / "extracted"
+    out.mkdir()
+    result = CliRunner().invoke(
+        main, ["extract", "-c", str(factory.path), "1", "2-3", "-o", str(out)]
+    )
+    assert result.exit_code == 0, result.output
+    (made,) = out.iterdir()
+    assert made.name == "0000001_2-3.nxs"
+    with h5py.File(made, "r") as f:
+        assert f["entry/data/data_000001"].shape[0] == 2
+        assert f["entry/instrument/detector/distance"][()] == pytest.approx(150)
+
+
 def test_dimple_log_parsing():
     assert parse_dimple_log("R/Rfree 0.3000/0.3400 -> 0.2011/0.2412") == {
         "r_work": 0.2011,
