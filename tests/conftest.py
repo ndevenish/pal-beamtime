@@ -9,7 +9,7 @@ import yaml
 from pal.config import load_config
 from pal.db import Database
 from pal.jobs import EXIT_FILE
-from pal.synthetic import mark_still_writing, write_rayonix_h5
+from pal.synthetic import mark_still_writing, write_jungfrau_h5, write_rayonix_h5
 
 
 def base_config(root: Path) -> dict:
@@ -73,9 +73,15 @@ class ConfigFactory:
         return load_config(self.path)
 
     def add_run(
-        self, run: int, n_frames: int = 3, jungfrau: bool = False, writing=False
+        self,
+        run: int,
+        n_frames: int = 3,
+        jungfrau: bool = False,
+        writing=False,
+        jungfrau_frames: int | None = None,
     ) -> Path:
-        """writing: still being written, so it never becomes ready."""
+        """writing: still being written, so it never becomes ready.
+        jungfrau_frames: the Jungfrau's frame count, if not n_frames."""
         path = self.root / "visit" / "raw_data" / f"{run:07d}" / f"{run:07d}.h5"
         write_rayonix_h5(path, run, n_frames=n_frames)
         if writing:
@@ -88,8 +94,11 @@ class ConfigFactory:
                 / f"{run:07d}"
                 / f"{run:07d}_JFhM05_JF0.5M05_c0.h5"
             )
-            jf.parent.mkdir(parents=True, exist_ok=True)
-            jf.write_bytes(b"\0" * 100)
+            write_jungfrau_h5(
+                jf,
+                run,
+                n_frames=n_frames if jungfrau_frames is None else jungfrau_frames,
+            )
         return path
 
 

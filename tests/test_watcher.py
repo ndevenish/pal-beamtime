@@ -1,4 +1,6 @@
-from pal.synthetic import write_partial_copy, write_rayonix_h5
+from pathlib import Path
+
+from pal.synthetic import mark_still_writing, write_partial_copy, write_rayonix_h5
 from pal.watcher import Watcher, check_rayonix_h5, hdf5_write_state
 
 
@@ -166,3 +168,77 @@ def test_pal_layout_matches_only_real_files(factory, db, clock, tmp_path):
         ("0000004_JFhM05_JF0.5M05_c0.h5", 4, "jungfrau"),
         ("0000004_JFhM05_JF0.5M05_c1.h5", 4, "jungfrau"),
     ]
+
+
+def jungfrau_watcher(factory, db, clock) -> Watcher:
+    detectors = factory.data["detectors"]
+    detectors["jungfrau"]["kind"] = "jungfrau"
+    factory.write(detectors=detectors)
+    return Watcher(factory.load(), db, clock=clock)
+
+
+def jungfrau_file(db, run: int) -> dict:
+    return next(f for f in db.files(run) if f["detector"] == "jungfrau")
+
+
+def test_closed_jungfrau_file_with_the_rayonix_frame_count(factory, db, clock):
+    watcher = jungfrau_watcher(factory, db, clock)
+    factory.add_run(1, jungfrau=True)
+    watcher.scan()
+    clock.advance(20)
+    watcher.scan()
+    # Like the Rayonix: the newest run needn't wait lone_stable_seconds
+    jf = jungfrau_file(db, 1)
+    assert jf["ready_at"] is not None
+    assert jf["n_frames"] == 3 and jf["expected_frames"] == 3
+
+
+def test_jungfrau_frame_count_tolerance(factory, db, clock):
+    watcher = jungfrau_watcher(factory, db, clock)
+    factory.add_run(1, n_frames=10, jungfrau=True, jungfrau_frames=8)
+    factory.add_run(2, n_frames=10, jungfrau=True, jungfrau_frames=7)
+    watcher.scan()
+    clock.advance(1000)
+    watcher.scan()
+    assert jungfrau_file(db, 1)["ready_at"] is not None
+    short = jungfrau_file(db, 2)
+    assert short["ready_at"] is None
+    assert short["check_error"] == "7 frames, but the Rayonix file has 10"
+
+
+def test_jungfrau_mid_write_snapshot_is_not_ready(factory, db, clock):
+    watcher = jungfrau_watcher(factory, db, clock)
+    factory.add_run(1, jungfrau=True)
+    factory.add_run(2)
+    mark_still_writing(Path(jungfrau_file_path(factory, 1)))
+    watcher.scan()
+    clock.advance(1000)
+    watcher.scan()
+    jf = jungfrau_file(db, 1)
+    assert jf["ready_at"] is None and "open for writing" in jf["check_error"]
+
+
+def test_jungfrau_waits_for_the_rayonix_count(factory, db, clock):
+    watcher = jungfrau_watcher(factory, db, clock)
+    factory.add_run(1, jungfrau=True, writing=True)  # the Rayonix never finishes
+    watcher.scan()
+    clock.advance(20)
+    watcher.scan()
+    jf = jungfrau_file(db, 1)
+    assert jf["ready_at"] is None
+    assert jf["check_error"] == "waiting for the Rayonix file's frame count"
+    # ...but not for ever
+    clock.advance(100)
+    watcher.scan()
+    jf = jungfrau_file(db, 1)
+    assert jf["ready_at"] is not None and jf["expected_frames"] is None
+
+
+def jungfrau_file_path(factory, run: int) -> Path:
+    return (
+        factory.root
+        / "visit"
+        / "raw_data_jf"
+        / f"{run:07d}"
+        / f"{run:07d}_JFhM05_JF0.5M05_c0.h5"
+    )

@@ -29,12 +29,17 @@ class ContentCheck:
     n_frames: int | None
     expected_frames: int | None
     error: str | None = None
+    # How far n_frames may be from expected_frames
+    tolerance: int = 0
 
     @property
     def ok(self) -> bool:
         if self.error:
             return False
-        if self.expected_frames is not None and self.n_frames != self.expected_frames:
+        if self.expected_frames is not None and (
+            self.n_frames is None
+            or abs(self.n_frames - self.expected_frames) > self.tolerance
+        ):
             return False
         return True
 
@@ -107,6 +112,30 @@ def check_rayonix_h5(
         return ContentCheck(None, None, f"{type(e).__name__}: {e}")
 
 
+def check_jungfrau_h5(path: Path) -> ContentCheck:
+    """Open a PAL Jungfrau h5 (one module) and check its frames are readable."""
+    import h5py  # imported late so HDF5_USE_FILE_LOCKING is already set
+
+    try:
+        with h5py.File(path, "r") as handle:
+            groups = [k for k in handle.keys() if k.startswith("R") and k[1:].isdigit()]
+            if len(groups) != 1:
+                return ContentCheck(
+                    None, None, f"expected one R#### group, found {groups}"
+                )
+            modules = list(handle[groups[0]]["scan_dat"].keys())
+            if len(modules) != 1:
+                return ContentCheck(None, None, f"expected one module, found {modules}")
+            data = handle[groups[0]]["scan_dat"][modules[0]]["data"]
+            n_frames = int(data.shape[0])
+            if n_frames == 0:
+                return ContentCheck(0, None, "no frames")
+            data[n_frames - 1]
+            return ContentCheck(n_frames, None)
+    except Exception as e:  # noqa: BLE001 - any read failure means not ready yet
+        return ContentCheck(None, None, f"{type(e).__name__}: {e}")
+
+
 class Watcher:
     def __init__(self, config: Config, db: Database, clock=time.time):
         self.config = config
@@ -149,6 +178,34 @@ class Watcher:
         newly_ready = self._update_readiness(now)
         return {"files": len(files), "newly_ready_runs": newly_ready}
 
+    def _check_jungfrau(
+        self, row: dict, rows: list[dict], quiet_for: float
+    ) -> ContentCheck:
+        """A Jungfrau file is expected to have its run's Rayonix frame count,
+        within `jungfrau_frame_tolerance`. With no Rayonix file, or one that
+        hasn't become ready in lone_stable_seconds, its own check is enough."""
+        cfg = self.config.readiness
+        check = check_jungfrau_h5(Path(row["path"]))
+        if not check.ok:
+            return check
+        rayonix = [
+            r for r in rows if self.config.detectors[r["detector"]].kind == "rayonix"
+        ]
+        if len(rayonix) != 1:
+            return check
+        if rayonix[0]["ready_at"] is None or rayonix[0]["n_frames"] is None:
+            if quiet_for < cfg.lone_stable_seconds:
+                check.error = "waiting for the Rayonix file's frame count"
+            return check
+        check.expected_frames = rayonix[0]["n_frames"]
+        check.tolerance = cfg.jungfrau_frame_tolerance
+        if not check.ok:
+            check.error = (
+                f"{check.n_frames} frames, but the Rayonix file has "
+                f"{check.expected_frames}"
+            )
+        return check
+
     def _update_readiness(self, now: float) -> int:
         cfg = self.config.readiness
         max_run = self.db.max_run() or 0
@@ -160,6 +217,10 @@ class Watcher:
         runs = {r["run"]: r for r in self.db.runs()}
         for run, rows in by_run.items():
             later_run_exists = run < max_run
+            # Rayonix first: a Jungfrau file is checked against its frame count
+            rows.sort(
+                key=lambda r: self.config.detectors[r["detector"]].kind != "rayonix"
+            )
             for row in rows:
                 if row["ready_at"] is not None:
                     continue
@@ -167,15 +228,18 @@ class Watcher:
                 if quiet_for < cfg.stable_seconds:
                     continue
                 det: DetectorConfig = self.config.detectors[row["detector"]]
-                if det.kind == "rayonix" and cfg.content_check:
+                if det.kind in ("rayonix", "jungfrau") and cfg.content_check:
                     # The superblock says directly whether the writer finished,
                     # so the newest run needn't wait lone_stable_seconds
                     error = hdf5_write_state(Path(row["path"]))
                     check = None
                     if error is None:
-                        check = check_rayonix_h5(
-                            Path(row["path"]), run, cfg.expected_frames_path
-                        )
+                        if det.kind == "rayonix":
+                            check = check_rayonix_h5(
+                                Path(row["path"]), run, cfg.expected_frames_path
+                            )
+                        else:
+                            check = self._check_jungfrau(row, rows, quiet_for)
                         if not check.ok:
                             error = check.error or (
                                 f"{check.n_frames} of {check.expected_frames} frames"

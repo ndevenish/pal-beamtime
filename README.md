@@ -58,9 +58,12 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   saying the writer closed them, with an end-of-file address equal to the
   file's size (this catches a copy rsync took mid-run), and their last frame
   must read back (opened without HDF5 file locking); if `expected_frames_path`
-  is set, the frame count must match. Other files, or Rayonix files with
-  `content_check: false`, also need a later run to exist or to have been quiet
-  for `lone_stable_seconds`. A run is ready when all its `role: process` files
+  is set, the frame count must match. Jungfrau h5 files (`kind: jungfrau`)
+  get the same superblock and last-frame check, and must have their run's
+  Rayonix frame count give or take `jungfrau_frame_tolerance` (2); with no
+  Rayonix file, or one not ready after `lone_stable_seconds`, their own check
+  is enough. Other files, or any with `content_check: false`, also need a
+  later run to exist or to have been quiet for `lone_stable_seconds`. A run is ready when all its `role: process` files
   are; `role: track` files (e.g. JUNGFRAU) are recorded but never block.
 - **Confirmation.** Nothing runs with missing metadata. Ready runs appear on
   the Pending page with their resolved parameters; a run whose sample,

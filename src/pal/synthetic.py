@@ -47,6 +47,25 @@ def write_rayonix_h5(
     return path
 
 
+def write_jungfrau_h5(
+    path: Path, run: int, n_frames: int = 4, shape: tuple[int, int] = (16, 32)
+) -> Path:
+    """A PAL Jungfrau h5: corrected frames (keV) under one module's group."""
+    import h5py
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(run)
+    with h5py.File(path, "w") as f:
+        module = f.create_group(f"R{run:04d}/scan_dat/JF0.5M05_c0")
+        module.create_dataset(
+            "data",
+            data=rng.normal(0, 0.3, size=(n_frames, *shape)).astype(np.float32),
+            chunks=(1, *shape),
+        )
+        module["framenum"] = np.arange(n_frames, dtype=np.uint64)
+    return path
+
+
 def write_partial_copy(source: Path, dest: Path, fraction: float) -> Path:
     """Copy the first part of a file, as an in-progress transfer would leave it."""
     data = source.read_bytes()
@@ -74,8 +93,7 @@ def make_demo_visit(root: Path, runs: list[int], n_frames: int = 4) -> list[Path
         h5 = root / "raw_data" / f"{run:07d}" / f"{run:07d}.h5"
         out.append(write_rayonix_h5(h5, run, n_frames=n_frames))
         jf = root / "raw_data_jf" / f"{run:07d}" / f"{run:07d}_JFhM05_JF0.5M05_c0.h5"
-        jf.parent.mkdir(parents=True, exist_ok=True)
-        jf.write_bytes(b"\0" * 1024)
+        write_jungfrau_h5(jf, run, n_frames=n_frames)
     return out
 
 

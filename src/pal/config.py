@@ -96,13 +96,16 @@ class ReadinessConfig(Strict):
     # File size and mtime unchanged for this long...
     stable_seconds: float = 60
     # ...and either a later run exists, or it has been stable for this long.
-    # Not for Rayonix files under content_check: their superblock says.
+    # Not for Rayonix or Jungfrau files under content_check: their superblock says.
     lone_stable_seconds: float = 600
-    # Once stable, check a Rayonix h5's superblock says its writer closed it
-    # and it is all present, then open it and read the last frame
+    # Once stable, check a Rayonix or Jungfrau h5's superblock says its writer
+    # closed it and it is all present, then open it and read the last frame
     content_check: bool = True
     # HDF5 path (formatted with run) holding the expected frame count, if known
     expected_frames_path: str | None = None
+    # A Jungfrau file is expected to have its run's Rayonix frame count, give
+    # or take this many (the detectors stop separately)
+    jungfrau_frame_tolerance: int = 2
 
 
 class NexusConfig(Strict):
