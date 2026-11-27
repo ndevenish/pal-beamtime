@@ -109,7 +109,7 @@ def test_jobs_run_the_copy(factory, db, clock):
     job = db.jobs(stage="characterise")[0]
     copy = Path(job["inputs"]["quicken"]["copy"])
     assert copy.parent == config.visit.proc_path() / ".pal-bin" and copy.is_file()
-    script = (Path(job["workdir"]) / "run.sh").read_text()
+    script = (Path(job["workdir"]) / "job.sh").read_text()
     assert f'"{copy}" screen' in script and str(quicken) not in script
 
 

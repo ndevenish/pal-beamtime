@@ -33,7 +33,14 @@ EXIT_FILE = ".exit_code"
 _env = Environment(undefined=StrictUndefined, keep_trailing_newline=True)
 
 
+# Every line a job prints gets this prefix (ISO local time, to the second),
+# added by run.sh as the line arrives (see WRAPPER).
+LINE_TIME_FORMAT = "%Y-%m-%dT%H:%M:%S"
+JOB_SCRIPT = "job.sh"
+
+
 def render_script(config: Config, plan: Plan) -> str:
+    """The job's own script (job.sh): software setup and the approach."""
     if plan.approach.script is None:
         raise ValueError(f"approach for {plan.target} has no script")
     body = _env.from_string(plan.approach.script).render(
@@ -43,14 +50,38 @@ def render_script(config: Config, plan: Plan) -> str:
     return "\n".join(
         [
             "#!/bin/bash",
-            f"# pal job: {plan.stage} {plan.target} approach={plan.approach_name}",
-            f"# input hash: {plan.input_hash}",
+            *_header(plan),
             "set -euo pipefail",
+            'cd "$(dirname "$0")"',
+            setup,
+            body.strip(),
+            "",
+        ]
+    )
+
+
+def _header(plan: Plan) -> list[str]:
+    return [
+        f"# pal job: {plan.stage} {plan.target} approach={plan.approach_name}",
+        f"# input hash: {plan.input_hash}",
+    ]
+
+
+def render_wrapper(plan: Plan) -> str:
+    """run.sh, what every backend runs: job.sh with each output line
+    timestamped, writing the start time and then the exit code. The exit
+    code is job.sh's; it is written once all its output is in the log."""
+    return "\n".join(
+        [
+            "#!/bin/bash",
+            *_header(plan),
+            f"# Runs {JOB_SCRIPT}, timestamping each line it prints",
             'cd "$(dirname "$0")"',
             f"trap 'echo $? > {EXIT_FILE}' EXIT",
             f"date +%s > {STARTED_FILE}",
-            setup,
-            body.strip(),
+            f"bash {JOB_SCRIPT} 2>&1 |",
+            f"    awk '{{ print strftime(\"{LINE_TIME_FORMAT}\"), $0; fflush() }}'",
+            'exit "${PIPESTATUS[0]}"',
             "",
         ]
     )
@@ -81,8 +112,9 @@ def prepare_workdir(config: Config, plan: Plan, job_id: int) -> Path:
             str(workdir.with_name(f"{workdir.name}.attempt-{int(time.time())}")),
         )
     workdir.mkdir(parents=True)
+    (workdir / JOB_SCRIPT).write_text(render_script(config, plan))
     script = workdir / "run.sh"
-    script.write_text(render_script(config, plan))
+    script.write_text(render_wrapper(plan))
     script.chmod(0o755)
     for tool in JOBTOOLS.glob("*.py"):
         shutil.copy(tool, workdir / tool.name)

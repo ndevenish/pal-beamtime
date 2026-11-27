@@ -134,7 +134,7 @@ def test_frontend_nproc_in_the_script(factory, db, clock):
     updates = {**FRONTEND, "frontend": {"nproc": 6}}
     config, scheduler, backend, frontend = _scheduler(factory, db, clock, [1], updates)
     scheduler.tick()
-    script = (frontend.workdirs[frontend.submitted[0]["id"]] / "run.sh").read_text()
+    script = (frontend.workdirs[frontend.submitted[0]["id"]] / "job.sh").read_text()
     assert "NPROC=6\n" in script and "_CONDOR_JOB_AD" not in script
 
 

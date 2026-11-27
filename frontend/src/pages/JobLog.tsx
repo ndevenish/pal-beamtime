@@ -91,6 +91,38 @@ const timeFormat = new Intl.DateTimeFormat(undefined, {
   hour12: false,
 });
 
+// The time run.sh puts at the start of every line (jobs.LINE_TIME_FORMAT)
+const STAMP = /^(\d{4}-\d\d-\d\dT(\d\d:\d\d:\d\d)) /;
+
+// Lines shown together under one time: those printed in the same second,
+// by the job's own timestamps, else (older logs) a chunk as it arrived
+type Row = { time: string | null; title?: string; stamp?: string; text: string };
+
+function toRows(chunks: Chunk[]): Row[] {
+  const rows: Row[] = [];
+  for (const c of chunks) {
+    const first = rows.length; // this chunk's rows start here
+    for (const line of c.text.split(/(?<=\n)/)) {
+      const m = STAMP.exec(line);
+      const last = rows[rows.length - 1];
+      if (m) {
+        const text = line.slice(m[0].length);
+        if (last?.stamp === m[1]) last.text += text;
+        else rows.push({ time: m[2], title: `printed ${m[1]}`, stamp: m[1], text });
+      } else if (rows.length > first) {
+        last.text += line;
+      } else {
+        rows.push({
+          time: c.at && timeFormat.format(c.at),
+          title: c.at ? `arrived ${c.at.toLocaleString()}` : undefined,
+          text: line,
+        });
+      }
+    }
+  }
+  return rows;
+}
+
 /** Follow a job's log over server-sent events. */
 function useLogStream(jobId: number) {
   const [log, setLog] = useState<Log>({ before: NOTHING_BEFORE, chunks: [] });
@@ -139,8 +171,9 @@ export default function JobLog() {
   });
   const { log, state, status } = useLogStream(jobId);
   const { before, chunks } = log;
-  // Colours and bold from ANSI codes, each chunk carrying on the last's style
-  const styled = useMemo(() => parseAnsiTexts(chunks.map((c) => c.text)), [chunks]);
+  const rows = useMemo(() => toRows(chunks), [chunks]);
+  // Colours and bold from ANSI codes, each row carrying on the last's style
+  const styled = useMemo(() => parseAnsiTexts(rows.map((r) => r.text)), [rows]);
   const pre = useRef<HTMLPreElement>(null);
   const [follow, setFollow] = useState(true);
 
@@ -218,19 +251,19 @@ export default function JobLog() {
             {beforeText(before)}
           </Box>
         )}
-        {chunks.some((c) => c.text)
-          ? chunks.map((c, i) => (
+        {rows.some((r) => r.text)
+          ? rows.map((r, i) => (
               <Box key={i} sx={{ display: "flex" }}>
                 <Box
                   component="span"
-                  title={c.at ? `arrived ${c.at.toLocaleString()}` : undefined}
+                  title={r.title}
                   sx={{
                     flex: "0 0 9ch",
                     color: "text.disabled",
                     userSelect: "none",
                   }}
                 >
-                  {c.at && timeFormat.format(c.at)}
+                  {r.time}
                 </Box>
                 <Box component="span" sx={{ flex: 1, minWidth: 0 }}>
                   <AnsiSpans spans={styled[i]} />

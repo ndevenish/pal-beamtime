@@ -77,7 +77,7 @@ def test_queued_job_keeps_its_cell_decision_once_sample_assigned(factory, db, cl
     assert scheduler.submit_queued() == 1
     job = db.jobs(stage="characterise")[0]
     assert job["state"] == "submitted" and job["inputs"]["cells"] is True
-    script = (Path(job["workdir"]) / "run.sh").read_text()
+    script = (Path(job["workdir"]) / "job.sh").read_text()
     assert "output.cells=cells.json" in script
 
 

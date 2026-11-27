@@ -104,7 +104,7 @@ def test_series_repeat_products(factory, db, clock):
     reduce_job = db.jobs(stage="reduce", target="dataset:cld_split")[0]
     labels = [p["label"] for p in db.products(reduce_job["id"])]
     assert labels == ["all", "odd", "even"]
-    script = (__import__("pathlib").Path(reduce_job["workdir"]) / "run.sh").read_text()
+    script = (__import__("pathlib").Path(reduce_job["workdir"]) / "job.sh").read_text()
     assert "series_repeat=2" in script
     targets = sorted(j["target"] for j in db.jobs(stage="downstream"))
     assert targets == [
