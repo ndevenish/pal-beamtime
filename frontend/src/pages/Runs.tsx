@@ -40,7 +40,7 @@ import {
   runFilter,
 } from "../format";
 import { useWho } from "../who";
-import { counts, foldKey, foldRuns, groupId, sum } from "./runGroups";
+import { counts, distinct, foldKey, foldRuns, groupId, sum } from "./runGroups";
 
 type RunRow = Schemas["RunSummary"];
 
@@ -61,7 +61,8 @@ const detectorText = (row: RunRow) =>
 
 /** The Runs table's columns; `toggle` folds or unfolds a block. */
 function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
-  // A column whose value is the run's, or for a block what its runs share
+  // A column whose value is the run's, or for a block its runs' values: one
+  // if they share it, else each ("—" for none). A chip's runs can differ.
   const shared = (
     field: string,
     headerName: string,
@@ -71,7 +72,11 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
     field,
     headerName,
     width,
-    value: (row) => value(row.kind === "run" ? row.run : row.runs[0]),
+    value: (row) => {
+      if (row.kind === "run") return value(row.run);
+      const values = distinct(row.runs.map((r) => value(r) || "—"));
+      return values.length === 1 && values[0] === "—" ? null : values.join(", ");
+    },
   });
   // A number column, summed over a block
   const summed = (
@@ -130,12 +135,32 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
         return r.bad ? (r.mark ?? "bad") : r.ready_at ? "ready" : "arriving";
       },
       render: (row) => {
-        const r = row.kind === "run" ? row.run : row.runs[0];
+        if (row.kind === "group") {
+          const states = counts(
+            row.runs.map((r) =>
+              r.bad ? `bad:${r.mark ?? "bad"}` : r.ready_at ? "ready" : "arriving",
+            ),
+          );
+          return (
+            <Box component="span" sx={{ display: "inline-flex", gap: 0.5 }}>
+              {states.map(([s, n]) => {
+                const bad = s.startsWith("bad:");
+                const label = bad ? s.slice(4) : s;
+                return (
+                  <StateChip
+                    key={s}
+                    state={bad ? "bad" : s}
+                    label={states.length > 1 ? `${n} ${label}` : label}
+                    title={bad ? "marked: not processed" : undefined}
+                  />
+                );
+              })}
+            </Box>
+          );
+        }
+        const r = row.run;
         if (r.bad) {
           return <StateChip state="bad" label={r.mark ?? "bad"} title="marked: not processed" />;
-        }
-        if (row.kind === "group") {
-          return <StateChip state={r.ready_at ? "ready" : "arriving"} />;
         }
         return r.ready_at ? (
           <StateChip state="ready" title={fmtTime(r.ready_at)} />
@@ -150,9 +175,24 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
     shared("chip", "Chip", 90, (r) => r.chip),
     {
       ...shared("tags", "Tags", 160, (r) => r.tags.join(", ")),
-      render: (row) => (
-        <TagChips tags={(row.kind === "run" ? row.run : row.runs[0]).tags} empty="" />
-      ),
+      render: (row) => {
+        if (row.kind === "run") return <TagChips tags={row.run.tags} empty="" />;
+        // The tags every run has, and a note if some have others
+        const common = row.runs[0].tags.filter((t) => row.runs.every((r) => r.tags.includes(t)));
+        const others = distinct(row.runs.flatMap((r) => r.tags)).filter((t) => !common.includes(t));
+        return (
+          <>
+            <TagChips tags={common} empty="" />
+            {others.length > 0 && (
+              <Tooltip title={others.join(", ")}>
+                <span>
+                  <Muted> +some</Muted>
+                </span>
+              </Tooltip>
+            )}
+          </>
+        );
+      },
     },
     {
       field: "confirmed_at",
@@ -163,11 +203,24 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
         return r.confirmed_at ?? (r.ready_at && !r.bad ? 0 : null);
       },
       render: (row) => {
-        const r = row.kind === "run" ? row.run : row.runs[0];
+        if (row.kind === "group") {
+          const confirmed = row.runs.filter((r) => r.confirmed_at).length;
+          const pending = row.runs.filter((r) => !r.confirmed_at && r.ready_at && !r.bad).length;
+          const all = confirmed === row.runs.length;
+          return (
+            <>
+              {confirmed > 0 && <Muted>{all ? "confirmed" : `${confirmed} confirmed`} </Muted>}
+              {pending > 0 && (
+                <Link to="/pending">
+                  {pending === row.runs.length ? "pending" : `${pending} pending`}
+                </Link>
+              )}
+            </>
+          );
+        }
+        const r = row.run;
         if (r.confirmed_at) {
-          return row.kind === "group" ? (
-            <Muted>confirmed</Muted>
-          ) : (
+          return (
             <Tooltip title={r.confirmed_by ?? ""}>
               <span>{fmtTime(r.confirmed_at)}</span>
             </Tooltip>

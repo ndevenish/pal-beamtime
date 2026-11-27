@@ -1,6 +1,9 @@
 /** Folding consecutive runs that look alike into one row of the Runs table. */
 
-/** What a run must share with its neighbours to fold with them. */
+/**
+ * What a run must share with its neighbours to fold with them: its chip, if it
+ * has one; otherwise everything else about it.
+ */
 export interface Foldable {
   run: number;
   sample?: string | null;
@@ -14,6 +17,7 @@ export interface Foldable {
 }
 
 export function foldKey(r: Foldable): string {
+  if (r.chip) return JSON.stringify(["chip", r.chip]);
   return JSON.stringify([
     r.sample ?? null,
     r.chip ?? null,
@@ -53,6 +57,11 @@ export function foldRuns<T extends { run: number }>(rows: T[], key: (r: T) => st
 /** A block's id in the table: by its lowest run, which stays put as new runs join. */
 export function groupId(runs: { run: number }[]): string {
   return `g:${Math.min(...runs.map((r) => r.run))}`;
+}
+
+/** The distinct values, in order of first appearance. */
+export function distinct<T>(values: T[]): T[] {
+  return [...new Set(values)];
 }
 
 /** The sum of the numbers, or null if there are none. */
