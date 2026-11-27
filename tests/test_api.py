@@ -778,3 +778,21 @@ def test_annotating_an_open_range_annotates_new_runs(app_client):
     # Ahead of the runs: nothing yet, but new ones from 50 on will be
     r = client.post("/api/annotate", json={"runs": "50-", "chip": "z"})
     assert r.json() == {"runs": [], "auto": True}
+
+
+def test_annotating_runs_not_seen_yet(app_client):
+    """With the copy lag, people annotate runs before their data arrive: the
+    annotation waits for the run."""
+    client, engine = app_client
+    r = client.post("/api/annotate", json={"runs": "2-6", "sample": "cld", "chip": "x"})
+    assert r.json()["runs"] == [2, 3, 4, 5, 6] and not r.json()["auto"]
+    assert engine.db.run(5) is None
+    with engine.db.connect() as conn:
+        conn.execute("INSERT INTO runs(run, first_seen) VALUES (5, ?)", (time.time(),))
+    run = engine.db.run(5)
+    assert run["sample"] == "cld" and run["chip"] == "x"
+    assert [r["run"] for r in client.get("/api/runs").json() if r["chip"] == "x"] == [
+        5,
+        3,
+        2,
+    ]
