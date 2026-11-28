@@ -27,7 +27,7 @@ import { useWho } from "../who";
 
 const ACTIVE = ["queued", "submitted", "running", "held"];
 const STATES = { active: "active", failed: "failed", done: "done", all: "" };
-const STAGES = ["characterise", "integrate", "reduce", "downstream"];
+const STAGES = ["characterise", "integrate", "reduce", "downstream", "xes", "xes_reduce"];
 
 export default function Jobs() {
   const [params, setParams] = useSearchParams();
