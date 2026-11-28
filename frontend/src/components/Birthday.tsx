@@ -3,8 +3,17 @@ import Box from "@mui/material/Box";
 import { useState } from "react";
 import { useWho } from "../who";
 
-/** A birthday greeting for whoever's name is in the header. */
-const BIRTHDAYS = new Set(["pierre"]);
+/** A birthday greeting for whoever's name is in the header, on their birthday from 6am. */
+const BIRTHDAYS: Record<string, { month: number; day: number }> = {
+  pierre: { month: 11, day: 29 },
+};
+
+function isBirthday(name: string, now = new Date()): boolean {
+  const b = BIRTHDAYS[name.toLowerCase()];
+  return Boolean(
+    b && now.getMonth() + 1 === b.month && now.getDate() === b.day && now.getHours() >= 6,
+  );
+}
 
 const COLOURS = ["#e53935", "#fb8c00", "#fdd835", "#43a047", "#1e88e5", "#8e24aa", "#ec407a"];
 const EDGE = 64; // px of each side that the confetti falls in
@@ -101,7 +110,7 @@ function ConfettiEdge({ side }: { side: "left" | "right" }) {
 export default function Birthday() {
   const { who } = useWho();
   const name = who.trim();
-  if (!BIRTHDAYS.has(name.toLowerCase())) return null;
+  if (!isBirthday(name)) return null;
   return (
     <>
       <Box
