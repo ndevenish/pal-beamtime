@@ -749,13 +749,20 @@ class Database:
             ).fetchall()
             return {r["target"]: _decode(r, ("inputs", "stats")) for r in rows}
 
-    def latest_jobs_by_approach(self, stage: str) -> list[dict]:
-        """The most recent job for every target and approach of a stage."""
+    def latest_jobs_by_approach(
+        self, stage: str, states: tuple[str, ...] | None = None
+    ) -> list[dict]:
+        """The most recent job (of `states`, if given) for every target and
+        approach of a stage."""
+        where, args = "stage=?", [stage]
+        if states:
+            where += f" AND state IN ({','.join('?' * len(states))})"
+            args.extend(states)
         with self.connect() as conn:
             rows = conn.execute(
                 "SELECT * FROM jobs WHERE id IN "
-                "(SELECT MAX(id) FROM jobs WHERE stage=? GROUP BY target, approach)",
-                (stage,),
+                f"(SELECT MAX(id) FROM jobs WHERE {where} GROUP BY target, approach)",
+                args,
             ).fetchall()
             return [_decode(r, ("inputs", "stats")) for r in rows]
 

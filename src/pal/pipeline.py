@@ -575,6 +575,33 @@ class DatasetStatus:
     complete: bool
     missing: dict[int, str]  # run -> why it is not complete
     integrate_jobs: dict[int, dict]
+    # Handles (stage_target) of the missing runs' integrations that are stale,
+    # so wait for a person to reprocess them
+    stale: list[str] = field(default_factory=list)
+
+
+def _not_current(
+    config: Config, db: Database, stage: str, run: int, approach: str
+) -> tuple[str, str | None]:
+    """Why a member run has no result of a per-run stage for its current
+    inputs, and its handle if that is because its result is stale (which
+    waits for a person: the scheduler only runs a stage once by itself)."""
+    jobs = [
+        j
+        for j in db.jobs(stage=stage, target=run_target(run))
+        if j["state"] != "cancelled"
+    ]
+    if not jobs:
+        return f"waiting for its first {stage} job", None
+    why = (
+        "inputs changed since its last result"
+        if any(j["approach"] == approach for j in jobs)
+        else f"no result with {approach} yet"
+    )
+    return (
+        f"stale ({why}): waiting to be reprocessed from the Stale page",
+        stage_target(config, stage, run, approach),
+    )
 
 
 def frozen_integrate(
@@ -607,6 +634,7 @@ def dataset_status(config: Config, db: Database, name: str) -> DatasetStatus:
     members = dataset_members(config, db, rule)
     missing: dict[int, str] = {}
     jobs: dict[int, dict] = {}
+    stale: list[str] = []
     frozen = {r["run"] for r in db.runs() if r.get("mark") == FROZEN}
     for run in members:
         if run in frozen:
@@ -621,13 +649,15 @@ def dataset_status(config: Config, db: Database, name: str) -> DatasetStatus:
             continue
         job = db.job_for_hash("integrate", plan.target, plan.input_hash)
         if job is None:
-            missing[run] = "not integrated with current inputs"
+            missing[run], handle = _not_current(config, db, "integrate", run, approach)
+            if handle:
+                stale.append(handle)
         elif job["state"] != "done":
             missing[run] = f"integrate {job['state']}"
         else:
             jobs[run] = job
     complete = bool(members) and not missing
-    return DatasetStatus(name, rule, members, complete, missing, jobs)
+    return DatasetStatus(name, rule, members, complete, missing, jobs, stale)
 
 
 def plan_reduce(config: Config, db: Database, name: str, partial: bool = False) -> Plan:
@@ -816,6 +846,7 @@ class XesDatasetStatus:
     missing: dict[int, str]
     jobs: dict[int, dict]
     sums: dict[int, Path]  # each run's saved detector sum, from its xes job
+    stale: list[str] = field(default_factory=list)  # as DatasetStatus.stale
 
 
 def xes_sum(job: dict) -> Path | None:
@@ -843,6 +874,7 @@ def xes_dataset_status(config: Config, db: Database, name: str) -> XesDatasetSta
     missing: dict[int, str] = {}
     jobs: dict[int, dict] = {}
     sums: dict[int, Path] = {}
+    stale: list[str] = []
     for run in dataset_members(config, db, rule):
         if not jungfrau_files(config, db, run):
             continue
@@ -861,7 +893,9 @@ def xes_dataset_status(config: Config, db: Database, name: str) -> XesDatasetSta
                 continue
             job = db.job_for_hash("xes", plan.target, plan.input_hash)
             if job is None:
-                missing[run] = "no XES result with current inputs"
+                missing[run], handle = _not_current(config, db, "xes", run, approach)
+                if handle:
+                    stale.append(handle)
                 continue
             if job["state"] != "done":
                 missing[run] = f"xes {job['state']}"
@@ -876,7 +910,7 @@ def xes_dataset_status(config: Config, db: Database, name: str) -> XesDatasetSta
         jobs[run] = job
         sums[run] = path
     complete = bool(members) and not missing
-    return XesDatasetStatus(name, members, complete, missing, jobs, sums)
+    return XesDatasetStatus(name, members, complete, missing, jobs, sums, stale)
 
 
 def plan_xes_reduce(

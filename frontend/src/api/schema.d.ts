@@ -1395,6 +1395,11 @@ export interface components {
       rule: {
         [key: string]: unknown;
       };
+      /**
+       * Stale
+       * @description handles of the missing runs' results that are stale: they wait for a person to reprocess them (POST /api/reprocess)
+       */
+      stale: string[];
       /** @description null unless XES is set up */
       xes: components["schemas"]["XesDataset"] | null;
     };
@@ -1610,6 +1615,8 @@ export interface components {
       approach: string;
       /** @description its newest job with this approach */
       job: components["schemas"]["Job"] | null;
+      /** @description its newest finished job with this approach, whose stats the runs table shows */
+      latest_done: components["schemas"]["Job"] | null;
       /**
        * Status
        * @description stale: done, but not with its current inputs; none: no job with this approach (so stale, if the run has others)
@@ -2435,6 +2442,11 @@ export interface components {
       missing: {
         [key: string]: string;
       };
+      /**
+       * Stale
+       * @description handles of the missing runs' results that are stale: they wait for a person to reprocess them (POST /api/reprocess)
+       */
+      stale: string[];
       state: components["schemas"]["TargetStateOut"];
     };
     /** XesLineOut */

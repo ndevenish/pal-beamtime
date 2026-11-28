@@ -193,6 +193,10 @@ class Integration(Model):
         "with this approach (so stale, if the run has others)"
     )
     job: Job | None = Field(description="its newest job with this approach")
+    latest_done: Job | None = Field(
+        description="its newest finished job with this approach, whose stats "
+        "the runs table shows"
+    )
 
 
 class RunSummary(Run):
@@ -324,6 +328,10 @@ class XesDataset(Model):
     members: list[int] = Field(description="its runs that have Jungfrau data")
     complete: bool
     missing: dict[int, str]
+    stale: list[str] = Field(
+        description="handles of the missing runs' results that are stale: "
+        "they wait for a person to reprocess them (POST /api/reprocess)"
+    )
     jobs: list[Job]
     latest_done: Job | None
 
@@ -504,6 +512,10 @@ class DatasetOut(Model):
     members: list[int]
     complete: bool
     missing: dict[int, str]
+    stale: list[str] = Field(
+        description="handles of the missing runs' results that are stale: "
+        "they wait for a person to reprocess them (POST /api/reprocess)"
+    )
     reduce: TargetStateOut
     reduce_jobs: list[Job]
     latest_done: Job | None
@@ -1022,6 +1034,7 @@ def _xes_dataset(cfg: Any, db: Database, name: str) -> XesDataset | None:
         members=status.members,
         complete=status.complete,
         missing=status.missing,
+        stale=status.stale,
         jobs=[Job.model_validate(j) for j in jobs[:5]],
         latest_done=_job(next((j for j in jobs if j["state"] == "done"), None)),
     )
@@ -1199,6 +1212,9 @@ def build_router(engine: Engine) -> APIRouter:
         newest: dict[tuple[str, str], dict] = {}
         for j in engine.db.latest_jobs_by_approach("integrate"):
             newest[(j["target"], j["approach"])] = j
+        done: dict[tuple[str, str], dict] = {}
+        for j in engine.db.latest_jobs_by_approach("integrate", ("done",)):
+            done[(j["target"], j["approach"])] = j
         out: dict[int, list[Integration]] = {}
         for row in engine.db.runs():
             if row["confirmed_at"] is None or row["bad"]:
@@ -1222,7 +1238,11 @@ def build_router(engine: Engine) -> APIRouter:
                     status = "failed"
                 items.append(
                     Integration(
-                        approach=approach, target=target, status=status, job=_job(job)
+                        approach=approach,
+                        target=target,
+                        status=status,
+                        job=_job(job),
+                        latest_done=_job(done.get((f"run:{row['run']}", approach))),
                     )
                 )
             out[row["run"]] = items
@@ -1639,6 +1659,7 @@ def build_router(engine: Engine) -> APIRouter:
                     members=status.members,
                     complete=status.complete,
                     missing=status.missing,
+                    stale=status.stale,
                     reduce=_state(
                         target_state(cfg, db, "reduce", dataset_target(name))
                     ),

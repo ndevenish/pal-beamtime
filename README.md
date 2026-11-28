@@ -154,8 +154,10 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   xes) with the approach of every dataset it belongs to, so two datasets over
   the same runs can compare approaches side by side. A run already processed
   that a dataset now needs with another approach shows as stale for it
-  (`run:N@APPROACH` on the Stale page; "partially stale" on the Runs page) and
-  waits for a person. Frozen runs are never processed again: a dataset uses
+  (`run:N@APPROACH` on the Stale page) and waits for a person; the dataset
+  card says how many it waits for, with a button to reprocess them. The Runs
+  page shows each approach a run needs on its own line, with the hits,
+  indexed and integrated counts of that approach's newest finished job. Frozen runs are never processed again: a dataset uses
   their result with its approach if they have one, else their newest. The
   older keys `approach` (reduce) and `integrate_approach` are still read.
 

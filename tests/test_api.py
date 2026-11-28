@@ -894,6 +894,10 @@ def test_api_shows_each_integration_and_pins(app_client, factory):
         ("default-v1", "done"),
         ("v2", "stale"),
     ]
+    first, second = run1["integrations"]
+    assert first["latest_done"]["stats"] and second["latest_done"] is None
+    trial = next(d for d in client.get("/api/datasets").json() if d["name"] == "trial")
+    assert trial["stale"] == ["run:1@v2"]
     detail = client.get("/api/runs/1").json()
     assert [i["state"]["target"] for i in detail["integrations"]] == [
         "run:1",

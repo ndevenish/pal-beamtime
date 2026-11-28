@@ -202,6 +202,30 @@ function Products({ d, jobId }: { d: Dataset; jobId: number }) {
   );
 }
 
+/** Member runs whose result is stale, which the dataset waits for: the
+ * scheduler runs a stage once by itself, so a person queues these. */
+function StaleWaiting({ stage, targets }: { stage: "integrate" | "xes"; targets: string[] }) {
+  const { queue, error, dialog } = useQueue();
+  if (!targets.length) return null;
+  const n = targets.length;
+  const what =
+    stage === "integrate" ? `integration${n === 1 ? "" : "s"}` : `XES result${n === 1 ? "" : "s"}`;
+  return (
+    <>
+      <StateChip
+        state="stale"
+        label={`waiting for ${n} stale ${what}`}
+        title={`Not run by themselves: reprocess them here or on the Stale page.\n${targets.join(", ")}`}
+      />
+      <Button variant="outlined" onClick={() => queue({ kind: "reprocess", stage, targets })}>
+        Reprocess {n} stale {what}
+      </Button>
+      <ErrorAlert error={error} />
+      {dialog}
+    </>
+  );
+}
+
 /** The reduce target's status, said plainly: "unresolvable" is mostly
  * runs still being integrated, which is waiting, not an error. */
 function ReduceChip({ d }: { d: Dataset }) {
@@ -274,6 +298,7 @@ function XesSection({ d, onReduce }: { d: Dataset; onReduce: () => void }) {
           {status !== "unresolvable" && x.state.detail && ` · ${x.state.detail}`}
           {status === "unresolvable" && x.complete && ` · ${x.state.detail}`}
         </Muted>
+        <StaleWaiting stage="xes" targets={x.stale} />
         <Box sx={{ flexGrow: 1 }} />
         {x.complete
           ? status !== "unresolvable" && (
@@ -378,6 +403,7 @@ function DatasetCard({
         )}
         <ReduceChip d={d} />
         <Muted>{d.reduce.detail}</Muted>
+        <StaleWaiting stage="integrate" targets={d.stale} />
         <Box sx={{ flexGrow: 1 }} />
         {d.complete ? (
           d.reduce.status === "current" ? (

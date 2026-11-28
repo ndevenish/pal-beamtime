@@ -88,6 +88,11 @@ def test_pin_added_later_waits_and_leaves_others_current(factory, db, clock):
     assert len(backend.submitted) == n  # a person asks for it
     assert target_state(config, db, "integrate", "run:2@v2").status == "stale"
     assert target_state(config, db, "integrate", "run:2").status == "current"
+    # The dataset says what it waits for
+    trial = dataset_status(config, db, "trial")
+    assert trial.stale == ["run:2@v2"]
+    assert "no result with v2 yet" in trial.missing[2]
+    assert "Stale page" in trial.missing[2]
     assert run_approaches(config, db.run(1), "integrate") == ["default-v1"]
 
     assert list(scheduler.reprocess_stale("integrate", "test")) == ["run:2@v2"]

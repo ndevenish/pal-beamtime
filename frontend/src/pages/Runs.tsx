@@ -80,10 +80,56 @@ type DisplayRow =
   | { kind: "run"; id: number; run: RunRow; member: boolean }
   | { kind: "group"; id: string; runs: RunRow[]; expanded: boolean };
 
-const stat = (row: RunRow, key: string): number | null => {
-  const value = row.job?.stats?.[key];
+/** One of a run's integrate results: one per approach it is needed with
+ * (the current one first), with its state and the stats of its newest
+ * finished job, so a new approach's job doesn't hide the old results. A run
+ * that needs none (unconfirmed, marked) has its newest job's. */
+type IntegrateLine = {
+  approach: string;
+  state: string;
+  stats: Record<string, unknown> | null | undefined;
+};
+
+function integrateLines(r: RunRow): IntegrateLine[] {
+  if (r.integrations.length) {
+    return r.integrations.map((i) => ({
+      approach: i.approach,
+      state: integrationState(i),
+      stats: i.latest_done?.stats,
+    }));
+  }
+  return r.job ? [{ approach: r.job.approach, state: r.job.state, stats: r.job.stats }] : [];
+}
+
+const lineStat = (line: IntegrateLine | undefined, key: string): number | null => {
+  const value = line?.stats?.[key];
   return typeof value === "number" ? value : null;
 };
+
+/** A run's stat from its first integrate result (for sorting and search). */
+const stat = (row: RunRow, key: string): number | null => lineStat(integrateLines(row)[0], key);
+
+/** A row's integrate results by approach: a run's own, or for a block, each
+ * approach any of its runs has, with its runs' lines. */
+function linesByApproach(row: DisplayRow): [string, IntegrateLine[]][] {
+  const runs = row.kind === "run" ? [row.run] : row.runs;
+  const by = new Map<string, IntegrateLine[]>();
+  for (const r of runs) {
+    for (const line of integrateLines(r)) {
+      by.set(line.approach, [...(by.get(line.approach) ?? []), line]);
+    }
+  }
+  return [...by];
+}
+
+/** Stacked lines, one per integrate approach, when there is more than one. */
+function Lines({ children }: { children: ReactNode[] }) {
+  return (
+    <Box component="span" sx={{ display: "inline-flex", flexDirection: "column", gap: 0.25 }}>
+      {children}
+    </Box>
+  );
+}
 
 /** Hits over frames from characterise's screen (every frame with quicken,
  * else the subset DIALS indexed), over a block's runs together. */
@@ -140,6 +186,32 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
     minWidth: width,
     type: "number",
     value: (row) => (row.kind === "run" ? value(row.run) : sum(row.runs.map(value))),
+  });
+  // An integrate stat: the first approach's for sorting, and shown one line
+  // per approach (summed over a block's runs) when there are several
+  const perApproach = (
+    field: string,
+    headerName: string,
+    width: number,
+    key: string,
+  ): Column<DisplayRow> => ({
+    ...summed(field, headerName, width, (r) => stat(r, key)),
+    render: (row) => {
+      const lines = linesByApproach(row).map(([approach, ls]) => {
+        const value = sum(ls.map((l) => lineStat(l, key)));
+        return [approach, value == null ? "" : String(value)] as const;
+      });
+      if (lines.length <= 1) return lines[0]?.[1] ?? "";
+      return (
+        <Lines>
+          {lines.map(([approach, text]) => (
+            <span key={approach} title={approach}>
+              {text || "—"}
+            </span>
+          ))}
+        </Lines>
+      );
+    },
   });
   return [
     {
@@ -250,32 +322,27 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
       headerName: "Integrate",
       minWidth: 220,
       value: (row) => (row.kind === "run" ? (integrateSummary(row.run)?.state ?? "") : ""),
-      render: (row) => {
-        if (row.kind === "run") {
-          const s = integrateSummary(row.run);
-          return (
-            s && (
-              <span title={s.title || undefined}>
-                <StateChip state={s.state} /> <Muted>{s.approaches}</Muted>
-              </span>
-            )
-          );
-        }
-        const summaries = row.runs.flatMap((r) => {
-          const s = integrateSummary(r);
-          return s ? [s] : [];
-        });
-        const states = counts(summaries.map((s) => s.state));
-        const approaches = new Set(summaries.map((s) => s.approaches));
-        return (
-          <Box component="span" sx={{ display: "inline-flex", gap: 0.5, alignItems: "baseline" }}>
-            {states.map(([state, n]) => (
-              <StateChip key={state} state={state} label={`${n} ${state}`} />
-            ))}
-            {approaches.size === 1 && <Muted>{[...approaches][0]}</Muted>}
-          </Box>
-        );
-      },
+      render: (row) => (
+        // One line per approach: a run's state, or a block's counts of them
+        <Lines>
+          {linesByApproach(row).map(([approach, lines]) => (
+            <Box
+              key={approach}
+              component="span"
+              sx={{ display: "inline-flex", gap: 0.5, alignItems: "baseline" }}
+            >
+              {row.kind === "run" ? (
+                <StateChip state={lines[0].state} />
+              ) : (
+                counts(lines.map((l) => l.state)).map(([state, n]) => (
+                  <StateChip key={state} state={state} label={`${n} ${state}`} />
+                ))
+              )}
+              <Muted>{approach}</Muted>
+            </Box>
+          ))}
+        </Lines>
+      ),
     },
     {
       field: "hit_rate",
@@ -288,9 +355,9 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
         return rate == null ? null : `${(100 * rate).toFixed(rate < 0.1 ? 1 : 0)}%`;
       },
     },
-    summed("hits", "Hits", 80, (r) => stat(r, "n_hits")),
-    summed("indexed", "Indexed", 80, (r) => stat(r, "n_indexed_images")),
-    summed("integrated", "Integrated", 90, (r) => stat(r, "n_integrated")),
+    perApproach("hits", "Hits", 80, "n_hits"),
+    perApproach("indexed", "Indexed", 80, "n_indexed_images"),
+    perApproach("integrated", "Integrated", 90, "n_integrated"),
     {
       field: "xes",
       headerName: "XES",
