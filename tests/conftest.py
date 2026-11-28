@@ -168,6 +168,11 @@ def write_xes_outputs(workdir: Path) -> None:
     out.mkdir()
     if not context["combine"]:
         (out / f"run_{label}_sum.h5").write_bytes(b"sum")
+    else:  # as with --align-runs
+        (out / f"run_{label}_run_offsets.csv").write_text(
+            "run,y_offset,signal_photons,frames\n"
+            + "".join(f"{r},{-20 - i},{1000.0 + i},1000\n" for i, r in enumerate(runs))
+        )
     rows = ["energy_ev,wavelength_a,signal_photons,error,n_rois"]
     for i in range(5):
         e = 6402.84 + 0.5 * i

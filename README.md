@@ -122,7 +122,12 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   copied once per build, like quicken. The run page, the dataset card and the
   job page plot the spectra (Kα and Kβ, energy below and wavelength above,
   reference lines marked; drag to zoom, double-click to reset, "Each crystal"
-  overlays each analyser crystal, scaled).
+  overlays each analyser crystal, scaled). A reduce made with
+  `xes process --align-runs` (each run's image moved to a common y offset
+  before adding, for a sample that wanders between runs; give it with the
+  xes_reduce approach's `extra_args`) also shows *Per-run alignment*: each
+  run's own y offset and its signal per 1000 frames, against when the run was
+  taken, with the combined offset dashed.
 
   **Calibrating.** A run tagged `Foil` has *Generate XES calibration* on its
   run page (the XES calibration page can start one from any run too). It

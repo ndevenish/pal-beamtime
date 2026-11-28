@@ -8,6 +8,9 @@ In a job's spectra/ directory, for its one label (the run, or for --combine
                                energy_ev, wavelength_a, signal_photons, error,
                                background_photons (energy empty if uncalibrated)
 ROI names start with their line's tag (FeKa_y61 belongs to FeKa).
+With --combine --align-runs, also:
+  run_<label>_run_offsets.csv  each run's own y offset before the runs were added:
+                               run, y_offset, signal_photons, frames
 """
 
 from __future__ import annotations
@@ -143,6 +146,51 @@ def read_lines(workdir: Path) -> tuple[str | None, list[Line]]:
         lines.append(Line(tag, element, emission, spectrum, crystals))
     lines.sort(key=lambda line: (line.element, line.emission))
     return label, lines
+
+
+_RUN_OFFSETS_HEADER = ["run", "y_offset", "signal_photons", "frames"]
+
+
+@dataclass
+class RunOffset:
+    """One run's y offset in a combine with --align-runs."""
+
+    label: str  # as xes names the run, e.g. 0000283
+    run: int | None  # the label as a run number, if it is one
+    y_offset: int  # rows, relative to the calibration
+    signal: float  # photons in the scoring crystals at that offset
+    frames: int
+
+
+def read_run_offsets(workdir: Path) -> list[RunOffset]:
+    """The per-run offsets of an xes_reduce job made with --align-runs, in the
+    order the runs were given; empty without them."""
+    spectra = workdir / SPECTRA_DIR
+    paths = sorted(spectra.glob("run_*_run_offsets.csv")) if spectra.is_dir() else []
+    if not paths:
+        return []
+    out = []
+    with paths[0].open(newline="", encoding="utf-8") as f:
+        reader = csv.reader(f)
+        if next(reader, None) != _RUN_OFFSETS_HEADER:
+            return []
+        for row in reader:
+            if len(row) != len(_RUN_OFFSETS_HEADER):
+                continue
+            dy, signal, frames = (_number(v) for v in row[1:])
+            if dy is None or signal is None or frames is None:
+                continue
+            label = row[0]
+            out.append(
+                RunOffset(
+                    label=label,
+                    run=int(label) if label.isdigit() else None,
+                    y_offset=int(dy),
+                    signal=signal,
+                    frames=int(frames),
+                )
+            )
+    return out
 
 
 def _log_facts(workdir: Path) -> dict[str, Any]:

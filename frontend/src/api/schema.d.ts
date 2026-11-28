@@ -2831,6 +2831,39 @@ export interface components {
       /** @description its processing with the first of `approaches`' approaches */
       state: components["schemas"]["TargetStateOut"];
     };
+    /**
+     * XesRunOffset
+     * @description One run's own y offset in a combine with --align-runs.
+     */
+    XesRunOffset: {
+      /** Frames */
+      frames: number;
+      /**
+       * Label
+       * @description as xes names the run, e.g. 0000283
+       */
+      label: string;
+      /**
+       * Run
+       * @description the run number, if the label is one
+       */
+      run: number | null;
+      /**
+       * Signal
+       * @description photons in the scoring crystals at that offset
+       */
+      signal: number;
+      /**
+       * Time
+       * @description when the run was first seen (Unix seconds), if pal knows it
+       */
+      time: number | null;
+      /**
+       * Y Offset
+       * @description rows, relative to the calibration
+       */
+      y_offset: number;
+    };
     /** XesSpectra */
     XesSpectra: {
       /** Job Id */
@@ -2839,6 +2872,11 @@ export interface components {
       label: string | null;
       /** Lines */
       lines: components["schemas"]["XesLineOut"][];
+      /**
+       * Run Offsets
+       * @description xes_reduce with --align-runs: each run's y offset before the runs were added, in the order given; empty otherwise
+       */
+      run_offsets: components["schemas"]["XesRunOffset"][];
       /** Stage */
       stage: string;
       /** Stats */

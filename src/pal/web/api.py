@@ -102,6 +102,7 @@ from ..xes import (
     match_previous,
     read_calibration,
     read_lines,
+    read_run_offsets,
     reference_lines,
     row_offset,
     row_shift,
@@ -383,6 +384,19 @@ class XesLineOut(Model):
     reference: list[ReferenceLine]
 
 
+class XesRunOffset(Model):
+    """One run's own y offset in a combine with --align-runs."""
+
+    label: str = Field(description="as xes names the run, e.g. 0000283")
+    run: int | None = Field(description="the run number, if the label is one")
+    time: float | None = Field(
+        description="when the run was first seen (Unix seconds), if pal knows it"
+    )
+    y_offset: int = Field(description="rows, relative to the calibration")
+    signal: float = Field(description="photons in the scoring crystals at that offset")
+    frames: int
+
+
 class XesSpectra(Model):
     job_id: int
     stage: str
@@ -390,6 +404,11 @@ class XesSpectra(Model):
     label: str | None
     stats: dict[str, Any]
     lines: list[XesLineOut]
+    run_offsets: list[XesRunOffset] = Field(
+        default_factory=list,
+        description="xes_reduce with --align-runs: each run's y offset before the "
+        "runs were added, in the order given; empty otherwise",
+    )
 
 
 # XES calibration
@@ -2049,6 +2068,10 @@ def build_router(engine: Engine) -> APIRouter:
         if job["stage"] not in ("xes", "xes_reduce"):
             raise _invalid(f"Job {job_id} is a {job['stage']} job, with no spectra")
         label, lines = read_lines(Path(job["workdir"]))
+        offsets = read_run_offsets(Path(job["workdir"]))
+        seen = {
+            r["run"]: r["first_seen"] for r in (engine.db.runs() if offsets else [])
+        }
         return XesSpectra(
             job_id=job_id,
             stage=job["stage"],
@@ -2063,6 +2086,17 @@ def build_router(engine: Engine) -> APIRouter:
                     }
                 )
                 for line in lines
+            ],
+            run_offsets=[
+                XesRunOffset(
+                    label=o.label,
+                    run=o.run,
+                    time=seen.get(o.run) if o.run is not None else None,
+                    y_offset=o.y_offset,
+                    signal=o.signal,
+                    frames=o.frames,
+                )
+                for o in offsets
             ],
         )
 

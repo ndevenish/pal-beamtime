@@ -277,6 +277,13 @@ def test_api(factory, clock):
         reduce_id = dataset["xes"]["latest_done"]["id"]
         merged = client.get(f"/api/jobs/{reduce_id}/spectra").json()
         assert merged["label"] == "0000001-0000002_2runs"
+        offsets = merged["run_offsets"]
+        assert [(o["run"], o["y_offset"], o["frames"]) for o in offsets] == [
+            (1, -20, 1000),
+            (2, -21, 1000),
+        ]
+        assert all(o["time"] is not None for o in offsets)
+        assert spectra["run_offsets"] == []
 
         r = client.post(
             "/api/resubmit", json={"stage": "xes", "targets": ["run:1"], "who": "t"}

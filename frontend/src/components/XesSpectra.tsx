@@ -11,6 +11,7 @@ import { call, client, type Schemas } from "../api/client";
 import { Loaded, Muted } from "./common";
 
 type Line = Schemas["XesLineOut"];
+type RunOffset = Schemas["XesRunOffset"];
 type Spectrum = Schemas["SpectrumOut"];
 
 const HC_EV_A = 12398.419843;
@@ -267,6 +268,174 @@ function LinePlot({ line, crystals }: { line: Line; crystals: boolean }) {
   );
 }
 
+const OFFSETS_HEIGHT = 260;
+
+function fmtTime(t: number): string {
+  return new Date(t * 1000).toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+/** uPlot options for the per-run alignment chart: each run's y offset (left
+ * axis, with the combined offset dashed) and its signal per 1000 frames (right
+ * axis), against when the run was taken, or its run number if pal doesn't
+ * know the times. */
+function offsetsOptions(
+  runs: RunOffset[],
+  byTime: boolean,
+  common: number | null,
+  width: number,
+  c: Colors,
+): uPlot.Options {
+  const font = "12px system-ui, sans-serif";
+  const axis = {
+    stroke: c.muted,
+    font,
+    labelFont: font,
+    grid: { stroke: c.grid, width: 1 },
+    ticks: { stroke: c.grid, width: 1 },
+  };
+  const point = (stroke: string) => ({
+    stroke,
+    width: 1,
+    points: { show: true, size: 7, fill: stroke, stroke },
+  });
+  return {
+    width,
+    height: OFFSETS_HEIGHT,
+    cursor: { drag: { x: true, y: false }, points: { size: 9 } },
+    scales: { x: { time: byTime }, dy: {}, rate: {} },
+    legend: { live: true },
+    series: [
+      {
+        label: "Run",
+        value: (_u, v, _s, i) => {
+          if (i == null || v == null) return "—";
+          const r = runs[i];
+          return byTime && r.time != null ? `${r.label} · ${fmtTime(r.time)}` : r.label;
+        },
+      },
+      {
+        label: "y offset",
+        scale: "dy",
+        ...point(c.series[0]),
+        value: (_u, v) => (v == null ? "—" : `${v > 0 ? "+" : ""}${v} rows`),
+      },
+      {
+        label: "Signal / 1000 frames",
+        scale: "rate",
+        ...point(c.series[2]),
+        value: (_u, v) => fmtCount(v),
+      },
+    ],
+    axes: [
+      {
+        ...axis,
+        label: byTime ? "Time" : "Run",
+        ...(byTime ? {} : { values: (_u: uPlot, s: number[]) => s.map((v) => v.toFixed(0)) }),
+      },
+      { ...axis, scale: "dy", label: "y offset (rows)", size: 56 },
+      {
+        ...axis,
+        scale: "rate",
+        side: 1,
+        label: "photons / 1000 frames",
+        size: 64,
+        grid: { show: false },
+        values: (_u, s) => s.map(fmtCount),
+      },
+    ],
+    hooks: {
+      // The offset the combined runs were moved to
+      draw: [
+        (u) => {
+          if (common == null) return;
+          const y = u.valToPos(common, "dy", true);
+          const { left, top, width: w, height: h } = u.bbox;
+          if (y < top || y > top + h) return;
+          const ctx = u.ctx;
+          const px = devicePixelRatio;
+          ctx.save();
+          ctx.strokeStyle = c.muted;
+          ctx.lineWidth = px;
+          ctx.setLineDash([5 * px, 4 * px]);
+          ctx.beginPath();
+          ctx.moveTo(left, y);
+          ctx.lineTo(left + w, y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = c.muted;
+          ctx.font = `${11 * px}px system-ui, sans-serif`;
+          ctx.textBaseline = "bottom";
+          ctx.fillText(`combined ${common > 0 ? "+" : ""}${common}`, left + 4 * px, y - 2 * px);
+          ctx.restore();
+        },
+      ],
+    },
+  };
+}
+
+function RunOffsetsPlot({ runs, common }: { runs: RunOffset[]; common: number | null }) {
+  const box = useRef<HTMLDivElement>(null);
+  const dark = useMediaQuery("(prefers-color-scheme: dark)");
+  const byTime = runs.every((r) => r.time != null);
+  const data = useMemo(() => {
+    // uPlot needs x ascending
+    const order = runs
+      .map((r, i) => ({ r, x: byTime ? r.time! : (r.run ?? i) }))
+      .sort((a, b) => a.x - b.x);
+    return {
+      sorted: order.map((o) => o.r),
+      aligned: [
+        order.map((o) => o.x),
+        order.map((o) => o.r.y_offset),
+        order.map((o) => (o.r.frames ? (o.r.signal / o.r.frames) * 1000 : null)),
+      ] as uPlot.AlignedData,
+    };
+  }, [runs, byTime]);
+
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const plot = new uPlot(
+      offsetsOptions(
+        data.sorted,
+        byTime,
+        common,
+        el.clientWidth || 600,
+        dark ? COLORS.dark : COLORS.light,
+      ),
+      data.aligned,
+      el,
+    );
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth && el.clientWidth !== plot.width)
+        plot.setSize({ width: el.clientWidth, height: OFFSETS_HEIGHT });
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      plot.destroy();
+    };
+  }, [data, byTime, common, dark]);
+
+  return (
+    <Box
+      ref={box}
+      sx={{
+        width: "100%",
+        minWidth: 0,
+        "& .u-legend": { textAlign: "left", fontSize: 12, color: "text.primary" },
+        "& .u-legend .u-series th": { fontWeight: 400 },
+        "& .u-select": { background: dark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.07)" },
+      }}
+    />
+  );
+}
+
 function statsLine(stats: Record<string, unknown>): string {
   const parts = [];
   if (typeof stats.runs_read === "number" && stats.runs_read > 1)
@@ -329,6 +498,22 @@ export function XesSpectra({ jobId }: { jobId: number }) {
                 </Box>
               ))}
             </Box>
+            {(s.run_offsets ?? []).length > 0 && (
+              <Box sx={{ mt: 2 }}>
+                <Typography variant="h3" sx={{ mb: 0.5 }}>
+                  Per-run alignment
+                </Typography>
+                <Muted>
+                  Each run&apos;s own y offset, found before the runs were added, and its signal in
+                  the crystals used to find it. Runs far from the rest, or with little signal, are
+                  worth a look.
+                </Muted>
+                <RunOffsetsPlot
+                  runs={s.run_offsets}
+                  common={typeof s.stats.y_offset === "number" ? s.stats.y_offset : null}
+                />
+              </Box>
+            )}
           </>
         ) : (
           <Muted>Job {s.job_id} has no spectra.</Muted>
