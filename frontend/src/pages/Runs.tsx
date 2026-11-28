@@ -197,12 +197,15 @@ function DetectorFiles({ runs, detectors }: { runs: RunRow[]; detectors: Detecto
 const markedBad = (row: DisplayRow) =>
   (row.kind === "run" ? [row.run] : row.runs).every((r) => r.bad && (r.mark ?? "bad") === "bad");
 const BAD_ROW_COLUMNS = ["run", "ready_at", "notes"];
-// Half height: no vertical padding, and a smaller checkbox and chip
+// Half height (no vertical padding, a smaller checkbox and chip), greyed
+// out, and no highlight under the mouse
 const BAD_ROW_SX = {
-  "& > td": { py: 0, lineHeight: 1.3 },
+  "& > td": { py: 0, lineHeight: 1.3, color: "text.disabled" },
+  "& a": { color: "text.disabled" },
   "& .MuiCheckbox-root": { p: 0 },
-  "& .MuiChip-root": { height: 18 },
+  "& .MuiChip-root": { height: 18, color: "text.disabled", borderColor: "divider" },
   "& .MuiSvgIcon-root": { fontSize: 18 },
+  "&.MuiTableRow-hover:hover": { bgcolor: "transparent" },
 };
 
 /** The Runs table's columns; `toggle` folds or unfolds a block. */
