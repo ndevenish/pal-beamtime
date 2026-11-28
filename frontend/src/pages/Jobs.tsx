@@ -20,12 +20,19 @@ import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { call, client, type Job } from "../api/client";
 import { DataTable, type Column, type Selection } from "../components/DataTable";
-import { ErrorAlert, LogLink, Muted, PageTitle, StateChip, TargetLink } from "../components/common";
+import {
+  ACTIVE_JOB_STATES,
+  ErrorAlert,
+  LogLink,
+  Muted,
+  PageTitle,
+  StateChip,
+  TargetLink,
+} from "../components/common";
 import { useNotify } from "../components/notify";
 import { fmtTime, plural } from "../format";
 import { useWho } from "../who";
 
-const ACTIVE = ["queued", "submitted", "running", "held"];
 const STATES = { active: "active", failed: "failed", done: "done", all: "" };
 const STAGES = [
   "characterise",
@@ -117,7 +124,7 @@ export default function Jobs() {
   // still shown count, so a job that has gone from the list isn't acted on.
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const failed = (jobs.data ?? []).filter((j) => j.state === "failed");
-  const active = (jobs.data ?? []).filter((j) => ACTIVE.includes(j.state));
+  const active = (jobs.data ?? []).filter((j) => ACTIVE_JOB_STATES.includes(j.state));
   const selectable = state === "failed" ? failed : state === "active" ? active : [];
   const ticked = selectable.filter((j) => selected.has(j.id)).map((j) => j.id);
   const setMany = (ids: number[], on: boolean) => {
@@ -220,7 +227,7 @@ export default function Jobs() {
       render: (row) => (
         <Box sx={{ display: "flex", gap: 1, alignItems: "center", height: "100%" }}>
           <LogLink jobId={row.id} />
-          {ACTIVE.includes(row.state) && (
+          {ACTIVE_JOB_STATES.includes(row.state) && (
             <Tooltip title="Cancel">
               <IconButton size="small" aria-label="Cancel" onClick={() => cancel.mutate(row.id)}>
                 <CancelIcon fontSize="small" />

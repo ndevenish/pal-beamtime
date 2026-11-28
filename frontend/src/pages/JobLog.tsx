@@ -7,11 +7,15 @@ import { useParams } from "react-router";
 import { call, client, logStreamUrl, logUrl } from "../api/client";
 import { AnsiSpans } from "../components/ansi";
 import { parseAnsiTexts } from "../components/ansiParse";
-import { ErrorAlert, Muted, PageTitle, StateChip, TargetLink } from "../components/common";
+import {
+  ACTIVE_JOB_STATES,
+  ErrorAlert,
+  Muted,
+  PageTitle,
+  StateChip,
+  TargetLink,
+} from "../components/common";
 import { XesSpectra } from "../components/XesSpectra";
-
-// States a job can be cancelled in (as on the Jobs page)
-const ACTIVE = ["queued", "submitted", "running", "held"];
 
 // Keep the page responsive on a huge log: only the end is kept
 const MAX_CHARS = 2_000_000;
@@ -212,7 +216,7 @@ export default function JobLog() {
             Job {jobId} log
           </PageTitle>
         </Box>
-        {shown && ACTIVE.includes(shown) && (
+        {shown && ACTIVE_JOB_STATES.includes(shown) && (
           <Button
             color="warning"
             variant="outlined"

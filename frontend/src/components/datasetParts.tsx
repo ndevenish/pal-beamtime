@@ -17,7 +17,7 @@ import Typography from "@mui/material/Typography";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { call, client, type Schemas } from "../api/client";
-import { ErrorAlert, Link, Loaded, LogLink, Muted, StateChip } from "./common";
+import { CancelJobButton, ErrorAlert, Link, Loaded, LogLink, Muted, StateChip } from "./common";
 import { DimplePreview } from "./DimplePreview";
 import { dimpleProduct } from "../pages/datasetInfo";
 import { useQueue } from "./useQueue";
@@ -364,6 +364,7 @@ export function XesSection({ d, onReduce }: { d: Dataset; onReduce: () => void }
                     </TableCell>
                     <TableCell>
                       <LogLink jobId={j.id} />
+                      <CancelJobButton jobId={j.id} state={j.state} />
                     </TableCell>
                   </TableRow>
                 );
@@ -512,6 +513,7 @@ export function DatasetCard({
                       </TableCell>
                       <TableCell>
                         <LogLink jobId={j.id} />
+                        <CancelJobButton jobId={j.id} state={j.state} />
                       </TableCell>
                     </TableRow>
                   );

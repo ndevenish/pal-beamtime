@@ -1,4 +1,5 @@
 import LogIcon from "@mui/icons-material/ArticleOutlined";
+import CancelIcon from "@mui/icons-material/CancelOutlined";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Chip, { type ChipProps } from "@mui/material/Chip";
@@ -7,15 +8,48 @@ import IconButton from "@mui/material/IconButton";
 import MuiLink, { type LinkProps as MuiLinkProps } from "@mui/material/Link";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
-import type { UseQueryResult } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Link as RouterLink } from "react-router";
-import { errorMessages } from "../api/client";
+import { call, client, errorMessages } from "../api/client";
+import { useNotify } from "./notify";
 import { usePageTitle } from "../title";
 
 /** An in-app link styled like MUI's. */
 export function Link({ to, ...props }: { to: string } & Omit<MuiLinkProps, "href">) {
   return <MuiLink component={RouterLink} to={to} {...props} />;
+}
+
+/** States a job can be cancelled in. */
+// eslint-disable-next-line react-refresh/only-export-components
+export const ACTIVE_JOB_STATES = ["queued", "submitted", "running", "held"];
+
+/** Cancel a job: shown only while it is active. */
+export function CancelJobButton({ jobId, state }: { jobId: number; state: string }) {
+  const queryClient = useQueryClient();
+  const notify = useNotify();
+  const cancel = useMutation({
+    mutationFn: () =>
+      call(client.POST("/api/jobs/{job_id}/cancel", { params: { path: { job_id: jobId } } })),
+    onSuccess: () => {
+      notify(`Job ${jobId} cancelled`);
+      return queryClient.invalidateQueries();
+    },
+    onError: (e) => notify(`Couldn't cancel job ${jobId}: ${errorMessages(e).join("; ")}`, "error"),
+  });
+  if (!ACTIVE_JOB_STATES.includes(state)) return null;
+  return (
+    <Tooltip title="Cancel">
+      <IconButton
+        size="small"
+        aria-label="Cancel"
+        disabled={cancel.isPending}
+        onClick={() => cancel.mutate()}
+      >
+        <CancelIcon fontSize="small" />
+      </IconButton>
+    </Tooltip>
+  );
 }
 
 /** The job's log page, which follows the log live while the job runs. */
