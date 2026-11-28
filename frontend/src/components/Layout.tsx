@@ -12,6 +12,7 @@ import { isOutdated, ownBuild, ownCommit, useLiveUpdates, useStatus } from "../a
 import { ago } from "../format";
 import { setSiteTitle } from "../title";
 import { useWho } from "../who";
+import Birthday from "./Birthday";
 
 const NAV = [
   { to: "/", label: "Runs", end: true },
@@ -82,6 +83,7 @@ export default function Layout() {
   }, [s]);
   return (
     <>
+      <Birthday />
       <AppBar
         position="sticky"
         color="default"
