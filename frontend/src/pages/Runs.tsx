@@ -191,6 +191,20 @@ function DetectorFiles({ runs, detectors }: { runs: RunRow[]; detectors: Detecto
   );
 }
 
+/** Whether a row is a run marked "bad", or a block of them: such rows are
+ * kept short, with only BAD_ROW_COLUMNS filled in. Other marks
+ * (non-diffracting, frozen) are shown in full. */
+const markedBad = (row: DisplayRow) =>
+  (row.kind === "run" ? [row.run] : row.runs).every((r) => r.bad && (r.mark ?? "bad") === "bad");
+const BAD_ROW_COLUMNS = ["run", "ready_at", "notes"];
+// Half height: no vertical padding, and a smaller checkbox and chip
+const BAD_ROW_SX = {
+  "& > td": { py: 0, lineHeight: 1.3 },
+  "& .MuiCheckbox-root": { p: 0 },
+  "& .MuiChip-root": { height: 18 },
+  "& .MuiSvgIcon-root": { fontSize: 18 },
+};
+
 /** The Runs table's columns; `toggle` folds or unfolds a block. */
 function makeColumns(toggle: (id: string) => void, detectors: Detector[]): Column<DisplayRow>[] {
   // Minimum widths only: every column widens to fit its content (tag pills
@@ -251,7 +265,7 @@ function makeColumns(toggle: (id: string) => void, detectors: Detector[]): Colum
       );
     },
   });
-  return [
+  const columns: Column<DisplayRow>[] = [
     {
       field: "run",
       headerName: "Run",
@@ -462,6 +476,23 @@ function makeColumns(toggle: (id: string) => void, detectors: Detector[]): Colum
       render: (row) => row.kind === "run" && row.run.job && <LogLink jobId={row.run.job.id} />,
     },
   ];
+  // A run marked bad shows only its number, state and note
+  return columns.map((c) =>
+    BAD_ROW_COLUMNS.includes(c.field)
+      ? c
+      : {
+          ...c,
+          render: (row: DisplayRow) =>
+            markedBad(row)
+              ? null
+              : c.render
+                ? c.render(row)
+                : // As DataTable shows a column without a render
+                  String(
+                    (c.value ? c.value(row) : (row as Record<string, unknown>)[c.field]) ?? "",
+                  ),
+        },
+  );
 }
 
 const EMPTY = { sample: "", chip: "", notes: "" };
@@ -887,7 +918,10 @@ export default function Runs() {
         selection={selection}
         sort={sort}
         onSortChange={setSort}
-        rowSx={(d) => (d.kind === "group" ? { bgcolor: "action.hover" } : undefined)}
+        rowSx={(d) => ({
+          ...(d.kind === "group" ? { bgcolor: "action.hover" } : {}),
+          ...(markedBad(d) ? BAD_ROW_SX : {}),
+        })}
         noRows={
           rows.length
             ? "No runs match"
