@@ -371,3 +371,19 @@ def test_started_at_backfilled_for_older_databases(tmp_path):
     with sqlite3.connect(path) as conn:
         conn.execute("ALTER TABLE jobs DROP COLUMN started_at")
     assert Database(path).jobs()[0]["started_at"] == 99.0
+
+
+def test_xes_and_reduce_jobs_go_before_others(factory, db, clock):
+    config = factory.load()
+    scheduler = Scheduler(config, db, FakeBackend())
+    stages = ["integrate", "xes", "downstream", "reduce", "integrate", "xes_reduce"]
+    queued = [{"id": i, "stage": s, "target": "x"} for i, s in enumerate(stages)]
+    order = [j["stage"] for j in scheduler._queue_order(queued)]
+    assert order == [
+        "xes",
+        "reduce",
+        "xes_reduce",
+        "integrate",
+        "downstream",
+        "integrate",
+    ]

@@ -214,7 +214,9 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   Downstream runs automatically on each current product. Anything made stale
   by a changed approach or changed metadata waits for a person on the Stale
   page (or `pal reprocess STAGE --yes`), and is submitted at most
-  `backend.max_in_flight` jobs at a time.
+  `backend.max_in_flight` jobs at a time. Queued xes, XES reduce and reduce
+  jobs go ahead of all others (integrate, downstream, characterise), so a
+  dataset's results don't wait behind a backlog of new runs.
 - **Viewing dimple results.** Once dimple has run on a dataset's `all`
   product, the Datasets page shows a snapshot of its best unmodelled blob
   (2mFo-DFc in blue, mFo-DFc in green/red) on the right of the dataset.

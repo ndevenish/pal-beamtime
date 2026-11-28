@@ -19,8 +19,10 @@ Automatic rules (anything else needs a person):
   - xes_reduce (if xes.enabled): like reduce, once every confirmed member
     run with Jungfrau data has a current xes result.
   - xes_calibrate: never; only on request (the XES calibration page).
-Jobs are created `queued`, and go oldest first, except that characterise
-reruns wait behind runs' first characterise jobs. Each stage's jobs run on the
+Jobs are created `queued`, and go oldest first, except that xes, xes_reduce
+and reduce jobs (PRIORITY_STAGES: quick, and what people wait for) go before
+all others, and characterise reruns wait behind runs' first characterise
+jobs. Each stage's jobs run on the
 backend or, for characterise with `characterise.cluster: frontend`, on this
 machine (jobs.DetachedBackend). Backend jobs are submitted only while fewer
 than `backend.max_in_flight` are active, and characterise ones only while
@@ -459,9 +461,9 @@ class Scheduler:
         return True
 
     def _queue_order(self, queued: list[dict]) -> list[dict]:
-        """Oldest first, except that a characterise rerun (of a run that has
-        had one submitted before) waits behind every first one, so rerunning
-        old runs never holds up new data."""
+        """Oldest first, except that jobs of PRIORITY_STAGES go first, and a
+        characterise rerun (of a run that has had one submitted before) waits
+        behind every first one, so rerunning old runs never holds up new data."""
         first: dict[str, int] = {}
         if any(j["stage"] == "characterise" for j in queued):
             for job in self.db.jobs(stage="characterise"):
@@ -469,12 +471,14 @@ class Scheduler:
                     t = job["target"]
                     first[t] = min(first.get(t, job["id"]), job["id"])
 
-        def key(job: dict) -> tuple[bool, int]:
+        def key(job: dict) -> tuple[int, int]:
+            if job["stage"] in PRIORITY_STAGES:
+                return 0, job["id"]
             rerun = (
                 job["stage"] == "characterise"
                 and first.get(job["target"], job["id"]) < job["id"]
             )
-            return rerun, job["id"]
+            return 2 if rerun else 1, job["id"]
 
         return sorted(queued, key=key)
 
@@ -730,6 +734,8 @@ class Scheduler:
 
 
 CANCELLED_BY = "cancelled by "
+# Queued jobs of these stages are submitted before any others
+PRIORITY_STAGES = ("xes", "xes_reduce", "reduce")
 
 
 def xes_reduce_now(db: Database, plan: Plan) -> tuple[str | None, list[dict]]:
