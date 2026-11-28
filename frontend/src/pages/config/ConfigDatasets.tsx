@@ -29,6 +29,8 @@ type Values = {
   chips: string;
   runs: string;
   tags: string;
+  /** For people: shown on the dataset's card */
+  note: string;
   kind: Kind;
   /** By stage; empty follows the current approach */
   approaches: Record<string, string>;
@@ -40,6 +42,7 @@ const BLANK: Values = {
   chips: "",
   runs: "",
   tags: "",
+  note: "",
   kind: "both",
   approaches: {},
 };
@@ -77,6 +80,7 @@ export function valuesOf(row: Row): Values {
     chips: text(r.chips),
     runs: text(r.runs),
     tags: text(r.tags),
+    note: text(r.note),
     kind: ((row.rule.kind as Kind | undefined) ?? "both") as Kind,
     approaches: { ...((row.rule.approaches as Record<string, string> | undefined) ?? {}) },
   };
@@ -195,6 +199,13 @@ export function DatasetForm({
           options={page.known.tags}
           placeholder="Enter to add"
           helperText="Runs must have all of these"
+        />
+        <TextField
+          label="Note"
+          multiline
+          placeholder="For people: shown on the dataset's card"
+          value={v.note}
+          onChange={set("note")}
         />
         <TextField
           select

@@ -29,6 +29,7 @@ from typing import Any
 
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
+from ruamel.yaml.scalarstring import LiteralScalarString
 
 from .approaches import BUILTIN_CURRENT
 from .config import (
@@ -54,7 +55,7 @@ logger = logging.getLogger(__name__)
 
 KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]*$")
 SAMPLE_FIELDS = ("name", "space_group", "unit_cell", "pdb", "mtz", "pdb_code")
-DATASET_FIELDS = ("sample", "chips", "runs", "tags", "kind", "approaches")
+DATASET_FIELDS = ("note", "sample", "chips", "runs", "tags", "kind", "approaches")
 DATASET_RULE_FIELDS = ("sample", "chips", "runs", "tags")
 APPROACH_FIELDS = (
     "extends",
@@ -267,6 +268,9 @@ def set_dataset(name: str, values: dict[str, Any], original: str | None = None) 
                 s: approaches[s] for s in DATASET_STAGES if approaches.get(s)
             },
         }
+    if values.get("note"):
+        note = str(values["note"]).strip()
+        values = {**values, "note": LiteralScalarString(note) if "\n" in note else note}
     if not any(values.get(f) for f in DATASET_RULE_FIELDS):
         raise EditError("A dataset needs at least one of sample, chips, runs or tags")
 
@@ -292,6 +296,27 @@ def set_dataset(name: str, values: dict[str, Any], original: str | None = None) 
         if trailing is not None and entry and list(entry)[-1] != last:
             entry.ca.items[list(entry)[-1]] = trailing
         _put(datasets, name, original, entry)
+
+    return edit
+
+
+def set_dataset_note(name: str, note: str | None) -> Edit:
+    """Set or (empty) remove a dataset's note, leaving the rest as it is.
+    A note of several lines is written as a YAML block."""
+    text = (note or "").strip()
+
+    def edit(doc: CommentedMap) -> None:
+        datasets = _section(doc, "datasets")
+        entry = datasets.get(name)
+        if not isinstance(entry, CommentedMap):
+            raise EditError(f"There is no dataset {name!r}")
+        entry.fa.set_block_style()
+        if not text:
+            entry.pop("note", None)
+        elif "note" in entry:
+            entry["note"] = LiteralScalarString(text) if "\n" in text else text
+        else:
+            entry.insert(0, "note", LiteralScalarString(text) if "\n" in text else text)
 
     return edit
 

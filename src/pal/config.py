@@ -435,6 +435,9 @@ LEGACY_APPROACH_KEYS = (("approach", "reduce"), ("integrate_approach", "integrat
 
 
 class DatasetRule(Strict):
+    # A note for people, shown on the dataset's card above its buttons; it
+    # changes nothing about processing
+    note: str | None = None
     sample: str | None = None
     chips: list[str] | None = None
     runs: str | None = None

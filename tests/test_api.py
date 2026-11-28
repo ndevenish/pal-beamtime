@@ -925,3 +925,37 @@ def test_api_shows_each_integration_and_pins(app_client, factory):
     ).json()["outcome"]
     assert out["run:1"].startswith("already done")
     assert out["run:1@v2"].startswith("queued")
+
+
+def test_dataset_note(app_client):
+    client, engine = app_client
+    r = client.post(
+        "/api/datasets/cld_a/note", json={"note": "first chip was dry", "who": "me"}
+    )
+    assert r.status_code == 200
+    assert engine.config.datasets["cld_a"].note == "first chip was dry"
+    (dataset,) = [d for d in client.get("/api/datasets").json() if d["name"] == "cld_a"]
+    assert dataset["rule"]["note"] == "first chip was dry"
+    assert engine.db.config_edits()[0]["message"] == "Note on dataset cld_a"
+    # Several lines are a YAML block; the rule is untouched
+    client.post("/api/datasets/cld_a/note", json={"note": "line one\nline two"})
+    text = engine.editor.read()[0]
+    assert "note: |-\n      line one\n      line two" in text
+    assert engine.config.datasets["cld_a"].tags == ["A"]
+    # Editing the rule keeps it; empty removes it
+    preview = client.post(
+        "/api/config/datasets/preview",
+        json={
+            "base_hash": _base(engine),
+            "original": "cld_a",
+            "name": "cld_a",
+            "sample": "cld",
+            "tags": "A",
+            "note": "line one\nline two",
+        },
+    ).json()
+    assert "note: |-\n      line one\n      line two" in preview["new_text"]
+    assert not any("note" in line for line in preview["diff"])
+    client.post("/api/datasets/cld_a/note", json={"note": "  "})
+    assert engine.config.datasets["cld_a"].note is None
+    assert client.post("/api/datasets/nope/note", json={"note": "x"}).status_code == 400

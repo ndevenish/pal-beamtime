@@ -455,7 +455,7 @@ export function DatasetCard({
         <Typography color="text.secondary" sx={{ my: 1 }}>
           Rule:{" "}
           {Object.entries(d.rule)
-            .filter(([k]) => k !== "kind")
+            .filter(([k]) => k !== "kind" && k !== "note")
             .map(([k, v]) => `${k} ${Array.isArray(v) ? v.join(", ") : v}`)
             .join(" · ")}{" "}
           · {d.members.length} runs

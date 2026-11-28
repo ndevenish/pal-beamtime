@@ -429,7 +429,23 @@ function DatasetTile({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => 
         {kind === "both" && d.latest_done && all && (
           <ProductStats jobId={d.latest_done.id} p={all} dense />
         )}
-        <Box sx={{ mt: "auto" }}>
+        <Box sx={{ mt: "auto", display: "flex", flexDirection: "column", gap: 0.5 }}>
+          {typeof d.rule.note === "string" && d.rule.note && (
+            <Typography
+              variant="body2"
+              title={d.rule.note}
+              sx={{
+                whiteSpace: "pre-line",
+                overflow: "hidden",
+                display: "-webkit-box",
+                WebkitLineClamp: 3,
+                WebkitBoxOrient: "vertical",
+                fontStyle: "italic",
+              }}
+            >
+              {d.rule.note}
+            </Typography>
+          )}
           <Actions d={d} onReduce={onReduce} />
         </Box>
       </Box>

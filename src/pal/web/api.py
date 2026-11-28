@@ -55,6 +55,7 @@ from ..config_edit import (
     set_approach,
     set_current_approach,
     set_dataset,
+    set_dataset_note,
     set_range_table,
     set_sample,
     split_list,
@@ -518,6 +519,11 @@ class CalibrateBody(Model):
 class CalibrateOutcome(Model):
     job_id: int | None
     outcome: str
+
+
+class NoteBody(Model):
+    who: str = ""
+    note: str = Field(description="empty removes it")
 
 
 class ApplyCalibrationBody(Model):
@@ -995,6 +1001,7 @@ class DeleteBody(Model):
 
 
 class RuleFields(Model):
+    note: str = ""
     sample: str = ""
     chips: str = ""
     runs: str = ""
@@ -2042,6 +2049,33 @@ def build_router(engine: Engine) -> APIRouter:
             )
         return out
 
+    @api.post("/datasets/{name}/note")
+    def dataset_note(name: str, body: NoteBody, request: Request) -> Committed:
+        """Set a dataset's note, saved straight to the config (backed up and
+        logged like any edit): a note changes nothing about processing, so
+        there is nothing to preview."""
+        with engine.lock:
+            try:
+                proposal = engine.editor.propose(
+                    set_dataset_note(name, body.note),
+                    None,
+                    f"Note on dataset {name}",
+                    current=engine.config,
+                )
+                new_hash = engine.editor.commit(
+                    proposal.new_text,
+                    proposal.base_hash,
+                    who(request, body.who),
+                    proposal.message,
+                )
+            except EditError as e:
+                raise _invalid(e.problems) from e
+            except ConflictError as e:
+                raise HTTPException(409, [str(e)]) from e
+            engine.maybe_reload(force=True)
+        engine.invalidate()
+        return Committed(new_hash=new_hash)
+
     @api.post("/datasets/{name}/reduce")
     def reduce_now(name: str, body: ReduceBody, request: Request) -> Outcome:
         """Reduce (`stage` reduce) or XES-reduce (xes_reduce) a dataset now,
@@ -2665,6 +2699,7 @@ def _config_routes(
 
     def rule_values(body: RuleFields) -> dict[str, Any]:
         return {
+            "note": body.note.strip() or None,
             "sample": body.sample or None,
             "chips": split_list(body.chips) or None,
             "runs": body.runs.strip() or None,
@@ -2713,7 +2748,9 @@ def _config_routes(
         except Exception as e:  # noqa: BLE001
             return MatchResult(error=str(e))
         if not any(
-            v for k, v in rule.model_dump().items() if k not in ("approaches", "kind")
+            v
+            for k, v in rule.model_dump().items()
+            if k not in ("approaches", "kind", "note")
         ):
             return MatchResult(everything=True)
         return MatchResult(match=match_summary(rule))

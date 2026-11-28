@@ -430,6 +430,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/datasets/{name}/note": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Dataset Note
+     * @description Set a dataset's note, saved straight to the config (backed up and
+     *     logged like any edit): a note changes nothing about processing, so
+     *     there is nothing to preview.
+     */
+    post: operations["dataset_note_api_datasets__name__note_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/datasets/{name}/reduce": {
     parameters: {
       query?: never;
@@ -1580,6 +1602,11 @@ export interface components {
       kind?: "both" | "diffraction" | "xes";
       /** Name */
       name: string;
+      /**
+       * Note
+       * @default
+       */
+      note?: string;
       /** Original */
       original?: string | null;
       /**
@@ -2036,6 +2063,19 @@ export interface components {
       low: components["schemas"]["MergingRow"];
       overall: components["schemas"]["MergingRow"];
     };
+    /** NoteBody */
+    NoteBody: {
+      /**
+       * Note
+       * @description empty removes it
+       */
+      note: string;
+      /**
+       * Who
+       * @default
+       */
+      who?: string;
+    };
     /** Outcome */
     Outcome: {
       /** Outcome */
@@ -2248,6 +2288,11 @@ export interface components {
        * @enum {string}
        */
       kind?: "both" | "diffraction" | "xes";
+      /**
+       * Note
+       * @default
+       */
+      note?: string;
       /**
        * Runs
        * @default
@@ -3758,6 +3803,41 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["DatasetOut"][];
+        };
+      };
+    };
+  };
+  dataset_note_api_datasets__name__note_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        name: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NoteBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Committed"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };

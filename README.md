@@ -187,7 +187,9 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   their result with its approach if they have one, else their newest. The
   older keys `approach` (reduce) and `integrate_approach` are still read.
 
-  A dataset's `kind` says what it is reduced for: `both` (the default),
+  A dataset can have a `note` for people, shown on its card above its
+  buttons (edit it on the dataset's page; it changes nothing about
+  processing). A dataset's `kind` says what it is reduced for: `both` (the default),
   `diffraction` (Rayonix only) or `xes` (Jungfrau only); "Reduced for" on
   the Config page. An XES-only dataset makes no Rayonix reduce or dimple, and
   doesn't add its own integrate approach to its runs, so it can group runs
