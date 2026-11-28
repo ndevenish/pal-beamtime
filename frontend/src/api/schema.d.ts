@@ -2274,6 +2274,23 @@ export interface components {
       /** @description null unless XES applies to the run */
       xes: components["schemas"]["XesRun"] | null;
     };
+    /**
+     * RunGroupOut
+     * @description Consecutive runs that look alike, as the Runs page folds them
+     *     (fold.py).
+     */
+    RunGroupOut: {
+      /** Chip */
+      chip: string | null;
+      /** First */
+      first: number;
+      /** Last */
+      last: number;
+      /** Sample */
+      sample: string | null;
+      /** Tags */
+      tags: string[];
+    };
     /** RunSummary */
     RunSummary: {
       /**
@@ -2509,6 +2526,11 @@ export interface components {
     Stale: {
       /** Approaches */
       approaches: components["schemas"]["CurrentApproach"][];
+      /**
+       * Groups
+       * @description the run groups of the per-run stages' stale targets
+       */
+      groups: components["schemas"]["RunGroupOut"][];
       /** Max In Flight */
       max_in_flight: number;
       /** Stages */

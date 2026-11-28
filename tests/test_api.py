@@ -221,6 +221,10 @@ def test_stale_and_reprocess(app_client):
     stale = client.get("/api/stale").json()
     assert [s["target"] for s in stale["stages"]["integrate"]] == ["run:1", "run:2"]
     assert stale["approaches"][0]["current"]
+    # Grouped as the Runs page folds them: same chip, consecutive
+    assert stale["groups"] == [
+        {"first": 1, "last": 2, "chip": "c2", "sample": "ctxm", "tags": ["A"]}
+    ]
 
     r = client.post("/api/reprocess", json={"stage": "integrate", "targets": []})
     assert r.json()["outcome"] == {}

@@ -62,6 +62,7 @@ from ..config_edit import (
 )
 from ..crystal import check_symmetry
 from ..db import ACTIVE_STATES, Database
+from ..fold import fold_groups
 from ..images import (
     TRUSTED_MAX,
     ImageError,
@@ -81,6 +82,7 @@ from ..pipeline import (
     dataset_status,
     dataset_target,
     jungfrau_files,
+    parse_target,
     path_name,
     plan_characterise,
     plan_for_target,
@@ -663,10 +665,24 @@ class CurrentApproach(Model):
     fingerprint: str
 
 
+class RunGroupOut(Model):
+    """Consecutive runs that look alike, as the Runs page folds them
+    (fold.py)."""
+
+    first: int
+    last: int
+    chip: str | None
+    sample: str | None
+    tags: list[str]
+
+
 class Stale(Model):
     approaches: list[CurrentApproach]
     max_in_flight: int
     stages: dict[str, list[TargetStateOut]]
+    groups: list[RunGroupOut] = Field(
+        description="the run groups of the per-run stages' stale targets"
+    )
 
 
 class Outcome(Model):
@@ -1367,6 +1383,36 @@ def _calibration_job(cfg: Any, db: Database, job: dict) -> XesCalibrationJob:
     )
 
 
+def _stale_groups(db: Database, found: dict[str, list]) -> list[RunGroupOut]:
+    """The fold groups (as on the Runs page) that per-run stale targets are
+    in, so the Stale page can tick a group at once."""
+    stale_runs = {
+        int(parse_target(s.target)[1].partition("@")[0])
+        for stage in RUN_STAGES
+        for s in found.get(stage, [])
+    }
+    if not stale_runs:
+        return []
+    rows = {r["run"]: r for r in db.runs()}
+    groups = fold_groups(rows.values(), db.detector_counts())
+    members: dict[int, list[int]] = {}
+    for run, group in groups.items():
+        members.setdefault(group, []).append(run)
+    out = []
+    for group in sorted({groups[r] for r in stale_runs if r in groups}):
+        first = rows[group]
+        out.append(
+            RunGroupOut(
+                first=group,
+                last=max(members[group]),
+                chip=first.get("chip"),
+                sample=first.get("sample"),
+                tags=first.get("tags") or [],
+            )
+        )
+    return out
+
+
 def build_router(engine: Engine) -> APIRouter:
     api = APIRouter(prefix="/api")
 
@@ -1960,6 +2006,7 @@ def build_router(engine: Engine) -> APIRouter:
                 stage: [_state(s) for s in found.get(stage, [])]
                 for stage in STALE_STAGES
             },
+            groups=_stale_groups(engine.db, found),
         )
 
     def check_stage(stage: str) -> None:
