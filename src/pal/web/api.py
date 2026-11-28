@@ -83,6 +83,7 @@ from ..pipeline import (
     dataset_status,
     dataset_target,
     jungfrau_files,
+    memoized,
     parse_target,
     path_name,
     plan_characterise,
@@ -1999,6 +2000,10 @@ def build_router(engine: Engine) -> APIRouter:
 
     @api.get("/datasets")
     def datasets() -> list[DatasetOut]:
+        with memoized():
+            return _datasets()
+
+    def _datasets() -> list[DatasetOut]:
         cfg, db = engine.config, engine.db
         out = []
         for name in cfg.datasets:

@@ -21,7 +21,7 @@ from ..config import Config, load_config
 from ..config_edit import ConfigEditor
 from ..db import Database
 from ..jobs import Backend
-from ..pipeline import all_targets, target_state
+from ..pipeline import all_targets, memoized, target_state
 from ..publish import Publisher
 from ..scheduler import Scheduler
 from ..watcher import Watcher
@@ -202,12 +202,15 @@ class Engine:
         if self._stale_cache and now - self._stale_cache[0] < max_age:
             return self._stale_cache[1]
         out: dict[str, list] = {}
-        for stage, targets in all_targets(self.config, self.db).items():
-            out[stage] = [
-                s
-                for s in (target_state(self.config, self.db, stage, t) for t in targets)
-                if s.status == "stale"
-            ]
+        with memoized():
+            for stage, targets in all_targets(self.config, self.db).items():
+                out[stage] = [
+                    s
+                    for s in (
+                        target_state(self.config, self.db, stage, t) for t in targets
+                    )
+                    if s.status == "stale"
+                ]
         self._stale_cache = (now, out)
         return out
 

@@ -22,10 +22,17 @@ export function useLiveUpdates() {
   useEffect(() => {
     if (current === undefined) return;
     if (seen.current !== undefined && seen.current !== current) {
-      queryClient.invalidateQueries({
-        predicate: (q) =>
-          !["version", "stale"].includes(q.queryKey[0] as string) && q.meta?.live !== false,
-      });
+      // A fetch already under way is left to finish rather than restarted: a
+      // slow one (the Datasets page) would otherwise never finish while jobs
+      // keep the version moving. Its data may be a moment old; the next
+      // change fetches again.
+      queryClient.invalidateQueries(
+        {
+          predicate: (q) =>
+            !["version", "stale"].includes(q.queryKey[0] as string) && q.meta?.live !== false,
+        },
+        { cancelRefetch: false },
+      );
     }
     seen.current = current;
   }, [current, queryClient]);

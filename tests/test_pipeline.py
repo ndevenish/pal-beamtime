@@ -224,3 +224,22 @@ def test_spotfinding_phil(factory, db, clock):
     # The phil text is part of the hash, so changing it makes results stale
     other, _ = with_phil("spotfinder.filter.resolution_range = 4.25 4.6\n")
     assert other.input_hash != plan.input_hash
+
+
+def test_memoized_reuses_reads_only_inside(factory, db, clock, tmp_path):
+    from pal.pipeline import dataset_status, file_identity, memoized
+
+    config = ready_runs(factory, db, clock, [1])
+    f = tmp_path / "f"
+    f.write_text("a")
+    with memoized():
+        before = file_identity(f)
+        f.write_text("longer")
+        assert file_identity(f) == before  # read once in the block
+        assert dataset_status(config, db, "cld_a") is dataset_status(
+            config, db, "cld_a"
+        )
+    assert file_identity(f) != before
+    assert dataset_status(config, db, "cld_a") is not dataset_status(
+        config, db, "cld_a"
+    )

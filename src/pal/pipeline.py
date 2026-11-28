@@ -12,6 +12,9 @@ import json
 import logging
 import re
 import unicodedata
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -32,10 +35,42 @@ class Unresolvable(Exception):
         self.problems = problems
 
 
+# Within `memoized()`, work that only reads (file stats, dataset statuses)
+# is done once per key: for an API request that plans many targets over the
+# same files and datasets. Never around the scheduler, which changes what it
+# reads as it goes.
+_memo: ContextVar[dict[Any, Any] | None] = ContextVar("pipeline_memo", default=None)
+
+
+@contextmanager
+def memoized() -> Generator[None]:
+    """Reuse read-only results for the rest of this block (see _memo)."""
+    if _memo.get() is not None:
+        yield
+        return
+    token = _memo.set({})
+    try:
+        yield
+    finally:
+        _memo.reset(token)
+
+
+def _once[T](key: Any, compute: Callable[[], T]) -> T:
+    memo = _memo.get()
+    if memo is None:
+        return compute()
+    if key not in memo:
+        memo[key] = compute()
+    return memo[key]
+
+
 def file_identity(path: Path | str | None) -> list[Any] | None:
     if path is None:
         return None
-    p = Path(path)
+    return _once(("file_identity", str(path)), lambda: _file_identity(Path(path)))
+
+
+def _file_identity(p: Path) -> list[Any]:
     try:
         st = p.stat()
         return [str(p), st.st_size, int(st.st_mtime)]
@@ -657,6 +692,13 @@ def xes_members(config: Config, db: Database, rule: DatasetRule) -> list[int]:
 
 
 def dataset_status(config: Config, db: Database, name: str) -> DatasetStatus:
+    return _once(
+        ("dataset_status", id(config), id(db), name),
+        lambda: _dataset_status(config, db, name),
+    )
+
+
+def _dataset_status(config: Config, db: Database, name: str) -> DatasetStatus:
     rule = config.datasets[name]
     approach = dataset_approach(config, rule, "integrate")
     members = dataset_members(config, db, rule)
@@ -883,8 +925,12 @@ def xes_sum(job: dict) -> Path | None:
     """The detector sum an xes job saved (`spectra/run_<label>_sum.h5`),
     which xes_reduce combines instead of rereading the raw frames. xes
     builds from before it saved sums didn't write one."""
-    sums = sorted((Path(job["workdir"]) / "spectra").glob("run_*_sum.h5"))
-    return sums[0] if len(sums) == 1 else None
+
+    def find() -> Path | None:
+        sums = sorted((Path(job["workdir"]) / "spectra").glob("run_*_sum.h5"))
+        return sums[0] if len(sums) == 1 else None
+
+    return _once(("xes_sum", job["workdir"]), find)
 
 
 def frozen_xes(db: Database, run: int, approach: str | None = None) -> dict | None:
@@ -893,6 +939,13 @@ def frozen_xes(db: Database, run: int, approach: str | None = None) -> dict | No
 
 
 def xes_dataset_status(config: Config, db: Database, name: str) -> XesDatasetStatus:
+    return _once(
+        ("xes_dataset_status", id(config), id(db), name),
+        lambda: _xes_dataset_status(config, db, name),
+    )
+
+
+def _xes_dataset_status(config: Config, db: Database, name: str) -> XesDatasetStatus:
     """Like dataset_status, for XES: the dataset's runs with a Jungfrau file
     (others have no XES to add), each needing a current xes result. A frozen
     run uses its newest finished one. That result has to include the saved
