@@ -770,6 +770,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/notifications": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Notifications
+     * @description Things someone should look at: so far, running jobs that have gone
+     *     quiet for over an hour (Job.suspect). Each lasts while it applies.
+     */
+    get: operations["notifications_api_notifications_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/pending": {
     parameters: {
       query?: never;
@@ -1983,6 +2004,11 @@ export interface components {
       inputs: {
         [key: string]: unknown;
       };
+      /**
+       * Last Output
+       * @description a running job's last log write (else its start)
+       */
+      last_output: number | null;
       /** Message */
       message: string | null;
       /** Requested By */
@@ -1999,6 +2025,12 @@ export interface components {
       } | null;
       /** Submitted At */
       submitted_at: number | null;
+      /**
+       * Suspect
+       * @description running with no log output for over an hour: probably stuck
+       * @default false
+       */
+      suspect: boolean;
       /** Target */
       target: string;
       /** Workdir */
@@ -2119,6 +2151,30 @@ export interface components {
        * @default
        */
       who?: string;
+    };
+    /** Notification */
+    Notification: {
+      /**
+       * Id
+       * @description stable while it applies: the frontend keeps dismissals by it
+       */
+      id: string;
+      /** Job Id */
+      job_id: number | null;
+      /**
+       * Severity
+       * @enum {string}
+       */
+      severity: "warning" | "error" | "info";
+      /** Text */
+      text: string;
+      /**
+       * Time
+       * @description since when it applies
+       */
+      time: number;
+      /** Title */
+      title: string;
     };
     /** Outcome */
     Outcome: {
@@ -4380,6 +4436,26 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  notifications_api_notifications_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Notification"][];
         };
       };
     };

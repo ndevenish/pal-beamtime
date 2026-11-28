@@ -13,6 +13,7 @@ import { ago } from "../format";
 import { setSiteTitle } from "../title";
 import { useWho } from "../who";
 import Birthday from "./Birthday";
+import { NotificationBell } from "./Notifications";
 
 const NAV = [
   { to: "/", label: "Runs", end: true },
@@ -127,6 +128,7 @@ export default function Layout() {
               {ago(v?.last_scan, v?.now) || "not yet"}
             </Typography>
           )}
+          <NotificationBell />
         </Toolbar>
       </AppBar>
       <Box component="main" sx={{ p: 2, pb: 8, maxWidth: 1600 }}>

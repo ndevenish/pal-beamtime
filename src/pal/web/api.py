@@ -35,7 +35,7 @@ from fastapi.responses import (
     Response,
     StreamingResponse,
 )
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from .. import auto_annotate
@@ -78,7 +78,15 @@ from ..images import (
     read_frame,
     read_geometry,
 )
-from ..jobs import LOG_FILE, LogFollower, log_tail, parse_dimple_blobs
+from ..jobs import (
+    LOG_FILE,
+    SUSPECT_AFTER,
+    LogFollower,
+    is_suspect,
+    last_output,
+    log_tail,
+    parse_dimple_blobs,
+)
 from ..pipeline import (
     Suggestion,
     TargetState,
@@ -180,6 +188,37 @@ class Job(Row):
     requested_by: str | None = None
     cleared_at: float | None = None
     cleared_by: str | None = None
+    last_output: float | None = Field(
+        default=None, description="a running job's last log write (else its start)"
+    )
+    suspect: bool = Field(
+        default=False,
+        description="running with no log output for over an hour: probably stuck",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _quiet(cls, data: Any) -> Any:
+        # Only running jobs are looked at, so a list of done jobs costs no stats
+        if isinstance(data, dict) and data.get("state") == "running":
+            quiet = last_output(data)
+            data = {
+                **data,
+                "last_output": quiet,
+                "suspect": is_suspect(data, quiet, time.time()),
+            }
+        return data
+
+
+class Notification(Model):
+    id: str = Field(
+        description="stable while it applies: the frontend keeps dismissals by it"
+    )
+    severity: Literal["warning", "error", "info"]
+    title: str
+    text: str
+    time: float = Field(description="since when it applies")
+    job_id: int | None = None
 
 
 class Run(Row):
@@ -2512,6 +2551,33 @@ def build_router(engine: Engine) -> APIRouter:
             # No caching or proxy buffering: each event should arrive as sent
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
+
+    @api.get("/notifications")
+    def notifications() -> list[Notification]:
+        """Things someone should look at: so far, running jobs that have gone
+        quiet for over an hour (Job.suspect). Each lasts while it applies."""
+        out = []
+        for j in engine.db.jobs(states=("running",)):
+            job = Job.model_validate(j)
+            if not job.suspect or job.last_output is None:
+                continue
+            quiet = (time.time() - job.last_output) / 3600
+            out.append(
+                Notification(
+                    id=f"suspect:{job.id}:{job.last_output:.0f}",
+                    severity="warning",
+                    title=f"Job {job.id} may be stuck",
+                    text=(
+                        f"{job.stage} {job.target} ({job.approach}) is running but "
+                        f"has written nothing for {quiet:.1f} h "
+                        f"(over {SUSPECT_AFTER / 3600:g} h). Its workers may have "
+                        "died: check the log, then cancel and resubmit it."
+                    ),
+                    time=job.last_output + SUSPECT_AFTER,
+                    job_id=job.id,
+                )
+            )
+        return sorted(out, key=lambda n: -n.time)
 
     @api.post("/jobs/{job_id}/cancel")
     def cancel(job_id: int) -> Job:

@@ -8,10 +8,12 @@ import IconButton from "@mui/material/IconButton";
 import MuiLink, { type LinkProps as MuiLinkProps } from "@mui/material/Link";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
+import { alpha, type SxProps, type Theme } from "@mui/material/styles";
 import { useMutation, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Link as RouterLink } from "react-router";
-import { call, client, errorMessages } from "../api/client";
+import { call, client, errorMessages, type Job } from "../api/client";
+import { ago } from "../format";
 import { useNotify } from "./notify";
 import { usePageTitle } from "../title";
 
@@ -94,6 +96,7 @@ const COLOURS: Record<string, ChipProps["color"]> = {
   stale: "warning",
   "partially stale": "warning",
   held: "warning",
+  suspect: "warning",
   arriving: "warning",
   mixed: "warning",
   uncertain: "warning",
@@ -101,6 +104,25 @@ const COLOURS: Record<string, ChipProps["color"]> = {
   running: "info",
   submitted: "info",
   queued: "info",
+};
+
+/** A job's state as a chip; a running job that has gone quiet (Job.suspect)
+ * shows as "running · quiet 2h", in the warning colour. */
+export function JobStateChip({ job }: { job: Job }) {
+  if (!job.suspect) return <StateChip state={job.state} />;
+  return (
+    <StateChip
+      state="suspect"
+      label={`${job.state} · quiet ${ago(job.last_output).replace(/ ago$/, "")}`}
+      title="No log output for over an hour: its workers may have died. Check the log."
+    />
+  );
+}
+
+/** Highlights a suspect job's row in a table. */
+// eslint-disable-next-line react-refresh/only-export-components
+export const SUSPECT_ROW_SX: SxProps<Theme> = {
+  bgcolor: (theme) => alpha(theme.palette.warning.main, 0.16),
 };
 
 /** A job/target state as a coloured chip; `label` defaults to the state. */

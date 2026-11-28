@@ -1072,3 +1072,44 @@ def test_range_table_new_row_cuts_back(app_client):
     assert r.status_code == 400
     r = save([["1-", "150"]], [["5-", ""]])
     assert r.status_code == 400 and "needs both" in r.json()["detail"][0]
+
+
+def test_quiet_running_job_is_suspect(app_client, tmp_path):
+    client, engine = app_client
+    workdirs = []
+    for n in (1, 2):
+        workdir = tmp_path / f"job{n}"
+        workdir.mkdir()
+        (workdir / "job.log").write_text("working\n")
+        workdirs.append(workdir)
+        job_id = engine.db.create_job(
+            stage="reduce",
+            target=f"dataset:d{n}",
+            approach="default-v1",
+            fingerprint="f",
+            input_hash=f"h{n}",
+            inputs={},
+            workdir=str(workdir),
+        )
+        engine.db.update_job(job_id, state="running", started_at=time.time())
+    # Job 1's log was last written two hours ago, job 2's just now
+    old = time.time() - 7200
+    os.utime(workdirs[0] / "job.log", (old, old))
+
+    jobs = {j["target"]: j for j in client.get("/api/jobs?state=running").json()}
+    assert jobs["dataset:d1"]["suspect"] is True
+    assert jobs["dataset:d1"]["last_output"] == pytest.approx(old)
+    assert jobs["dataset:d2"]["suspect"] is False
+
+    notes = client.get("/api/notifications").json()
+    assert [n["job_id"] for n in notes] == [jobs["dataset:d1"]["id"]]
+    assert "may be stuck" in notes[0]["title"] and "2.0 h" in notes[0]["text"]
+
+    # Output again: no longer suspect, and the notification goes
+    os.utime(workdirs[0] / "job.log")
+    assert client.get("/api/notifications").json() == []
+    # Only running jobs are judged
+    engine.db.update_job(jobs["dataset:d1"]["id"], state="failed")
+    os.utime(workdirs[0] / "job.log", (old, old))
+    job = client.get(f"/api/jobs/{jobs['dataset:d1']['id']}").json()
+    assert job["suspect"] is False and job["last_output"] is None

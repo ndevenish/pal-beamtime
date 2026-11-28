@@ -26,7 +26,8 @@ import {
   LogLink,
   Muted,
   PageTitle,
-  StateChip,
+  JobStateChip,
+  SUSPECT_ROW_SX,
   TargetLink,
 } from "../components/common";
 import { useNotify } from "../components/notify";
@@ -187,7 +188,7 @@ export default function Jobs() {
       field: "state",
       headerName: "State",
       minWidth: 100,
-      render: (row) => <StateChip state={row.state} />,
+      render: (row) => <JobStateChip job={row} />,
     },
     { field: "approach", headerName: "Approach", minWidth: 100 },
     { field: "requested_by", headerName: "By", minWidth: 60 },
@@ -402,7 +403,7 @@ export default function Jobs() {
         pageSize={300}
         selection={selection}
         noRows="No jobs."
-        rowSx={(j) => (j.cleared_at ? { opacity: 0.5 } : undefined)}
+        rowSx={(j) => (j.suspect ? SUSPECT_ROW_SX : j.cleared_at ? { opacity: 0.5 } : undefined)}
       />
     </>
   );

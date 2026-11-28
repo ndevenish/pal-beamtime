@@ -812,6 +812,32 @@ def _tail(path: Path, lines: int) -> Tail:
     )
 
 
+# A running job that has written nothing to its log for this long is suspect:
+# most likely its workers died and it waits for them forever (xia2.ssx_reduce's
+# multiprocessing pool does when the kernel kills one for memory)
+SUSPECT_AFTER = 3600.0
+
+
+def last_output(job: dict) -> float | None:
+    """When a job last wrote to its log, else when it started, else None."""
+    workdir = Path(job["workdir"])
+    for name in (LOG_FILE, STARTED_FILE):
+        try:
+            return (workdir / name).stat().st_mtime
+        except OSError:
+            continue
+    return job.get("started_at")
+
+
+def is_suspect(job: dict, quiet_since: float | None, now: float) -> bool:
+    """Running, and quiet for longer than SUSPECT_AFTER."""
+    return (
+        job.get("state") == "running"
+        and quiet_since is not None
+        and now - quiet_since > SUSPECT_AFTER
+    )
+
+
 def log_tail(job: dict, lines: int = 200) -> str:
     log = Path(job["workdir"]) / LOG_FILE
     if not log.is_file():

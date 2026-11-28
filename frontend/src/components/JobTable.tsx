@@ -5,7 +5,7 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import type { Job } from "../api/client";
 import { fmtTime } from "../format";
-import { LogLink, Muted, StateChip } from "./common";
+import { JobStateChip, LogLink, Muted, SUSPECT_ROW_SX } from "./common";
 
 /** A short list of jobs for one target. */
 export function JobTable({ jobs, showStats = false }: { jobs: Job[]; showStats?: boolean }) {
@@ -25,10 +25,10 @@ export function JobTable({ jobs, showStats = false }: { jobs: Job[]; showStats?:
       </TableHead>
       <TableBody>
         {jobs.map((j) => (
-          <TableRow key={j.id}>
+          <TableRow key={j.id} sx={j.suspect ? SUSPECT_ROW_SX : undefined}>
             <TableCell>{j.id}</TableCell>
             <TableCell>
-              <StateChip state={j.state} />
+              <JobStateChip job={j} />
             </TableCell>
             <TableCell>{j.approach}</TableCell>
             <TableCell>{fmtTime(j.created_at)}</TableCell>
