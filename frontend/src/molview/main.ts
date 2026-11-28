@@ -11,7 +11,6 @@
  */
 import { load_maps_from_mtz, Viewer } from "gemmimol/gemmimol.js";
 import Gemmi from "gemmimol/vendor/wasm/gemmi.js";
-import wasmUrl from "gemmimol/vendor/wasm/gemmi.wasm?url";
 import type { components } from "../api/schema";
 
 type Dimple = components["schemas"]["DimpleResult"];
@@ -80,7 +79,8 @@ async function main() {
     throw new Error("dimple wrote no final.pdb and final.mtz");
   }
   document.title = `${d.target.replace(/^product:/, "")} · dimple job ${job}`;
-  const gemmi = await Gemmi({ locateFile: () => wasmUrl });
+  // It fetches gemmi.wasm next to this page (vite.config.ts puts it there)
+  const gemmi = await Gemmi();
   const viewer = new Viewer({
     viewer: "viewer",
     hud: snapshot ? null : "hud",

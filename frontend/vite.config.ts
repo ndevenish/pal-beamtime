@@ -1,4 +1,5 @@
 import { execSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
@@ -27,9 +28,30 @@ function buildId(): Plugin {
   };
 }
 
+/**
+ * GemmiMol's gemmi.js (src/molview) fetches `gemmi.wasm` relative to the
+ * page, with no option to say where it is, so serve it at /gemmi.wasm in
+ * development and put it there in the build.
+ */
+function gemmiWasm(): Plugin {
+  const file = resolve(import.meta.dirname, "node_modules/gemmimol/vendor/wasm/gemmi.wasm");
+  return {
+    name: "pal-gemmi-wasm",
+    configureServer(server) {
+      server.middlewares.use("/gemmi.wasm", (_req, res) => {
+        res.setHeader("Content-Type", "application/wasm");
+        res.end(readFileSync(file));
+      });
+    },
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName: "gemmi.wasm", source: readFileSync(file) });
+    },
+  };
+}
+
 // The build goes inside the Python package, where `pal serve` finds it.
 export default defineConfig({
-  plugins: [react(), buildId()],
+  plugins: [react(), buildId(), gemmiWasm()],
   // diffrant is the lib/diffrant submodule, compiled from source (its
   // components import their own CSS), so its dist/ never needs rebuilding.
   resolve: {
