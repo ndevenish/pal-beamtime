@@ -2421,6 +2421,14 @@ export interface components {
       detectors: {
         [key: string]: number;
       };
+      /**
+       * Detectors Ready
+       * @description of `detectors`' files, how many are ready
+       * @default {}
+       */
+      detectors_ready: {
+        [key: string]: number;
+      };
       /** First Seen */
       first_seen: number;
       /**

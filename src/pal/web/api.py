@@ -236,6 +236,9 @@ class RunSummary(Run):
     screen: ScreenSummary | None = None
     xes: Job | None = Field(default=None, description="the run's newest xes job")
     detectors: dict[str, int] = {}
+    detectors_ready: dict[str, int] = Field(
+        default={}, description="of `detectors`' files, how many are ready"
+    )
 
 
 class FileInfo(Row):
@@ -1633,6 +1636,7 @@ def build_router(engine: Engine) -> APIRouter:
         screened = engine.db.latest_jobs("characterise")
         xes_jobs = engine.db.latest_jobs("xes")
         counts = engine.db.detector_counts()
+        ready = engine.db.detector_counts(ready=True)
         integrations = run_integrations()
         return [
             RunSummary.model_validate(
@@ -1644,6 +1648,7 @@ def build_router(engine: Engine) -> APIRouter:
                     "screen": _screen(screened.get(f"run:{row['run']}")),
                     "xes": xes_jobs.get(f"run:{row['run']}"),
                     "detectors": counts.get(row["run"], {}),
+                    "detectors_ready": ready.get(row["run"], {}),
                 }
             )
             for row in reversed(engine.db.runs())

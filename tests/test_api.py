@@ -40,6 +40,9 @@ def test_status_and_runs(app_client):
     assert [r["run"] for r in runs] == [3, 2, 1]
     first = runs[-1]
     assert first["detectors"] == {"rayonix": 1, "jungfrau": 1}
+    assert first["detectors_ready"] == {"rayonix": 1, "jungfrau": 1}
+    # Run 3's file is still being written
+    assert runs[0]["detectors"] == {"rayonix": 1} and runs[0]["detectors_ready"] == {}
     assert first["tags"] == [] and first["bad"] is False and first["job"] is None
 
 

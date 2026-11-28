@@ -379,12 +379,15 @@ class Database:
             ).fetchone()
             return _decode(row, ("tags",))
 
-    def detector_counts(self) -> dict[int, dict[str, int]]:
-        """How many files each run has from each detector."""
+    def detector_counts(self, ready: bool = False) -> dict[int, dict[str, int]]:
+        """How many files each run has from each detector (`ready`: only
+        those that are ready)."""
         out: dict[int, dict[str, int]] = {}
+        where = "WHERE ready_at IS NOT NULL " if ready else ""
         with self.connect() as conn:
             for run, detector, n in conn.execute(
-                "SELECT run, detector, COUNT(*) FROM files GROUP BY run, detector"
+                f"SELECT run, detector, COUNT(*) FROM files {where}"
+                "GROUP BY run, detector"
             ):
                 out.setdefault(run, {})[detector] = n
         return out

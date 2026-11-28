@@ -148,13 +148,51 @@ const markTitle = (mark: string) =>
     ? "frozen: never reprocessed; its last integrate still goes into reduces"
     : "marked: not processed";
 
-const detectorText = (row: RunRow) =>
-  Object.entries(row.detectors)
-    .map(([det, n]) => (n > 1 ? `${det}×${n}` : det))
-    .join(" ");
+type Detector = Schemas["DetectorOut"];
+
+/** A detector's short name in the Files column. */
+const detectorLabel = (d: Detector) =>
+  d.kind === "rayonix" ? "Rx" : d.kind === "jungfrau" ? "JF" : d.name;
+
+/** The Files column: each detector's short name ("JF Rx"), ×N for several
+ * files, in orange while its files aren't all ready, and for a detector
+ * that processing needs (role process) with no file yet. */
+function DetectorFiles({ runs, detectors }: { runs: RunRow[]; detectors: Detector[] }) {
+  const shown = detectors
+    .map((d) => {
+      const files = sum(runs.map((r) => r.detectors[d.name] ?? 0)) ?? 0;
+      const ready = sum(runs.map((r) => r.detectors_ready[d.name] ?? 0)) ?? 0;
+      const without = runs.filter((r) => !r.detectors[d.name]).length;
+      const needed = d.role === "process";
+      if (!files && !needed) return null;
+      const label = detectorLabel(d);
+      const per = runs.length === 1 && files > 1 ? `×${files}` : "";
+      const problems = [
+        ready < files && `${ready} of ${files} files ready`,
+        needed && without && (runs.length === 1 ? "no file yet" : `${without} runs without a file`),
+      ].filter(Boolean);
+      return { key: d.name, text: `${label}${per}`, problems, title: `${d.name}: ${files} files` };
+    })
+    .filter((x) => x !== null)
+    .sort((a, b) => a.text.localeCompare(b.text));
+  return (
+    <Box component="span" sx={{ display: "inline-flex", gap: 0.75 }}>
+      {shown.map((x) => (
+        <Box
+          key={x.key}
+          component="span"
+          title={x.problems.length ? `${x.title}; ${x.problems.join("; ")}` : x.title}
+          sx={x.problems.length ? { color: "warning.main", fontWeight: 600 } : undefined}
+        >
+          {x.text}
+        </Box>
+      ))}
+    </Box>
+  );
+}
 
 /** The Runs table's columns; `toggle` folds or unfolds a block. */
-function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
+function makeColumns(toggle: (id: string) => void, detectors: Detector[]): Column<DisplayRow>[] {
   // Minimum widths only: every column widens to fit its content (tag pills
   // on one line too) rather than truncating it
   // A column whose value is the run's, or for a block its runs' values: one
@@ -250,7 +288,7 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
     {
       field: "ready_at",
       headerName: "Data",
-      minWidth: 140,
+      minWidth: 80,
       // A marked run shows why it isn't processed, in place of ready/arriving
       value: (row) => {
         const r = row.kind === "run" ? row.run : row.runs[0];
@@ -293,7 +331,45 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
       },
     },
     summed("n_frames", "Frames", 90, (r) => r.n_frames),
-    { ...shared("detectors", "Files", 140, detectorText), sortable: false },
+    {
+      field: "detectors",
+      headerName: "Files",
+      minWidth: 60,
+      sortable: false,
+      value: (row) =>
+        (row.kind === "run" ? [row.run] : row.runs)
+          .map((r) => Object.keys(r.detectors).join(" "))
+          .join(", "),
+      render: (row) => (
+        <DetectorFiles runs={row.kind === "run" ? [row.run] : row.runs} detectors={detectors} />
+      ),
+    },
+    {
+      ...shared("notes", "Note", 80, (r) => r.notes),
+      render: (row) => {
+        const notes = distinct(
+          (row.kind === "run" ? [row.run] : row.runs).flatMap((r) => (r.notes ? [r.notes] : [])),
+        );
+        if (!notes.length) return null;
+        const text = notes.join(" · ");
+        return (
+          <Box
+            component="span"
+            title={notes.join("\n")}
+            sx={{
+              display: "inline-block",
+              maxWidth: 220,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              verticalAlign: "bottom",
+            }}
+          >
+            {text}
+          </Box>
+        );
+      },
+    },
     shared("sample", "Sample", 100, (r) => r.sample),
     shared("chip", "Chip", 90, (r) => r.chip),
     {
@@ -502,16 +578,19 @@ export default function Runs() {
       ];
     });
   }, [shown, folding, expanded]);
+  const detectors = config.data?.detectors;
   const columns = useMemo(
     () =>
-      makeColumns((id) =>
-        setExpanded((e) => {
-          const next = new Set(e);
-          if (!next.delete(id)) next.add(id);
-          return next;
-        }),
+      makeColumns(
+        (id) =>
+          setExpanded((e) => {
+            const next = new Set(e);
+            if (!next.delete(id)) next.add(id);
+            return next;
+          }),
+        detectors ?? [],
       ),
-    [],
+    [detectors],
   );
   // Ticking a block (or the header) selects all its runs, or clears them if
   // they were all selected already. Runs not shown keep their selection.
