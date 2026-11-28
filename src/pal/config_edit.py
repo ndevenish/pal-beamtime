@@ -449,9 +449,12 @@ def add_ranges(
 ) -> list[tuple[str, str]]:
     """`rows` with each of `added` put in (blank ones skipped), cutting back
     the rows it overlaps (split_ranges): a new range from a run onwards needs
-    no change to the open range before it. Overlaps within `rows` are still
-    for normalise_ranges to refuse."""
+    no change to the open range before it. The new rows go in by first run,
+    whatever order they came in, so new open ranges 10- and 100- give 10-99
+    and 100-: each new row cuts back the earlier-starting ones. Overlaps
+    within `rows` are still for normalise_ranges to refuse."""
     out = [(k.strip(), v.strip()) for k, v in rows if k.strip() or v.strip()]
+    new_rows: list[tuple[RunRange, str]] = []
     for key, value in added:
         key, value = key.strip(), value.strip()
         if not key and not value:
@@ -461,7 +464,11 @@ def add_ranges(
                 f"New row {key or value!r} needs both a run range and a value"
             )
         try:
-            new = RunRange.parse(key)
+            new_rows.append((RunRange.parse(key), value))
+        except ValueError as e:
+            raise EditError(str(e)) from e
+    for new, value in sorted(new_rows, key=lambda r: r[0].start):
+        try:
             out = split_ranges(out, new.start, new.end, value)
         except ValueError as e:
             raise EditError(str(e)) from e

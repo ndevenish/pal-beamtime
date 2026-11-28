@@ -1059,6 +1059,10 @@ def test_range_table_new_row_cuts_back(app_client):
         "7-8": 149,
         "9-": 147.5,
     }
+    # Several new open ranges go in by first run, whatever the table order
+    # (new rows are added on top), each ending where the next starts
+    save([["1-", "150"]], [["100-", "147"], ["10-", "148"]])
+    assert engine.config.nexus.distance == {"1-9": 150, "10-99": 148, "100-": 147}
     # Overlaps among the edited rows themselves are still refused
     r = save([["1-4", "150"], ["3-", "147.5"]])
     assert r.status_code == 400
