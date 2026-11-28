@@ -101,6 +101,39 @@ def test_disabled_or_uncovered_runs_are_left(factory, db, clock):
     assert backend.submitted == []
 
 
+def test_non_diffracting_runs_still_get_xes(factory, db, clock):
+    """A non-diffracting run (xes.process_marks) is processed and counts in
+    its datasets' XES reduce, confirmed or not; other marks stop XES."""
+    config, scheduler, backend = setup(factory, db, clock, [1, 2, 3])
+    db.annotate([1, 2, 3], {"sample": "cld", "tags": ["A"]})
+    db.confirm([1], "test")
+    db.set_mark([2], "non-diffracting", "test")
+    db.set_mark([3], "bad", "test")
+    run_until_idle(scheduler)
+    assert sorted(j["target"] for j in db.jobs(stage="xes")) == ["run:1", "run:2"]
+    (reduce,) = db.jobs(stage="xes_reduce")
+    assert reduce["target"] == "dataset:cld_a"
+    assert xes_dataset_status(config, db, "cld_a").members == [1, 2]
+    # Nothing Rayonix for it
+    assert [j["target"] for j in db.jobs(stage="integrate")] == ["run:1"]
+
+
+def test_process_marks_can_be_none(factory, db, clock):
+    xes_config(factory)
+    factory.write(xes={**factory.data["xes"], "process_marks": []})
+    config = factory.load()
+    for run in (1, 2):
+        factory.add_run(run, jungfrau=True)
+    watcher = Watcher(config, db, clock=clock)
+    watcher.scan()
+    clock.advance(200)
+    watcher.scan()
+    scheduler = Scheduler(config, db, FakeBackend())
+    db.set_mark([2], "non-diffracting", "test")
+    run_until_idle(scheduler)
+    assert [j["target"] for j in db.jobs(stage="xes")] == ["run:1"]
+
+
 def test_no_jungfrau_file(factory, db, clock):
     config, scheduler, backend = setup(factory, db, clock, [1], jungfrau=False)
     with pytest.raises(Unresolvable, match="no Jungfrau file"):

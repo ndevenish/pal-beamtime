@@ -107,7 +107,9 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   `kind: jungfrau` go through xes, the von Hamos spectra tool (README in its
   own repository). Stage `xes` runs `xes process` on each run's Jungfrau file
   as soon as that file is stable, without waiting for confirmation (it needs
-  no annotation), unless the run is marked; xes also saves the run's
+  no annotation), unless the run is marked: a run marked non-diffracting
+  (`xes.process_marks`) still gets spectra and counts in its datasets' XES
+  reduces, confirmed or not; xes also saves the run's
   detector sum (`spectra/run_<label>_sum.h5`, a few MB). Stage `xes_reduce`
   runs `xes process --combine` on those sums for each dataset's confirmed
   runs that have Jungfrau data, once all of them have current spectra, and

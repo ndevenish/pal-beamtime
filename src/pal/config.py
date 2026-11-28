@@ -356,6 +356,11 @@ class XesConfig(Strict):
     # The xes_calibrate stage makes one from a run, which the XES
     # calibration page then applies from a run onwards.
     calibration: dict[str, Path] = {}
+    # Run marks (run_marks) that don't stop XES: a run marked with one is
+    # still processed, and counts in its datasets' XES reduces (confirmed or
+    # not: marking it was a person's decision about it). Other marks stop
+    # XES as they stop everything.
+    process_marks: list[str] = ["non-diffracting"]
 
     @field_validator("calibration", mode="before")
     @classmethod

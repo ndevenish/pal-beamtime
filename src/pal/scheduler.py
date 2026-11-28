@@ -13,7 +13,8 @@ Automatic rules (anything else needs a person):
     approach changed since its last job.
   - downstream: a current reduce product, unless the downstream approach
     changed since its last job.
-  - xes (if xes.enabled): a run, not marked, whose Jungfrau file is ready
+  - xes (if xes.enabled): a run, not marked (or marked with one of
+    xes.process_marks, e.g. non-diffracting), whose Jungfrau file is ready
     and that has never had a job (it needs no confirmation).
   - xes_reduce (if xes.enabled): like reduce, once every confirmed member
     run with Jungfrau data has a current xes result.
@@ -69,6 +70,7 @@ from .pipeline import (
     run_target,
     stage_target,
     target_state,
+    xes_processed,
 )
 
 logger = logging.getLogger(__name__)
@@ -268,7 +270,9 @@ class Scheduler:
             return 0
         created = 0
         for row in self.db.runs():
-            if row["bad"] or self._has_jobs("xes", run_target(row["run"])):
+            if not xes_processed(self.config, row) or self._has_jobs(
+                "xes", run_target(row["run"])
+            ):
                 continue
             for approach in run_approaches(self.config, row, "xes"):
                 try:

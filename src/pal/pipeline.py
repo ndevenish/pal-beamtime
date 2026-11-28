@@ -629,6 +629,33 @@ def dataset_members(config: Config, db: Database, rule: DatasetRule) -> list[int
     return out
 
 
+def xes_processed(config: Config, row: dict[str, Any]) -> bool:
+    """Whether a run gets XES processing: it isn't marked, or its mark is one
+    of xes.process_marks (non-diffracting runs still have spectra)."""
+    return not row["bad"] or row.get("mark") in config.xes.process_marks
+
+
+def xes_members(config: Config, db: Database, rule: DatasetRule) -> list[int]:
+    """The runs a dataset's XES reduce is over: confirmed runs that match, as
+    for dataset_members, and also matching runs marked with one of
+    xes.process_marks, confirmed or not. Frozen runs with an XES result use
+    it."""
+    out = []
+    for row in db.runs():
+        if row["bad"]:
+            if row.get("mark") == FROZEN:
+                if row["confirmed_at"] is None or not frozen_xes(db, row["run"]):
+                    continue
+            elif row.get("mark") not in config.xes.process_marks:
+                continue
+        elif row["confirmed_at"] is None:
+            continue
+        ann = {k: row.get(k) for k in ("sample", "chip", "tags")}
+        if rule.matches(row["run"], ann):
+            out.append(row["run"])
+    return out
+
+
 def dataset_status(config: Config, db: Database, name: str) -> DatasetStatus:
     rule = config.datasets[name]
     approach = dataset_approach(config, rule, "integrate")
@@ -878,7 +905,7 @@ def xes_dataset_status(config: Config, db: Database, name: str) -> XesDatasetSta
     jobs: dict[int, dict] = {}
     sums: dict[int, Path] = {}
     stale: list[str] = []
-    for run in dataset_members(config, db, rule):
+    for run in xes_members(config, db, rule):
         if not jungfrau_files(config, db, run):
             continue
         members.append(run)
@@ -1173,7 +1200,7 @@ def all_targets(config: Config, db: Database) -> dict[str, list[str]]:
     xes = [
         stage_target(config, "xes", r["run"], approach)
         for r in db.runs()
-        if not r["bad"] and jungfrau_files(config, db, r["run"])
+        if xes_processed(config, r) and jungfrau_files(config, db, r["run"])
         for approach in run_approaches(config, r, "xes")
     ]
     # Characterise results are only advice for a person, so they never count
