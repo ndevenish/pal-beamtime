@@ -79,6 +79,12 @@ def check(config_path: Path) -> None:
     )
 
 
+# Seconds a stopping server waits for open connections. Some never close by
+# themselves (the dev proxy's hot-reload WebSocket, a followed job log), and
+# while uvicorn waits it accepts nothing: a reload would hang the server.
+SHUTDOWN_GRACE = 3
+
+
 @main.command()
 @_config_option
 @click.option("--host", default=None)
@@ -148,6 +154,7 @@ def serve(
             reload_dirs=[str(Path(__file__).parent)],
             host=host,
             port=port,
+            timeout_graceful_shutdown=SHUTDOWN_GRACE,
         )
         return
     be = None
@@ -155,7 +162,7 @@ def serve(
         config.backend.kind = backend  # type: ignore[assignment]
         be = make_backend(config)
     app = create_app(config_path, backend=be, vite_url=vite)
-    uvicorn.run(app, host=host, port=port)
+    uvicorn.run(app, host=host, port=port, timeout_graceful_shutdown=SHUTDOWN_GRACE)
 
 
 @main.command()
