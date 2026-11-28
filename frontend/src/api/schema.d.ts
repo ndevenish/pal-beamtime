@@ -129,6 +129,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/config/approaches/note": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Approach Note
+     * @description Set an approach's note: what it's for. Not in its fingerprint, so
+     *     it's saved straight away (see _save_note).
+     */
+    post: operations["approach_note_api_config_approaches_note_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/config/approaches/preview": {
     parameters: {
       query?: never;
@@ -441,9 +462,7 @@ export interface paths {
     put?: never;
     /**
      * Dataset Note
-     * @description Set a dataset's note, saved straight to the config (backed up and
-     *     logged like any edit): a note changes nothing about processing, so
-     *     there is nothing to preview.
+     * @description Set a dataset's note (see _save_note).
      */
     post: operations["dataset_note_api_datasets__name__note_post"];
     delete?: never;
@@ -1233,6 +1252,11 @@ export interface components {
       make_current?: boolean;
       /** Name */
       name: string;
+      /**
+       * Note
+       * @description Omit to keep an existing approach's note
+       */
+      note?: string | null;
       /** Original */
       original?: string | null;
       /**
@@ -1248,6 +1272,23 @@ export interface components {
       /** Stage */
       stage: string;
     };
+    /** ApproachNoteBody */
+    ApproachNoteBody: {
+      /** Name */
+      name: string;
+      /**
+       * Note
+       * @description empty removes it
+       */
+      note: string;
+      /** Stage */
+      stage: string;
+      /**
+       * Who
+       * @default
+       */
+      who?: string;
+    };
     /** ApproachRow */
     ApproachRow: {
       /** Builtin */
@@ -1262,6 +1303,8 @@ export interface components {
       in_file: boolean;
       /** Name */
       name: string;
+      /** Note */
+      note: string | null;
       /** Own Script */
       own_script: boolean;
       /** Params Yaml */
@@ -3309,6 +3352,39 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Preview"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  approach_note_api_config_approaches_note_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ApproachNoteBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Committed"];
         };
       };
       /** @description Validation Error */

@@ -314,18 +314,23 @@ BUILTIN_APPROACHES: dict[str, dict[str, dict]] = {
         # is slowest of all when every method is tried in turn, so only
         # `methods` (dials.ssx_index's `method`; empty for its default) are.
         "default-v1": {
+            "note": "Index a sample of each run's frames with dials.ssx_index.",
             "script": CHARACTERISE_DEFAULT,
             "params": {"min_spots": 30, "methods": ["fft1d"]},
         },
         # A frame is a hit if it passes `select` (quicken's own rule: at
         # least 30 spots). `extra_args`: more quicken screen parameters.
         "quicken-v1": {
+            "note": "Screen every frame of each run with quicken.",
             "script": CHARACTERISE_QUICKEN,
             "params": {"select": "n_spots >= 30"},
         },
     },
     "integrate": {
-        "default-v1": {"script": INTEGRATE_DEFAULT},
+        "default-v1": {
+            "note": "xia2.ssx with the run's geometry as it is (reference_geometry).",
+            "script": INTEGRATE_DEFAULT,
+        },
         # default-v1 with detector corrections (see INTEGRATE_DEFAULT).
         # PAL Rayonix MX225-HS, 4x4 binned: the data are dark-subtracted with
         # a +10 pedestal. 1.29 ADU/photon at 9.5 keV from the facility's
@@ -333,27 +338,42 @@ BUILTIN_APPROACHES: dict[str, dict[str, dict]] = {
         # noise, so the measured variance/mean is about 0.6. Counts of 0 are
         # padding from the distortion correction; 65535 is saturated.
         "pedestal-v1": {
+            "note": "default-v1 with Rayonix detector corrections: pedestal 10, "
+            "gain 0.6, counts of 0 and 65535 masked.",
             "script": INTEGRATE_DEFAULT,
             "params": {"pedestal": 10, "gain": 0.6, "trusted_range": [1, 65534]},
         },
         # default-v1 and pedestal-v1, refining the geometry for each run
         # (INTEGRATE_REFINE)
-        "refine-v1": {"script": INTEGRATE_REFINE},
+        "refine-v1": {
+            "note": "default-v1, but the geometry is only a starting point: "
+            "xia2.ssx refines the detector for each run (starting_geometry).",
+            "script": INTEGRATE_REFINE,
+        },
         "pedestal-refine-v1": {
+            "note": "pedestal-v1 with the detector refined for each run, as refine-v1.",
             "script": INTEGRATE_REFINE,
             "params": {"pedestal": 10, "gain": 0.6, "trusted_range": [1, 65534]},
         },
     },
     "reduce": {
-        "default-v1": {"script": REDUCE_DEFAULT},
+        "default-v1": {
+            "note": "xia2.ssx_reduce of all the runs.",
+            "script": REDUCE_DEFAULT,
+        },
         "split-odd-even-v1": {
+            "note": "default-v1, plus separate reduces of the odd and even images.",
             "script": REDUCE_DEFAULT,
             "series_repeat": 2,
             "group_labels": ["odd", "even"],
         },
     },
     "downstream": {
-        "dimple-v1": {"script": DIMPLE_DEFAULT, "requires_pdb": True},
+        "dimple-v1": {
+            "note": "dimple against the sample's PDB.",
+            "script": DIMPLE_DEFAULT,
+            "requires_pdb": True,
+        },
     },
     # `extra_args`: more `xes process` options, e.g. --y-offset 0
     "xes": {"default-v1": {"script": XES_PROCESS}},

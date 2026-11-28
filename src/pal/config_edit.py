@@ -301,23 +301,40 @@ def set_dataset(name: str, values: dict[str, Any], original: str | None = None) 
     return edit
 
 
-def set_dataset_note(name: str, note: str | None) -> Edit:
-    """Set or (empty) remove a dataset's note, leaving the rest as it is.
-    A note of several lines is written as a YAML block."""
+def _set_note(entry: CommentedMap, note: str | None) -> None:
+    """Set or (empty) remove an entry's `note`, first in the entry, leaving
+    the rest as it is. A note of several lines is written as a YAML block."""
     text = (note or "").strip()
+    entry.fa.set_block_style()
+    value = LiteralScalarString(text) if "\n" in text else text
+    if not text:
+        entry.pop("note", None)
+    elif "note" in entry:
+        entry["note"] = value
+    else:
+        entry.insert(0, "note", value)
 
+
+def set_dataset_note(name: str, note: str | None) -> Edit:
     def edit(doc: CommentedMap) -> None:
-        datasets = _section(doc, "datasets")
-        entry = datasets.get(name)
+        entry = _section(doc, "datasets").get(name)
         if not isinstance(entry, CommentedMap):
             raise EditError(f"There is no dataset {name!r}")
-        entry.fa.set_block_style()
-        if not text:
-            entry.pop("note", None)
-        elif "note" in entry:
-            entry["note"] = LiteralScalarString(text) if "\n" in text else text
-        else:
-            entry.insert(0, "note", LiteralScalarString(text) if "\n" in text else text)
+        _set_note(entry, note)
+
+    return edit
+
+
+def set_approach_note(stage: str, name: str, note: str | None) -> Edit:
+    """An approach's note, for one defined in the file (built-in ones have
+    their own, in approaches.py)."""
+
+    def edit(doc: CommentedMap) -> None:
+        stage_map = (doc.get("approaches") or {}).get(stage) or {}
+        entry = (stage_map.get("available") or {}).get(name)
+        if not isinstance(entry, CommentedMap):
+            raise EditError(f"{stage} approach {name!r} is not defined in the file")
+        _set_note(entry, note)
 
     return edit
 
@@ -455,6 +472,8 @@ def set_approach(
         existing = available.get(original if original is not None else name)
         entry = existing if isinstance(existing, CommentedMap) else CommentedMap()
         _set_fields(entry, values, APPROACH_FIELDS)
+        if "note" in values:
+            _set_note(entry, values["note"])
         _put(available, name, original, entry)
         if original is not None and original != name:
             if stage_map.get("current") == original:

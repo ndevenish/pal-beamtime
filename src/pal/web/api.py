@@ -53,6 +53,7 @@ from ..config_edit import (
     range_table,
     sample_usage,
     set_approach,
+    set_approach_note,
     set_current_approach,
     set_dataset,
     set_dataset_note,
@@ -535,6 +536,11 @@ class CalibrateOutcome(Model):
 class NoteBody(Model):
     who: str = ""
     note: str = Field(description="empty removes it")
+
+
+class ApproachNoteBody(NoteBody):
+    stage: str
+    name: str
 
 
 class ApplyCalibrationBody(Model):
@@ -1109,6 +1115,7 @@ class ApproachUsage(Model):
 
 class ApproachRow(Model):
     name: str
+    note: str | None
     fingerprint: str
     extends: str | None
     script: str | None
@@ -1144,6 +1151,9 @@ class ApproachBody(Model):
     stage: str
     original: str | None = None
     name: str
+    note: str | None = Field(
+        default=None, description="Omit to keep an existing approach's note"
+    )
     extends: str | None = Field(
         default=None, description="Omit to keep an existing approach's base"
     )
@@ -1516,6 +1526,28 @@ def _stale_groups(db: Database, found: dict[str, list]) -> list[RunGroupOut]:
             for s in found.get(stage, [])
         },
     )
+
+
+def _save_note(engine: Engine, edit: Edit, message: str, who: str) -> Committed:
+    """A note, saved straight to the config (backed up and logged like any
+    edit): a note changes nothing about processing, so there is nothing
+    to preview."""
+    with engine.lock:
+        try:
+            proposal = engine.editor.propose(edit, None, message, current=engine.config)
+            new_hash = engine.editor.commit(
+                proposal.new_text,
+                proposal.base_hash,
+                who,
+                proposal.message,
+            )
+        except EditError as e:
+            raise _invalid(e.problems) from e
+        except ConflictError as e:
+            raise HTTPException(409, [str(e)]) from e
+        engine.maybe_reload(force=True)
+    engine.invalidate()
+    return Committed(new_hash=new_hash)
 
 
 def run_groups(db: Database, runs: set[int]) -> list[RunGroupOut]:
@@ -2077,30 +2109,13 @@ def build_router(engine: Engine) -> APIRouter:
 
     @api.post("/datasets/{name}/note")
     def dataset_note(name: str, body: NoteBody, request: Request) -> Committed:
-        """Set a dataset's note, saved straight to the config (backed up and
-        logged like any edit): a note changes nothing about processing, so
-        there is nothing to preview."""
-        with engine.lock:
-            try:
-                proposal = engine.editor.propose(
-                    set_dataset_note(name, body.note),
-                    None,
-                    f"Note on dataset {name}",
-                    current=engine.config,
-                )
-                new_hash = engine.editor.commit(
-                    proposal.new_text,
-                    proposal.base_hash,
-                    who(request, body.who),
-                    proposal.message,
-                )
-            except EditError as e:
-                raise _invalid(e.problems) from e
-            except ConflictError as e:
-                raise HTTPException(409, [str(e)]) from e
-            engine.maybe_reload(force=True)
-        engine.invalidate()
-        return Committed(new_hash=new_hash)
+        """Set a dataset's note (see _save_note)."""
+        return _save_note(
+            engine,
+            set_dataset_note(name, body.note),
+            f"Note on dataset {name}",
+            who(request, body.who),
+        )
 
     @api.post("/datasets/{name}/reduce")
     def reduce_now(name: str, body: ReduceBody, request: Request) -> Outcome:
@@ -2940,6 +2955,7 @@ def _config_routes(
             items = [
                 ApproachRow(
                     name=name,
+                    note=a.note,
                     fingerprint=a.fingerprint(),
                     extends=a.extends,
                     script=a.script,
@@ -2988,6 +3004,8 @@ def _config_routes(
         if not isinstance(params, dict):
             raise _invalid("Params must be a mapping, e.g. `nproc: 16`")
         values: dict[str, Any] = {"params": params}
+        if body.note is not None:
+            values["note"] = body.note
         if "extends" in body.model_fields_set:
             values["extends"] = body.extends or None
         repeat = body.series_repeat.strip()
@@ -3021,6 +3039,19 @@ def _config_routes(
             " and make it current" if body.make_current else ""
         )
         return preview(combined, message, body.base_hash)
+
+    @api.post("/config/approaches/note")
+    def approach_note(body: ApproachNoteBody, request: Request) -> Committed:
+        """Set an approach's note: what it's for. Not in its fingerprint, so
+        it's saved straight away (see _save_note)."""
+        if body.stage not in STAGES:
+            raise _invalid(f"Unknown stage {body.stage!r}")
+        return _save_note(
+            engine,
+            set_approach_note(body.stage, body.name, body.note),
+            f"Note on {body.stage} approach {body.name}",
+            who(request, body.who),
+        )
 
     @api.post("/config/approaches/delete/preview")
     def approach_delete_preview(body: DeleteApproachBody) -> Preview:

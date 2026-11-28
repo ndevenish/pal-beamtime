@@ -27,6 +27,7 @@ import {
 } from "../../components/common";
 import { CheckButton, useConfigEdit } from "../../components/configEdit";
 import { FormGrid } from "../../components/FormGrid";
+import { NoteEditor } from "../../components/NoteEditor";
 
 type Stage = Schemas["StageApproachesOut"];
 type Item = Schemas["ApproachRow"];
@@ -79,6 +80,7 @@ function CurrentForm({ stage, baseHash }: { stage: Stage; baseHash: string }) {
 
 interface Values {
   name: string;
+  note: string;
   extends: string;
   params: string;
   series_repeat: string;
@@ -100,6 +102,7 @@ function ApproachForm({
   const initial: Values = item
     ? {
         name: item.name,
+        note: item.note ?? "",
         extends: item.extends ?? "",
         params: item.params_yaml,
         series_repeat: item.series_repeat != null ? String(item.series_repeat) : "",
@@ -108,6 +111,7 @@ function ApproachForm({
       }
     : {
         name: "",
+        note: "",
         extends: stage.current,
         params: "",
         series_repeat: "",
@@ -134,6 +138,7 @@ function ApproachForm({
                   stage: stage.stage,
                   original: item?.name ?? null,
                   name: v.name,
+                  note: v.note,
                   params: v.params,
                   series_repeat: v.series_repeat,
                   group_labels: v.group_labels,
@@ -158,6 +163,15 @@ function ApproachForm({
               ? undefined
               : "Include a version: names are how results are traced back to settings."
           }
+        />
+        <TextField
+          label="Note"
+          multiline
+          minRows={2}
+          value={v.note}
+          onChange={set("note")}
+          placeholder="What it's for, e.g. refine the detector per run: the distance changes chip to chip"
+          helperText="For people: changes no results"
         />
         {ownScript ? (
           <Muted>This approach has its own script: edit that in the Raw YAML page.</Muted>
@@ -273,6 +287,28 @@ function ApproachRows({ stage, item, baseHash }: { stage: Stage; item: Item; bas
           <Typography variant="body2" color="text.secondary">
             {origin} · {item.fingerprint}
           </Typography>
+          <Box sx={{ mt: 0.5, maxWidth: 420 }}>
+            {item.in_file ? (
+              <NoteEditor
+                dense
+                note={item.note ?? ""}
+                save={(note, who) =>
+                  call(
+                    client.POST("/api/config/approaches/note", {
+                      body: { stage: stage.stage, name: item.name, note, who },
+                    }),
+                  )
+                }
+                helperText="What this approach is for; saved straight away, changes no results"
+              />
+            ) : (
+              item.note && (
+                <Typography variant="body2" sx={{ fontStyle: "italic", whiteSpace: "pre-line" }}>
+                  {item.note}
+                </Typography>
+              )
+            )}
+          </Box>
         </TableCell>
         <TableCell sx={{ maxWidth: 560 }}>
           {item.series_repeat != null && (

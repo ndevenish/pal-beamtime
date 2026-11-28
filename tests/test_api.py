@@ -962,3 +962,68 @@ def test_dataset_note(app_client):
     client.post("/api/datasets/cld_a/note", json={"note": "  "})
     assert engine.config.datasets["cld_a"].note is None
     assert client.post("/api/datasets/nope/note", json={"note": "x"}).status_code == 400
+
+
+def test_approach_note(app_client):
+    client, engine = app_client
+    preview = client.post(
+        "/api/config/approaches/preview",
+        json={
+            "base_hash": _base(engine),
+            "stage": "integrate",
+            "name": "tuned-v2",
+            "extends": "default-v1",
+            "note": "smaller spots",
+            "params": "extra_args: [min_spot_size=3]",
+        },
+    ).json()
+    client.post(
+        "/api/config/commit",
+        json={"new_text": preview["new_text"], "base_hash": preview["base_hash"]},
+    )
+    _, tuned = engine.config.approach("integrate", "tuned-v2")
+    assert tuned.note == "smaller spots"
+    fingerprint = tuned.fingerprint()
+
+    def item(name: str) -> dict:
+        stages = client.get("/api/config/approaches").json()["stages"]
+        (integrate,) = [s for s in stages if s["stage"] == "integrate"]
+        return next(i for i in integrate["items"] if i["name"] == name)
+
+    # Built-in notes aren't inherited
+    assert item("tuned-v2")["note"] == "smaller spots"
+    assert item("default-v1")["note"]
+    # A note is saved straight away and changes no fingerprint
+    r = client.post(
+        "/api/config/approaches/note",
+        json={"stage": "integrate", "name": "tuned-v2", "note": "a\nb", "who": "me"},
+    )
+    assert r.status_code == 200
+    assert "note: |-\n" in engine.editor.read()[0]
+    assert item("tuned-v2")["note"] == "a\nb"
+    assert item("tuned-v2")["fingerprint"] == fingerprint
+    assert (
+        engine.db.config_edits()[0]["message"] == "Note on integrate approach tuned-v2"
+    )
+    # Editing the approach without a note keeps it
+    preview = client.post(
+        "/api/config/approaches/preview",
+        json={
+            "base_hash": _base(engine),
+            "stage": "integrate",
+            "original": "tuned-v2",
+            "name": "tuned-v2",
+            "params": "extra_args: [min_spot_size=4]",
+        },
+    ).json()
+    assert "note: |-" in preview["new_text"]
+    client.post(
+        "/api/config/approaches/note",
+        json={"stage": "integrate", "name": "tuned-v2", "note": ""},
+    )
+    assert item("tuned-v2")["note"] is None
+    r = client.post(
+        "/api/config/approaches/note",
+        json={"stage": "integrate", "name": "default-v1", "note": "x"},
+    )
+    assert r.status_code == 400

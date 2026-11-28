@@ -379,6 +379,9 @@ class XesConfig(Strict):
 class Approach(Strict):
     # Either a full script, or `extends` another approach of the same stage and
     # overrides some of its fields (params are merged key by key).
+    # `note`: what the approach is for, for people. It isn't inherited and,
+    # like `extends`, isn't in the fingerprint, so it changes no results.
+    note: str | None = None
     script: str | None = None
     extends: str | None = None
     series_repeat: int | None = None
@@ -394,12 +397,13 @@ class Approach(Strict):
         data.update(own)
         data["params"] = params
         data["extends"] = self.extends
+        data["note"] = self.note
         return Approach(**data)
 
     def fingerprint(self) -> str:
         # `extends` is excluded: the resolved fields are what the job runs
         blob = json.dumps(
-            self.model_dump(mode="json", exclude={"extends"}), sort_keys=True
+            self.model_dump(mode="json", exclude={"extends", "note"}), sort_keys=True
         )
         return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
