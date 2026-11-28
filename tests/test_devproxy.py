@@ -36,6 +36,10 @@ def test_pages_come_from_vite(factory):
         assert r.headers["content-type"] == "text/javascript"
         assert seen[-1].url.query == b"t=1"
         assert seen[-1].headers["if-none-match"] == "W/old"
+        # Valueless parameters pass through as they are: Vite reads `?url`
+        # (an asset's URL), not `?url=`
+        client.get("/node_modules/x/gemmi.wasm?import&url")
+        assert seen[-1].url.query == b"import&url"
         # pal's own routes aren't forwarded
         assert client.get("/api/status").status_code == 200
         assert client.get("/api/nope").status_code == 404

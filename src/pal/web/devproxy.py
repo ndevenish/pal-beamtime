@@ -64,8 +64,9 @@ class ViteProxy:
         try:
             upstream = await self.client.request(
                 request.method,
-                "/" + path,
-                params=request.url.query,
+                # The query as sent: as `params` httpx rewrites `?url` (a
+                # Vite asset import) to `?url=`, which Vite doesn't recognise
+                httpx.URL("/" + path).copy_with(query=request.url.query.encode()),
                 headers=_headers(request.headers.items()),
                 content=await request.body(),
             )
