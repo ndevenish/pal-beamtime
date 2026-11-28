@@ -199,6 +199,8 @@ function PreviewDialog({
             base_hash: preview.base_hash,
             message,
             who: name,
+            // A dataset rename moves its results along (rename.py)
+            renames: preview.renames,
           },
         }),
       ),

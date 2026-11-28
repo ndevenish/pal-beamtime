@@ -214,6 +214,12 @@ class Engine:
     def invalidate(self) -> None:
         self._stale_cache = None
 
+    @property
+    def lock(self) -> threading.RLock:
+        """Held by the background loop for each pass: hold it to change the
+        config and the database together, unseen in between."""
+        return self._lock
+
 
 def app_from_env() -> FastAPI:
     """The app for `pal serve --reload`, which re-imports it on each change."""

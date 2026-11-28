@@ -96,6 +96,7 @@ from ..pipeline import (
     xes_dataset_status,
 )
 from ..ranges import RangeMap, compress_runs, expand, parse_run_list
+from ..rename import check_rename, rename_dataset
 from ..xes import (
     CALIBRATION_FILE,
     PREVIOUS_FILE,
@@ -901,12 +902,20 @@ class Preview(Model):
     unchanged: bool
     diff: list[str]
     impact: ImpactOut
+    renames: dict[str, str] = Field(
+        default={},
+        description="datasets this change renames (old: new), to send back "
+        "with the commit so their results move with them",
+    )
 
 
 class CommitBody(WhoBody):
     new_text: str
     base_hash: str
     message: str = ""
+    renames: dict[str, str] = Field(
+        default={}, description="the preview's renames: their results are moved"
+    )
 
 
 class Committed(Model):
@@ -1262,6 +1271,40 @@ def _preview(proposal: Proposal) -> Preview:
         diff=proposal.diff(),
         impact=_impact(proposal.impact),
     )
+
+
+def _renamed_preview(preview: Preview, old: str, new: str, moving: int) -> Preview:
+    """A dataset rename's preview: its results move to the new name, so the
+    old and new names' targets aren't lost or new, as the bare comparison
+    of the two configs has them."""
+    names = (f"dataset:{old}", f"dataset:{new}")
+    prefixes = (f"product:{old}/", f"product:{new}/")
+
+    def ours(target: str) -> bool:
+        return target in names or target.startswith(prefixes)
+
+    impact = preview.impact
+    for table in (impact.added, impact.removed):
+        for stage in table:
+            table[stage] = [t for t in table[stage] if not ours(t)]
+    for changes in (impact.rerun, impact.restored):
+        for stage in changes:
+            changes[stage] = [c for c in changes[stage] if not ours(c.target)]
+    impact.empty = not (
+        any(impact.added.values())
+        or any(impact.removed.values())
+        or any(impact.rerun.values())
+        or any(impact.restored.values())
+        or impact.blocked
+        or impact.pending_blocked
+        or impact.pending_unblocked
+        or impact.warnings_added
+        or impact.warnings_removed
+    )
+    if moving:
+        preview.message += f"; its {moving} results move with it"
+    preview.renames = {old: new}
+    return preview
 
 
 def _usage_text(usage: dict[str, list]) -> str:
@@ -2427,19 +2470,40 @@ def _config_routes(
 
     @api.post("/config/commit")
     def commit(body: CommitBody, request: Request) -> Committed:
-        """Write a previewed change, unless the file changed since the preview."""
-        try:
-            new_hash = engine.editor.commit(
-                body.new_text,
-                body.base_hash,
-                who(request, body.who),
-                body.message or "Config edit",
-            )
-        except ConflictError as e:
-            raise HTTPException(409, [str(e)]) from e
-        except EditError as e:
-            raise _invalid(e.problems) from e
-        engine.maybe_reload(force=True)
+        """Write a previewed change, unless the file changed since the preview.
+        A dataset rename (`renames`, from its preview) moves the dataset's
+        results to the new name in the same step (rename.py), unseen by the
+        background loop, which would otherwise start the new name afresh."""
+        with engine.lock:
+            before = after = None
+            if body.renames:
+                try:
+                    before = engine.editor.validate(engine.editor.read()[0])
+                    after = engine.editor.validate(body.new_text)
+                except EditError as e:
+                    raise _invalid(e.problems) from e
+                problems = [
+                    p
+                    for old, new in body.renames.items()
+                    for p in check_rename(before, after, old, new)
+                ]
+                if problems:
+                    raise _invalid(problems)
+            try:
+                new_hash = engine.editor.commit(
+                    body.new_text,
+                    body.base_hash,
+                    who(request, body.who),
+                    body.message or "Config edit",
+                )
+            except ConflictError as e:
+                raise HTTPException(409, [str(e)]) from e
+            except EditError as e:
+                raise _invalid(e.problems) from e
+            if before is not None and after is not None:
+                for old, new in body.renames.items():
+                    rename_dataset(engine.db, before, after, old, new)
+            engine.maybe_reload(force=True)
         engine.invalidate()
         return Committed(new_hash=new_hash)
 
@@ -2601,7 +2665,14 @@ def _config_routes(
         message = f"{verb} dataset {name}" + (
             f" (was {original})" if original and original != name else ""
         )
-        return preview(edit, message, body.base_hash)
+        result = preview(edit, message, body.base_hash)
+        if original and original != name and original in engine.config.datasets:
+            moving = sum(
+                len(engine.db.jobs(stage=stage, target=dataset_target(original)))
+                for stage in ("reduce", "xes_reduce")
+            )
+            result = _renamed_preview(result, original, name, moving)
+        return result
 
     @api.post("/config/datasets/delete/preview")
     def dataset_delete_preview(body: DeleteBody) -> Preview:

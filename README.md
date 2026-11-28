@@ -282,7 +282,10 @@ which confirmed or pending runs it would block, and new file warnings. Saving:
 - commits to git if `server.config_git_commit` is set;
 - is picked up at once.
 
-Samples and approaches that are in use can't be renamed or deleted. Space
+Renaming a dataset keeps its results: its reduce, XES reduce and dimple
+jobs and products move to the new name, and stay current unless the same
+edit changed what the dataset is made of. (Their directories keep the old
+name.) Samples and approaches that are in use can't be renamed or deleted. Space
 groups and unit cells are checked against each other (gemmi). New approaches
 `extend` an existing one and override its `params`, rather than copying its
 script.

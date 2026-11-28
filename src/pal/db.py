@@ -824,6 +824,48 @@ class Database:
                 ).fetchall()
             return [_decode(r, ("stats",)) for r in rows]
 
+    # Renaming a dataset (rename.py)
+
+    def relabel_dataset(self, old: str, new: str) -> int:
+        """Move a dataset's jobs (reduce, xes_reduce, and downstream on its
+        products) and its products to a new name. Returns jobs moved."""
+        with self.connect() as conn:
+            moved = conn.execute(
+                "UPDATE jobs SET target=? WHERE stage IN ('reduce', 'xes_reduce') "
+                "AND target=?",
+                (f"dataset:{new}", f"dataset:{old}"),
+            ).rowcount
+            old_prefix = f"product:{old}/"
+            moved += conn.execute(
+                "UPDATE jobs SET target=? || substr(target, ?) "
+                "WHERE stage='downstream' AND substr(target, 1, ?)=?",
+                (
+                    f"product:{new}/",
+                    len(old_prefix) + 1,
+                    len(old_prefix),
+                    old_prefix,
+                ),
+            ).rowcount
+            products = conn.execute(
+                "UPDATE products SET dataset=? WHERE dataset=?", (new, old)
+            ).rowcount
+            if moved or products:
+                self.bump(conn)
+            return moved
+
+    def rehash_jobs(self, stage: str, target: str, old: str, new: str) -> int:
+        """Give a target's jobs with input hash `old` the hash `new`, for a
+        rename that changed the target but not what they were made from."""
+        with self.connect() as conn:
+            n = conn.execute(
+                "UPDATE jobs SET input_hash=? "
+                "WHERE stage=? AND target=? AND input_hash=?",
+                (new, stage, target, old),
+            ).rowcount
+            if n:
+                self.bump(conn)
+            return n
+
     # Message publishing bookkeeping
 
     def mark_published(self, key: str) -> bool:

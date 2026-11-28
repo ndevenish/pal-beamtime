@@ -158,6 +158,9 @@ export interface paths {
     /**
      * Commit
      * @description Write a previewed change, unless the file changed since the preview.
+     *     A dataset rename (`renames`, from its preview) moves the dataset's
+     *     results to the new name in the same step (rename.py), unseen by the
+     *     background loop, which would otherwise start the new name afresh.
      */
     post: operations["commit_api_config_commit_post"];
     delete?: never;
@@ -1435,6 +1438,14 @@ export interface components {
       /** New Text */
       new_text: string;
       /**
+       * Renames
+       * @description the preview's renames: their results are moved
+       * @default {}
+       */
+      renames?: {
+        [key: string]: string;
+      };
+      /**
        * Who
        * @default
        */
@@ -2061,6 +2072,14 @@ export interface components {
       message: string;
       /** New Text */
       new_text: string;
+      /**
+       * Renames
+       * @description datasets this change renames (old: new), to send back with the commit so their results move with them
+       * @default {}
+       */
+      renames: {
+        [key: string]: string;
+      };
       /** Unchanged */
       unchanged: boolean;
     };
