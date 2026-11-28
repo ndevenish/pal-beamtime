@@ -57,11 +57,27 @@ function P({ children }: { children: ReactNode }) {
 }
 
 /** What a config change would do to existing results. */
-export function ImpactView({ impact }: { impact: Schemas["ImpactOut"] }) {
+export function ImpactView({
+  impact,
+  notes = [],
+}: {
+  impact: Schemas["ImpactOut"];
+  /** What else saving does (a rename moving results), said first */
+  notes?: string[];
+}) {
   const runText = (runs: number[]) => runs.join(", ");
   return (
     <Box>
-      {impact.empty && <Muted>No existing result, pending run or dataset is affected.</Muted>}
+      {notes.map((n) => (
+        <P key={n}>{n}</P>
+      ))}
+      {impact.empty && (
+        <Muted>
+          {notes.length
+            ? "Nothing needs redoing, and no pending run or other dataset is affected."
+            : "No existing result, pending run or dataset is affected."}
+        </Muted>
+      )}
       {impact.blocked.length > 0 && (
         <Alert severity="error" sx={{ mb: 1 }}>
           <b>{impact.blocked.length} confirmed runs could no longer be processed:</b>
@@ -222,7 +238,7 @@ function PreviewDialog({
             <Typography variant="h3" sx={{ mb: 1 }}>
               Effect on results
             </Typography>
-            <ImpactView impact={preview.impact} />
+            <ImpactView impact={preview.impact} notes={preview.notes} />
             <Typography variant="h3" sx={{ mt: 2, mb: 1 }}>
               Change to the config file
             </Typography>

@@ -44,9 +44,11 @@ def test_rename_keeps_results(app_client):  # noqa: F811
         client, engine, {"name": "cld_early", "sample": "cld", "tags": "A"}
     )
     assert preview["renames"] == {"cld_a": "cld_early"}
-    assert preview["message"] == (
-        "Rename dataset cld_early (was cld_a); its 1 results move with it"
-    )
+    assert preview["message"] == "Rename dataset cld_early (was cld_a)"
+    assert preview["notes"] == [
+        "cld_a's jobs move to the new name (1 reduce, 1 dimple). Those that "
+        "are current stay current, so nothing is redone for the rename."
+    ]
     # Nothing is lost or new: the results move
     assert preview["impact"]["empty"], preview["impact"]
 

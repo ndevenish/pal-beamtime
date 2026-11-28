@@ -2073,6 +2073,12 @@ export interface components {
       /** New Text */
       new_text: string;
       /**
+       * Notes
+       * @description what else saving does, beyond the impact
+       * @default []
+       */
+      notes: string[];
+      /**
        * Renames
        * @description datasets this change renames (old: new), to send back with the commit so their results move with them
        * @default {}

@@ -907,6 +907,9 @@ class Preview(Model):
         description="datasets this change renames (old: new), to send back "
         "with the commit so their results move with them",
     )
+    notes: list[str] = Field(
+        default=[], description="what else saving does, beyond the impact"
+    )
 
 
 class CommitBody(WhoBody):
@@ -1273,7 +1276,9 @@ def _preview(proposal: Proposal) -> Preview:
     )
 
 
-def _renamed_preview(preview: Preview, old: str, new: str, moving: int) -> Preview:
+def _renamed_preview(
+    preview: Preview, old: str, new: str, moving: dict[str, int]
+) -> Preview:
     """A dataset rename's preview: its results move to the new name, so the
     old and new names' targets aren't lost or new, as the bare comparison
     of the two configs has them."""
@@ -1301,8 +1306,14 @@ def _renamed_preview(preview: Preview, old: str, new: str, moving: int) -> Previ
         or impact.warnings_added
         or impact.warnings_removed
     )
-    if moving:
-        preview.message += f"; its {moving} results move with it"
+    labels = {"reduce": "reduce", "xes_reduce": "XES reduce", "downstream": "dimple"}
+    counts = [f"{n} {labels[stage]}" for stage, n in moving.items() if n]
+    preview.notes.append(
+        f"{old}'s jobs move to the new name ({', '.join(counts)}). Those that "
+        "are current stay current, so nothing is redone for the rename."
+        if counts
+        else f"{old} has no jobs yet, so nothing moves."
+    )
     preview.renames = {old: new}
     return preview
 
@@ -2667,9 +2678,13 @@ def _config_routes(
         )
         result = preview(edit, message, body.base_hash)
         if original and original != name and original in engine.config.datasets:
-            moving = sum(
-                len(engine.db.jobs(stage=stage, target=dataset_target(original)))
+            moving = {
+                stage: len(engine.db.jobs(stage=stage, target=dataset_target(original)))
                 for stage in ("reduce", "xes_reduce")
+            }
+            moving["downstream"] = sum(
+                j["target"].startswith(f"product:{original}/")
+                for j in engine.db.jobs(stage="downstream")
             )
             result = _renamed_preview(result, original, name, moving)
         return result
