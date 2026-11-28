@@ -485,7 +485,7 @@ export default function Datasets() {
           onChange={(_e, v: Sort | null) => changeSort(v)}
           aria-label="Order"
         >
-          <ToggleButton value="config">Config order</ToggleButton>
+          <ToggleButton value="config">Newest first</ToggleButton>
           <ToggleButton value="activity">Recent activity</ToggleButton>
         </ToggleButtonGroup>
         <AddDataset />
@@ -493,10 +493,11 @@ export default function Datasets() {
       <ErrorAlert error={reduce.error} />
       <Loaded query={datasets}>
         {(list) => {
+          // Newest first: the config lists datasets in the order they were added
           const shown =
             sort === "activity"
               ? [...list].sort((a, b) => lastActivity(b) - lastActivity(a))
-              : list;
+              : [...list].reverse();
           return shown.length ? (
             shown.map((d) => (
               <DatasetTile
