@@ -41,7 +41,7 @@ import time
 from pathlib import Path
 from typing import Literal, Protocol
 
-from . import nexus
+from . import nexus, notifications
 from .binaries import CopyFailed, NotReady, Pinner
 from .config import RUN_STAGES, Config
 from .db import ACTIVE_STATES, Database, read_started
@@ -213,6 +213,11 @@ class Scheduler:
             "done" if ok else f"failed: {message}",
         )
         finished = self.db.job(job["id"]) if ok else None
+        if finished is not None and finished["stage"] == "reduce":
+            try:
+                notifications.reduce_finished(self.db, finished)
+            except Exception:  # noqa: BLE001 - a notice must not stop the loop
+                logger.exception("notifying job %s", job["id"])
         if finished is not None:
             for listener in self.listeners:
                 try:

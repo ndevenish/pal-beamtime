@@ -38,7 +38,7 @@ from fastapi.responses import (
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
-from .. import auto_annotate
+from .. import auto_annotate, notifications
 from ..approaches import BUILTIN_APPROACHES
 from ..config import FROZEN, RUN_STAGES, STAGES, DatasetRule
 from ..config_edit import (
@@ -80,7 +80,6 @@ from ..images import (
 )
 from ..jobs import (
     LOG_FILE,
-    SUSPECT_AFTER,
     LogFollower,
     is_suspect,
     last_output,
@@ -214,11 +213,13 @@ class Notification(Model):
     id: str = Field(
         description="stable while it applies: the frontend keeps dismissals by it"
     )
-    severity: Literal["warning", "error", "info"]
+    severity: notifications.Severity
     title: str
     text: str
-    time: float = Field(description="since when it applies")
+    time: float = Field(description="when it happened, or since when it applies")
     job_id: int | None = None
+    link: str | None = Field(default=None, description="a page of this UI to go to")
+    link_label: str | None = None
 
 
 class Run(Row):
@@ -2553,31 +2554,14 @@ def build_router(engine: Engine) -> APIRouter:
         )
 
     @api.get("/notifications")
-    def notifications() -> list[Notification]:
-        """Things someone should look at: so far, running jobs that have gone
-        quiet for over an hour (Job.suspect). Each lasts while it applies."""
-        out = []
-        for j in engine.db.jobs(states=("running",)):
-            job = Job.model_validate(j)
-            if not job.suspect or job.last_output is None:
-                continue
-            quiet = (time.time() - job.last_output) / 3600
-            out.append(
-                Notification(
-                    id=f"suspect:{job.id}:{job.last_output:.0f}",
-                    severity="warning",
-                    title=f"Job {job.id} may be stuck",
-                    text=(
-                        f"{job.stage} {job.target} ({job.approach}) is running but "
-                        f"has written nothing for {quiet:.1f} h "
-                        f"(over {SUSPECT_AFTER / 3600:g} h). Its workers may have "
-                        "died: check the log, then cancel and resubmit it."
-                    ),
-                    time=job.last_output + SUSPECT_AFTER,
-                    job_id=job.id,
-                )
-            )
-        return sorted(out, key=lambda n: -n.time)
+    def notifications_() -> list[Notification]:
+        """What the header's bell shows, newest first: conditions that apply
+        now (stuck or held jobs) and recent events (a reduce done). See
+        notifications.py."""
+        return [
+            Notification.model_validate(asdict(n))
+            for n in notifications.current(engine.db, engine.config)
+        ]
 
     @api.post("/jobs/{job_id}/cancel")
     def cancel(job_id: int) -> Job:

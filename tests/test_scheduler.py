@@ -80,6 +80,11 @@ def test_reduce_waits_for_every_member(factory, db, clock):
     # ...and dimple runs on its product
     downstream = db.jobs(stage="downstream")
     assert len(downstream) == 1 and downstream[0]["stats"]["r_free"] == 0.2412
+    # The finished reduce posted one green notice, linking to its dataset
+    (notice,) = db.notifications()
+    assert notice["severity"] == "success" and notice["job_id"] == reduce_jobs[0]["id"]
+    assert notice["title"] == "Reduce done: cld_a"
+    assert "from 2 runs" in notice["text"] and notice["link"] == "/datasets/cld_a"
 
 
 def test_reduce_now_on_an_incomplete_dataset(factory, db, clock):

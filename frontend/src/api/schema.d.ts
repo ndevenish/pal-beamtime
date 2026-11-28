@@ -779,10 +779,11 @@ export interface paths {
     };
     /**
      * Notifications
-     * @description Things someone should look at: so far, running jobs that have gone
-     *     quiet for over an hour (Job.suspect). Each lasts while it applies.
+     * @description What the header's bell shows, newest first: conditions that apply
+     *     now (stuck or held jobs) and recent events (a reduce done). See
+     *     notifications.py.
      */
-    get: operations["notifications_api_notifications_get"];
+    get: operations["notifications__api_notifications_get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -2162,15 +2163,22 @@ export interface components {
       /** Job Id */
       job_id: number | null;
       /**
+       * Link
+       * @description a page of this UI to go to
+       */
+      link: string | null;
+      /** Link Label */
+      link_label: string | null;
+      /**
        * Severity
        * @enum {string}
        */
-      severity: "warning" | "error" | "info";
+      severity: "success" | "info" | "warning" | "error";
       /** Text */
       text: string;
       /**
        * Time
-       * @description since when it applies
+       * @description when it happened, or since when it applies
        */
       time: number;
       /** Title */
@@ -4440,7 +4448,7 @@ export interface operations {
       };
     };
   };
-  notifications_api_notifications_get: {
+  notifications__api_notifications_get: {
     parameters: {
       query?: never;
       header?: never;

@@ -121,6 +121,19 @@ CREATE TABLE IF NOT EXISTS auto_annotations (
     ended_by TEXT,
     end_reason TEXT
 );
+-- Events for the header's bell (notifications.py), posted by Database.notify.
+-- `key`, when given, makes a repeat a no-op (e.g. one per job).
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key TEXT UNIQUE,
+    at REAL NOT NULL,
+    severity TEXT NOT NULL,
+    title TEXT NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
+    job_id INTEGER,
+    link TEXT,
+    link_label TEXT
+);
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -901,6 +914,41 @@ class Database:
         with self.connect() as conn:
             rows = conn.execute(
                 "SELECT * FROM config_edits ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    # Notification events (notifications.py)
+
+    def notify(
+        self,
+        severity: str,
+        title: str,
+        text: str = "",
+        *,
+        job_id: int | None = None,
+        link: str | None = None,
+        link_label: str | None = None,
+        key: str | None = None,
+    ) -> bool:
+        """Post an event to the header's bell. With `key`, only the first of
+        several with the same key is kept. Returns whether it was added."""
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO notifications"
+                "(key, at, severity, title, text, job_id, link, link_label) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (key, time.time(), severity, title, text, job_id, link, link_label),
+            )
+            if cur.rowcount:
+                self.bump(conn)
+            return bool(cur.rowcount)
+
+    def notifications(self, since: float = 0.0, limit: int = 100) -> list[dict]:
+        """Events posted since `since`, newest first."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM notifications WHERE at >= ? ORDER BY id DESC LIMIT ?",
+                (since, limit),
             ).fetchall()
             return [dict(r) for r in rows]
 

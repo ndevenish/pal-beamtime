@@ -1113,3 +1113,36 @@ def test_quiet_running_job_is_suspect(app_client, tmp_path):
     os.utime(workdirs[0] / "job.log", (old, old))
     job = client.get(f"/api/jobs/{jobs['dataset:d1']['id']}").json()
     assert job["suspect"] is False and job["last_output"] is None
+
+
+def test_notifications_held_jobs_and_events(app_client, tmp_path):
+    client, engine = app_client
+    job_id = engine.db.create_job(
+        stage="integrate",
+        target="run:1",
+        approach="default-v1",
+        fingerprint="f",
+        input_hash="h",
+        inputs={},
+        workdir=str(tmp_path / "job"),
+    )
+    engine.db.update_job(
+        job_id, state="held", submitted_at=time.time(), message="memory exceeded"
+    )
+    # An event, posted twice under one key: kept once
+    assert engine.db.notify(
+        "success", "Reduce done: x/y", "fine", key="k", link="/datasets/x%2Fy"
+    )
+    assert not engine.db.notify("success", "again", key="k")
+
+    notes = client.get("/api/notifications").json()
+    by_id = {n["id"]: n for n in notes}
+    held = by_id[f"held:{job_id}"]
+    assert held["severity"] == "warning" and "memory exceeded" in held["text"]
+    assert held["job_id"] == job_id and held["link"] == "/jobs?state=held"
+    (event,) = [n for n in notes if n["id"].startswith("event:")]
+    assert event["title"] == "Reduce done: x/y" and event["link"] == "/datasets/x%2Fy"
+
+    # A condition goes when it stops applying; an event stays
+    engine.db.update_job(job_id, state="queued")
+    assert [n["id"] for n in client.get("/api/notifications").json()] == [event["id"]]

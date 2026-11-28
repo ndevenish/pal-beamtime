@@ -18,6 +18,8 @@ import { ago } from "../format";
 
 type Notification = Schemas["Notification"];
 
+const SEVERITY_ORDER: Notification["severity"][] = ["error", "warning", "info", "success"];
+
 /** Dismissed notification ids, per browser. A notification keeps its id while
  * it applies, so a dismissed one stays dismissed across pages and reloads. */
 const KEY = "pal-dismissed-notifications";
@@ -40,7 +42,8 @@ function saveDismissed(ids: string[]) {
 }
 
 /** The bell in the header: lit, with a count, while there are notifications
- * nobody here has dismissed; click it for the list. */
+ * (notifications.py on the server) not dismissed in this browser; click it
+ * for the list. */
 export function NotificationBell() {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [dismissed, setDismissed] = useState(loadDismissed);
@@ -63,6 +66,9 @@ export function NotificationBell() {
     saveDismissed(next);
   };
 
+  // The bell takes the colour of the most serious unread notice: green if
+  // all that's new is good news
+  const colour = SEVERITY_ORDER.find((sev) => open.some((n) => n.severity === sev));
   const label = open.length
     ? `${open.length} notification${open.length > 1 ? "s" : ""}`
     : "No new notifications";
@@ -72,10 +78,10 @@ export function NotificationBell() {
         <IconButton
           aria-label={label}
           onClick={(e) => setAnchor(e.currentTarget)}
-          color={open.length ? "warning" : "default"}
+          color={colour ?? "default"}
           size="small"
         >
-          <Badge badgeContent={open.length} color="warning">
+          <Badge badgeContent={open.length} color={colour ?? "default"}>
             {open.length ? <NotificationsIcon /> : <NotificationsNoneIcon />}
           </Badge>
         </IconButton>
@@ -146,16 +152,20 @@ function Item({
       <AlertTitle>{n.title}</AlertTitle>
       <Typography variant="body2">{n.text}</Typography>
       <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
-        flagged {ago(n.time)}
+        {ago(n.time)}
         {n.job_id != null && (
           <>
             {" · "}
             <Link component={RouterLink} to={`/jobs/${n.job_id}/log`} onClick={onFollow}>
-              log
+              job {n.job_id} log
             </Link>
+          </>
+        )}
+        {n.link && (
+          <>
             {" · "}
-            <Link component={RouterLink} to="/jobs?state=active" onClick={onFollow}>
-              active jobs
+            <Link component={RouterLink} to={n.link} onClick={onFollow}>
+              {n.link_label ?? "open"}
             </Link>
           </>
         )}
