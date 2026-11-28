@@ -54,7 +54,7 @@ logger = logging.getLogger(__name__)
 
 KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]*$")
 SAMPLE_FIELDS = ("name", "space_group", "unit_cell", "pdb", "mtz", "pdb_code")
-DATASET_FIELDS = ("sample", "chips", "runs", "tags", "approaches")
+DATASET_FIELDS = ("sample", "chips", "runs", "tags", "kind", "approaches")
 DATASET_RULE_FIELDS = ("sample", "chips", "runs", "tags")
 APPROACH_FIELDS = (
     "extends",

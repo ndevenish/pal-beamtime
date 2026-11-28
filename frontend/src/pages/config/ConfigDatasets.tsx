@@ -29,10 +29,33 @@ type Values = {
   chips: string;
   runs: string;
   tags: string;
+  kind: Kind;
   /** By stage; empty follows the current approach */
   approaches: Record<string, string>;
 };
-const BLANK: Values = { name: "", sample: "", chips: "", runs: "", tags: "", approaches: {} };
+type Kind = "both" | "diffraction" | "xes";
+const BLANK: Values = {
+  name: "",
+  sample: "",
+  chips: "",
+  runs: "",
+  tags: "",
+  kind: "both",
+  approaches: {},
+};
+
+const KINDS: [Kind, string][] = [
+  ["both", "Diffraction and XES"],
+  ["diffraction", "Diffraction only"],
+  ["xes", "XES only"],
+];
+
+/** Whether a dataset of a kind drives a stage (config.DatasetRule.uses). */
+// eslint-disable-next-line react-refresh/only-export-components
+export function usesStage(kind: Kind, stage: string): boolean {
+  if (stage === "xes" || stage === "xes_reduce") return kind !== "diffraction";
+  return kind !== "xes";
+}
 
 /** A new dataset uses the approaches that are current now, so a later
  * change of a current approach leaves it as it is. */
@@ -53,6 +76,7 @@ function valuesOf(row: Row): Values {
     chips: text(r.chips),
     runs: text(r.runs),
     tags: text(r.tags),
+    kind: ((row.rule.kind as Kind | undefined) ?? "both") as Kind,
     approaches: { ...((row.rule.approaches as Record<string, string> | undefined) ?? {}) },
   };
 }
@@ -100,8 +124,9 @@ export function DatasetForm({
     if (!original) setV(blank(page));
     onSaved?.();
   });
-  const set = (key: Exclude<keyof Values, "approaches">) => (e: { target: { value: string } }) =>
-    setV({ ...v, [key]: e.target.value });
+  const set =
+    (key: Exclude<keyof Values, "approaches" | "kind">) => (e: { target: { value: string } }) =>
+      setV({ ...v, [key]: e.target.value });
   const setApproach = (stage: string) => (e: { target: { value: string } }) =>
     setV({ ...v, approaches: { ...v.approaches, [stage]: e.target.value } });
   const listId = (name: string) => `${name}-${original ?? "new"}`;
@@ -112,7 +137,15 @@ export function DatasetForm({
           edit.check(() =>
             call(
               client.POST("/api/config/datasets/preview", {
-                body: { ...v, original: original ?? null, base_hash: page.base_hash },
+                body: {
+                  ...v,
+                  // Only the stages of its kind have an approach
+                  approaches: Object.fromEntries(
+                    Object.entries(v.approaches).filter(([s]) => usesStage(v.kind, s)),
+                  ),
+                  original: original ?? null,
+                  base_hash: page.base_hash,
+                },
               }),
             ),
           )
@@ -161,29 +194,48 @@ export function DatasetForm({
           placeholder="Enter to add"
           helperText="Runs must have all of these"
         />
-        {page.stages.map((c) => (
-          <TextField
-            key={c.stage}
-            select
-            label={`${c.label} approach`}
-            value={v.approaches[c.stage] ?? ""}
-            onChange={setApproach(c.stage)}
-            helperText={
-              c.stage === "integrate" || c.stage === "xes"
-                ? "Its runs are processed with this as well as any other approach they need"
-                : undefined
-            }
-          >
-            <MenuItem value="">
-              <em>(follow current: {c.current})</em>
+        <TextField
+          select
+          label="Reduced for"
+          value={v.kind}
+          onChange={(e) => setV({ ...v, kind: e.target.value as Kind })}
+          helperText={
+            v.kind === "both"
+              ? undefined
+              : `No ${v.kind === "xes" ? "Rayonix" : "XES"} reduce, and its runs' ${v.kind === "xes" ? "integrate" : "XES"} approach isn't set by this dataset`
+          }
+        >
+          {KINDS.map(([k, label]) => (
+            <MenuItem key={k} value={k}>
+              {label}
             </MenuItem>
-            {c.available.map((a) => (
-              <MenuItem key={a} value={a}>
-                {a}
+          ))}
+        </TextField>
+        {page.stages
+          .filter((c) => usesStage(v.kind, c.stage))
+          .map((c) => (
+            <TextField
+              key={c.stage}
+              select
+              label={`${c.label} approach`}
+              value={v.approaches[c.stage] ?? ""}
+              onChange={setApproach(c.stage)}
+              helperText={
+                c.stage === "integrate" || c.stage === "xes"
+                  ? "Its runs are processed with this as well as any other approach they need"
+                  : undefined
+              }
+            >
+              <MenuItem value="">
+                <em>(follow current: {c.current})</em>
               </MenuItem>
-            ))}
-          </TextField>
-        ))}
+              {c.available.map((a) => (
+                <MenuItem key={a} value={a}>
+                  {a}
+                </MenuItem>
+              ))}
+            </TextField>
+          ))}
         <MatchPreview values={v} />
         <Box>
           <CheckButton checking={edit.checking} />
@@ -227,6 +279,11 @@ function DatasetRows({ row, page }: { row: Row; page: Page }) {
       <TableRow>
         <TableCell>
           <b>{row.name}</b>
+          {rule.kind != null && rule.kind !== "both" && (
+            <Typography variant="body2">
+              {KINDS.find(([k]) => k === rule.kind)?.[1] ?? String(rule.kind)}
+            </Typography>
+          )}
           {Object.entries((rule.approaches as Record<string, string> | undefined) ?? {}).map(
             ([stage, approach]) => (
               <Typography key={stage} variant="body2" color="text.secondary">

@@ -7,6 +7,7 @@ from test_xes import setup as xes_setup
 from pal.config import config_from_text
 from pal.config_edit import compute_impact, dump_doc, load_doc, set_dataset
 from pal.pipeline import (
+    all_targets,
     dataset_status,
     run_approaches,
     target_state,
@@ -328,3 +329,64 @@ def test_editing_a_dataset_moves_legacy_keys(factory):
     )
     rule = config_from_text(text, factory.path).datasets["old"]
     assert rule.approaches == {"reduce": "split-odd-even-v1", "integrate": "default-v1"}
+
+
+# Dataset kinds: diffraction only, XES only, or both
+
+
+def test_xes_only_dataset(factory, db, clock):
+    """An XES-only dataset makes an XES reduce but no Rayonix one, and its
+    integrate approach doesn't apply to its runs."""
+    factory.write(
+        approaches={**_v2(factory), **_xes_approaches(factory)},
+        datasets={
+            "spectra": {
+                "tags": ["A"],
+                "kind": "xes",
+                "approaches": {"xes": "x2", "xes_reduce": "r2"},
+            },
+            "pinned": {"tags": ["B"], "approaches": {"integrate": "v2"}},
+        },
+    )
+    config, scheduler, backend = xes_setup(factory, db, clock, [1, 2])
+    db.annotate([1, 2], {"sample": "cld", "tags": ["A"]})
+    db.confirm([1, 2], "test")
+    run_until_idle(scheduler)
+
+    assert db.jobs(stage="reduce") == []
+    (xes_reduce,) = db.jobs(stage="xes_reduce")
+    assert (xes_reduce["target"], xes_reduce["approach"]) == ("dataset:spectra", "r2")
+    # Runs still integrate (they are confirmed), with the current approach
+    assert _approaches(db, 1) == ["default-v1"]
+    row = db.run(1)
+    assert run_approaches(config, row, "integrate") == ["default-v1"]
+    assert run_approaches(config, row, "xes") == ["x2"]
+    assert "dataset:spectra" not in all_targets(config, db)["reduce"]
+
+
+def test_diffraction_only_dataset(factory, db, clock):
+    factory.write(
+        datasets={"crystals": {"sample": "cld", "kind": "diffraction"}},
+    )
+    config, scheduler, backend = xes_setup(factory, db, clock, [1, 2])
+    db.annotate([1, 2], {"sample": "cld"})
+    db.confirm([1, 2], "test")
+    run_until_idle(scheduler)
+    assert [j["target"] for j in db.jobs(stage="reduce")] == ["dataset:crystals"]
+    assert db.jobs(stage="xes_reduce") == []
+    # Its runs' XES still runs, with the current approach
+    assert {j["approach"] for j in db.jobs(stage="xes")} == {"default-v1"}
+
+
+def test_kind_and_approaches_must_agree(factory):
+    text = factory.path.read_text()
+    doc = load_doc(text)
+    set_dataset(
+        "spectra", {"tags": ["A"], "kind": "xes", "approaches": {"integrate": "x"}}
+    )(doc)
+    with pytest.raises(ValueError, match="xes dataset doesn't use the integrate"):
+        config_from_text(dump_doc(doc), factory.path)
+    # Both is the default, and isn't written
+    doc = load_doc(text)
+    set_dataset("spectra", {"tags": ["A"], "kind": None})(doc)
+    assert "kind" not in load_doc(dump_doc(doc))["datasets"]["spectra"]

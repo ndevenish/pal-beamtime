@@ -1538,6 +1538,12 @@ export interface components {
        * @default
        */
       chips?: string;
+      /**
+       * Kind
+       * @default both
+       * @enum {string}
+       */
+      kind?: "both" | "diffraction" | "xes";
       /** Name */
       name: string;
       /** Original */
@@ -2188,6 +2194,12 @@ export interface components {
        * @default
        */
       chips?: string;
+      /**
+       * Kind
+       * @default both
+       * @enum {string}
+       */
+      kind?: "both" | "diffraction" | "xes";
       /**
        * Runs
        * @default

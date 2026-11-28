@@ -421,6 +421,10 @@ class StageApproaches(Strict):
 # the approach of every dataset it belongs to) and per dataset
 DATASET_STAGES = ("integrate", "reduce", "xes", "xes_reduce")
 RUN_STAGES = ("integrate", "xes")
+# What a dataset is for (DatasetRule.kind): the stages each kind drives
+DATASET_KINDS = ("both", "diffraction", "xes")
+DIFFRACTION_STAGES = ("integrate", "reduce", "downstream")
+XES_STAGES = ("xes", "xes_reduce")
 # Keys from before `approaches`, still read: (key, stage)
 LEGACY_APPROACH_KEYS = (("approach", "reduce"), ("integrate_approach", "integrate"))
 
@@ -430,6 +434,11 @@ class DatasetRule(Strict):
     chips: list[str] | None = None
     runs: str | None = None
     tags: list[str] | None = None
+    # What the dataset is reduced for: Rayonix diffraction (integrate, reduce
+    # and downstream), XES (xes, xes_reduce), or both. A dataset of one kind
+    # makes no reduce of the other, and doesn't decide the other's per-run
+    # approach for its runs. Confirming a run is the same for every kind.
+    kind: Literal["both", "diffraction", "xes"] = "both"
     # The approach of each stage this dataset uses, by stage (DATASET_STAGES);
     # a stage left out follows its current approach
     approaches: dict[str, str] = {}
@@ -474,6 +483,24 @@ class DatasetRule(Strict):
         if value is not None:
             parse_run_list(value)
         return value
+
+    @model_validator(mode="after")
+    def _approaches_of_its_kind(self) -> DatasetRule:
+        other = [s for s in self.approaches if not self.uses(s)]
+        if other:
+            raise ValueError(
+                f"a {self.kind} dataset doesn't use the {', '.join(other)} "
+                "stage: remove its approach"
+            )
+        return self
+
+    def uses(self, stage: str) -> bool:
+        """Whether the dataset drives a stage, by its kind."""
+        if stage in DIFFRACTION_STAGES:
+            return self.kind != "xes"
+        if stage in XES_STAGES:
+            return self.kind != "diffraction"
+        return True
 
     def matches(self, run: int, ann: dict[str, Any]) -> bool:
         if self.sample is not None and ann.get("sample") != self.sample:

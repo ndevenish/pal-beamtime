@@ -179,11 +179,20 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   their result with its approach if they have one, else their newest. The
   older keys `approach` (reduce) and `integrate_approach` are still read.
 
+  A dataset's `kind` says what it is reduced for: `both` (the default),
+  `diffraction` (Rayonix only) or `xes` (Jungfrau only); "Reduced for" on
+  the Config page. An XES-only dataset makes no Rayonix reduce or dimple, and
+  doesn't add its own integrate approach to its runs, so it can group runs
+  for XES without reprocessing their diffraction; a diffraction-only one
+  likewise leaves XES alone. Its runs are confirmed as any others are.
+
   ```yaml
   datasets:
     cld_a:    {sample: cld, tags: [A], approaches: {integrate: default-v1}}
     cld_a_v2: {sample: cld, tags: [A], runs: "2362-2370",
                approaches: {integrate: tuned-v2, reduce: split-odd-even-v1}}
+    cld_xes:  {sample: cld, runs: "2362-", kind: xes,
+               approaches: {xes_reduce: dilute-v1}}
   ```
 - **Automatic vs manual.** Integrate runs automatically once, when a run is
   first confirmed. Reduce runs automatically when every confirmed run in a

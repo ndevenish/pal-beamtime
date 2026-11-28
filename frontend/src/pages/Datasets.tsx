@@ -399,6 +399,8 @@ function DatasetCard({
   const integrated = d.members.length - missing.length;
   const partialOf = d.latest_done?.inputs.partial_of;
   const dimple = dimpleProduct(d);
+  // An XES-only dataset has no Rayonix reduce (config.DatasetRule.kind)
+  const diffraction = d.rule.kind !== "xes";
   return (
     <Paper
       variant="outlined"
@@ -407,56 +409,65 @@ function DatasetCard({
       <Box sx={{ flexGrow: 1, minWidth: 0 }}>
         <Box sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
           <Typography variant="h2">{d.name}</Typography>
-          {d.complete ? (
-            <StateChip state="complete" />
-          ) : d.members.length ? (
-            <StateChip state="incomplete" />
-          ) : (
-            <StateChip state="" label="no runs" />
+          {!diffraction && <StateChip state="" label="XES only" />}
+          {diffraction && d.rule.kind === "diffraction" && (
+            <StateChip state="" label="diffraction only" />
           )}
-          <ReduceChip d={d} />
-          <Muted>{d.reduce.detail}</Muted>
-          <StaleWaiting stage="integrate" targets={d.stale} />
-          <Box sx={{ flexGrow: 1 }} />
-          {d.complete ? (
-            d.reduce.status === "current" ? (
-              <Button
-                variant="outlined"
-                onClick={() =>
-                  queue({
-                    kind: "resubmit",
-                    stage: "reduce",
-                    targets: [`dataset:${d.name}`],
-                    force: true,
-                  })
-                }
-              >
-                Rerun reduce
-              </Button>
-            ) : (
-              <Button variant="outlined" onClick={() => onReduce("reduce")}>
-                Reduce now
-              </Button>
-            )
-          ) : (
-            integrated > 0 && (
-              <Tooltip title="Reduce the runs integrated so far. The whole dataset is still reduced once every run is.">
-                <Button variant="outlined" onClick={() => onReduce("reduce")}>
-                  Reduce now ({integrated} of {d.members.length} runs)
-                </Button>
-              </Tooltip>
-            )
+          {diffraction && (
+            <>
+              {d.complete ? (
+                <StateChip state="complete" />
+              ) : d.members.length ? (
+                <StateChip state="incomplete" />
+              ) : (
+                <StateChip state="" label="no runs" />
+              )}
+              <ReduceChip d={d} />
+              <Muted>{d.reduce.detail}</Muted>
+              <StaleWaiting stage="integrate" targets={d.stale} />
+              <Box sx={{ flexGrow: 1 }} />
+              {d.complete ? (
+                d.reduce.status === "current" ? (
+                  <Button
+                    variant="outlined"
+                    onClick={() =>
+                      queue({
+                        kind: "resubmit",
+                        stage: "reduce",
+                        targets: [`dataset:${d.name}`],
+                        force: true,
+                      })
+                    }
+                  >
+                    Rerun reduce
+                  </Button>
+                ) : (
+                  <Button variant="outlined" onClick={() => onReduce("reduce")}>
+                    Reduce now
+                  </Button>
+                )
+              ) : (
+                integrated > 0 && (
+                  <Tooltip title="Reduce the runs integrated so far. The whole dataset is still reduced once every run is.">
+                    <Button variant="outlined" onClick={() => onReduce("reduce")}>
+                      Reduce now ({integrated} of {d.members.length} runs)
+                    </Button>
+                  </Tooltip>
+                )
+              )}
+            </>
           )}
         </Box>
         <Typography color="text.secondary" sx={{ my: 1 }}>
           Rule:{" "}
           {Object.entries(d.rule)
+            .filter(([k]) => k !== "kind")
             .map(([k, v]) => `${k} ${Array.isArray(v) ? v.join(", ") : v}`)
             .join(" · ")}{" "}
           · {d.members.length} runs
-          {missing.length > 0 && ` · ${missing.length} not complete`}
+          {diffraction && missing.length > 0 && ` · ${missing.length} not complete`}
         </Typography>
-        {missing.length > 0 && (
+        {diffraction && missing.length > 0 && (
           <details>
             <summary>Incomplete runs</summary>
             <Box component="ul" sx={{ mt: 0.5 }}>
@@ -468,7 +479,7 @@ function DatasetCard({
             </Box>
           </details>
         )}
-        {d.latest_done && d.products.length > 0 && (
+        {diffraction && d.latest_done && d.products.length > 0 && (
           <>
             <Typography variant="h3" sx={{ mt: 2, mb: 1 }}>
               Products of job {d.latest_done.id}{" "}
@@ -482,7 +493,7 @@ function DatasetCard({
             <Products d={d} jobId={d.latest_done.id} />
           </>
         )}
-        {d.reduce_jobs.length > 0 && (
+        {diffraction && d.reduce_jobs.length > 0 && (
           <details style={{ marginTop: 12 }}>
             <summary>Recent reduce jobs</summary>
             <Table>

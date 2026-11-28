@@ -950,6 +950,7 @@ class RuleFields(Model):
     chips: str = ""
     runs: str = ""
     tags: str = ""
+    kind: Literal["both", "diffraction", "xes"] = "both"
     approaches: dict[str, str] = Field(
         default={},
         description="by stage; a stage left out (or empty) follows its current approach",
@@ -1182,6 +1183,8 @@ def _xes_dataset(cfg: Any, db: Database, name: str) -> XesDataset | None:
     target = dataset_target(name)
     jobs = db.jobs(stage="xes_reduce", target=target)
     if not jobs and not cfg.xes.enabled:
+        return None
+    if not cfg.datasets[name].uses("xes_reduce"):
         return None
     status = xes_dataset_status(cfg, db, name)
     return XesDataset(
@@ -2537,6 +2540,8 @@ def _config_routes(
             "chips": split_list(body.chips) or None,
             "runs": body.runs.strip() or None,
             "tags": split_list(body.tags) or None,
+            # Both is the default, so it isn't written
+            "kind": None if body.kind == "both" else body.kind,
             "approaches": {k: v for k, v in body.approaches.items() if v},
         }
 
@@ -2573,11 +2578,14 @@ def _config_routes(
     @api.post("/config/datasets/match")
     def dataset_match(body: RuleFields) -> MatchResult:
         """Which runs a dataset rule would match, without saving anything."""
+        values = {k: v for k, v in rule_values(body).items() if v is not None}
         try:
-            rule = DatasetRule(**rule_values(body))
+            rule = DatasetRule(**values)
         except Exception as e:  # noqa: BLE001
             return MatchResult(error=str(e))
-        if not any(v for k, v in rule.model_dump().items() if k != "approaches"):
+        if not any(
+            v for k, v in rule.model_dump().items() if k not in ("approaches", "kind")
+        ):
             return MatchResult(everything=True)
         return MatchResult(match=match_summary(rule))
 

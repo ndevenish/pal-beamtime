@@ -89,7 +89,7 @@ def run_approaches(config: Config, row: dict[str, Any], stage: str) -> list[str]
     needed = {
         dataset_approach(config, rule, stage)
         for rule in config.datasets.values()
-        if rule.matches(row["run"], ann)
+        if rule.uses(stage) and rule.matches(row["run"], ann)
     } or {current}
     return sorted(needed, key=lambda a: (a != current, a))
 
@@ -666,6 +666,8 @@ def plan_reduce(config: Config, db: Database, name: str, partial: bool = False) 
     runs that have a current integrate so far (only a person asks for one).
     Its inputs differ from the complete dataset's, so once the dataset is
     complete the usual reduce still runs."""
+    if not config.datasets[name].uses("reduce"):
+        raise Unresolvable([f"{name} is an XES-only dataset"])
     status = dataset_status(config, db, name)
     if not status.members:
         raise Unresolvable(["no confirmed runs match this dataset"])
@@ -922,6 +924,8 @@ def plan_xes_reduce(
     fraction of the reading). One calibration has to cover them all: xes
     sums detector images, which only line up between runs of one.
     `partial`: as for plan_reduce, over the runs with spectra so far."""
+    if not config.datasets[name].uses("xes_reduce"):
+        raise Unresolvable([f"{name} is a diffraction-only dataset"])
     status = xes_dataset_status(config, db, name)
     if not status.members:
         raise Unresolvable(["no confirmed runs with Jungfrau data match this dataset"])
@@ -1155,7 +1159,16 @@ def all_targets(config: Config, db: Database) -> dict[str, list[str]]:
         if r["confirmed_at"] is not None and not r["bad"]
         for approach in run_approaches(config, r, "integrate")
     ]
-    reduce = [dataset_target(name) for name in config.datasets]
+    reduce = [
+        dataset_target(name)
+        for name, rule in config.datasets.items()
+        if rule.uses("reduce")
+    ]
+    xes_reduce = [
+        dataset_target(name)
+        for name, rule in config.datasets.items()
+        if rule.uses("xes_reduce")
+    ]
     downstream = [product_target(d, label) for d, label in current_products(config, db)]
     xes = [
         stage_target(config, "xes", r["run"], approach)
@@ -1171,7 +1184,7 @@ def all_targets(config: Config, db: Database) -> dict[str, list[str]]:
         "reduce": reduce,
         "downstream": downstream,
         "xes": xes,
-        "xes_reduce": reduce if config.xes.enabled else [],
+        "xes_reduce": xes_reduce if config.xes.enabled else [],
         # Calibrations are made on request, and never go stale
         "xes_calibrate": [],
     }
