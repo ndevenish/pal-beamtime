@@ -444,6 +444,30 @@ def split_ranges(
     return out
 
 
+def add_ranges(
+    rows: Iterable[tuple[str, str]], added: Iterable[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    """`rows` with each of `added` put in (blank ones skipped), cutting back
+    the rows it overlaps (split_ranges): a new range from a run onwards needs
+    no change to the open range before it. Overlaps within `rows` are still
+    for normalise_ranges to refuse."""
+    out = [(k.strip(), v.strip()) for k, v in rows if k.strip() or v.strip()]
+    for key, value in added:
+        key, value = key.strip(), value.strip()
+        if not key and not value:
+            continue
+        if not key or not value:
+            raise EditError(
+                f"New row {key or value!r} needs both a run range and a value"
+            )
+        try:
+            new = RunRange.parse(key)
+            out = split_ranges(out, new.start, new.end, value)
+        except ValueError as e:
+            raise EditError(str(e)) from e
+    return out
+
+
 def set_current_approach(stage: str, name: str) -> Edit:
     def edit(doc: CommentedMap) -> None:
         stage_map = _section(_section(doc, "approaches"), stage)

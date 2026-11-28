@@ -14,7 +14,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useParams } from "react-router";
 import { call, client, type Schemas } from "../../api/client";
-import { ErrorAlert, Loaded, Muted, PageTitle, SectionTitle } from "../../components/common";
+import { ErrorAlert, Loaded, Muted, PageTitle } from "../../components/common";
 import { CheckButton, useConfigEdit } from "../../components/configEdit";
 import NotFound from "../NotFound";
 
@@ -53,82 +53,28 @@ const KINDS: Record<
   },
 };
 
-function SplitForm({ page }: { page: Page }) {
-  const [start, setStart] = useState(page.last_run != null ? String(page.last_run + 1) : "");
-  const [end, setEnd] = useState("");
-  const [path, setPath] = useState("");
-  const edit = useConfigEdit(() => setPath(""));
-  return (
-    <>
-      <Box
-        component="form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          edit.check(() =>
-            call(
-              client.POST("/api/config/ranges/{kind}/split/preview", {
-                params: { path: { kind: page.kind } },
-                body: {
-                  base_hash: page.base_hash,
-                  start: Number(start),
-                  end: end.trim() ? Number(end) : null,
-                  path,
-                },
-              }),
-            ),
-          );
-        }}
-      >
-        <ErrorAlert error={edit.error} title="Not saved." />
-        <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "flex-start" }}>
-          <TextField
-            label="From run"
-            required
-            value={start}
-            onChange={(e) => setStart(e.target.value)}
-            slotProps={{ htmlInput: { inputMode: "numeric", pattern: "[0-9]+" } }}
-            sx={{ width: 120 }}
-          />
-          <TextField
-            label="To run"
-            helperText="blank: onwards"
-            value={end}
-            onChange={(e) => setEnd(e.target.value)}
-            slotProps={{ htmlInput: { inputMode: "numeric", pattern: "[0-9]*" } }}
-            sx={{ width: 120 }}
-          />
-          <TextField
-            label={KINDS[page.kind].value}
-            required
-            value={path}
-            placeholder={KINDS[page.kind].placeholder}
-            onChange={(e) => setPath(e.target.value)}
-            slotProps={page.kind === "distance" ? { htmlInput: { inputMode: "decimal" } } : {}}
-            sx={page.kind === "distance" ? { width: 160 } : { flexGrow: 1, minWidth: 360 }}
-          />
-          <CheckButton checking={edit.checking} />
-        </Box>
-      </Box>
-      {edit.dialog}
-    </>
-  );
-}
+/** A row of the table: [range, value, new]. A new row cuts back the
+ * ranges it overlaps when saved; edited existing rows mustn't overlap. */
+type Row = [string, string, boolean];
 
 function TableForm({ page }: { page: Page }) {
-  // Newest runs first, with an empty row on top for the next range. The
+  // Newest runs first, with an empty new row on top for the next range. The
   // server sorts the rows by run when it saves, so the file stays ascending.
-  const [rows, setRows] = useState<[string, string][]>(() => [
-    ["", ""],
-    ...page.rows.map((r): [string, string] => [r.range, r.path]).reverse(),
+  const blank: Row = ["", "", true];
+  const [rows, setRows] = useState<Row[]>(() => [
+    blank,
+    ...page.rows.map((r): Row => [r.range, r.path, false]).reverse(),
   ]);
   const info = new Map(page.rows.map((r) => [r.range, r]));
   const edit = useConfigEdit();
   const setCell = (i: number, j: 0 | 1, value: string) =>
     setRows(
       rows.map((row, k) =>
-        k === i ? ((j === 0 ? [value, row[1]] : [row[0], value]) as [string, string]) : row,
+        k === i ? ((j === 0 ? [value, row[1], row[2]] : [row[0], value, row[2]]) as Row) : row,
       ),
     );
+  const pair = ([range, value]: Row): [string, string] => [range, value];
+  const nextRange = page.last_run != null ? `${page.last_run + 1}-` : "1-";
   return (
     <>
       <Box
@@ -139,7 +85,11 @@ function TableForm({ page }: { page: Page }) {
             call(
               client.POST("/api/config/ranges/{kind}/preview", {
                 params: { path: { kind: page.kind } },
-                body: { base_hash: page.base_hash, rows },
+                body: {
+                  base_hash: page.base_hash,
+                  rows: rows.filter((r) => !r[2]).map(pair),
+                  added: rows.filter((r) => r[2]).map(pair),
+                },
               }),
             ),
           );
@@ -156,7 +106,7 @@ function TableForm({ page }: { page: Page }) {
             </TableRow>
           </TableHead>
           <TableBody>
-            {rows.map(([range, path], i) => {
+            {rows.map(([range, path, isNew], i) => {
               const known = info.get(range);
               return (
                 <TableRow key={i}>
@@ -164,7 +114,7 @@ function TableForm({ page }: { page: Page }) {
                     <TextField
                       fullWidth
                       value={range}
-                      placeholder={range ? undefined : "e.g. 2000-"}
+                      placeholder={isNew ? `e.g. ${nextRange}` : undefined}
                       onChange={(e) => setCell(i, 0, e.target.value)}
                     />
                   </TableCell>
@@ -177,7 +127,8 @@ function TableForm({ page }: { page: Page }) {
                     />
                   </TableCell>
                   <TableCell>
-                    {known && (
+                    {isNew && <Muted>new: cuts back the ranges it overlaps</Muted>}
+                    {!isNew && known && (
                       <Muted>
                         {known.covered} runs
                         {!known.exists && (
@@ -204,7 +155,7 @@ function TableForm({ page }: { page: Page }) {
           </TableBody>
         </Table>
         <Box sx={{ display: "flex", gap: 1, mt: 1 }}>
-          <Button onClick={() => setRows([["", ""], ...rows])}>Add a row</Button>
+          <Button onClick={() => setRows([blank, ...rows])}>Add a row</Button>
           <CheckButton checking={edit.checking} />
         </Box>
       </Box>
@@ -256,18 +207,14 @@ export default function Ranges() {
               {p.n_uncovered} runs seen so far are not covered: {p.uncovered}
             </Alert>
           )}
-          <SectionTitle>New {KINDS[kind].what} from a run onwards</SectionTitle>
-          <Typography color="text.secondary" sx={{ mb: 1.5 }}>
-            {KINDS[kind].changeHint}: adds a row to the table below, cutting back the ranges it
-            overlaps to make room.
+          <Typography color="text.secondary" sx={{ mb: 1 }}>
+            {KINDS[kind].changeHint}: fill in the empty row at the top, e.g.{" "}
+            <code>{p.last_run != null ? `${p.last_run + 1}-` : "1-"}</code> for the runs from now
+            on. A new row cuts back the ranges it overlaps, so the open range before it ends where
+            it starts. Remove a row, or clear both its cells, to drop it.
           </Typography>
           {/* Keyed on the kind as well: the file's hash is the same for every kind,
               so moving between kinds would otherwise keep the last kind's rows */}
-          <SplitForm key={`split-${kind}-${p.base_hash}`} page={p} />
-          <SectionTitle>Edit the table</SectionTitle>
-          <Typography color="text.secondary" sx={{ mb: 1 }}>
-            Remove a row, or clear both its cells, to drop it.
-          </Typography>
           <TableForm key={`table-${kind}-${p.base_hash}`} page={p} />
         </>
       )}

@@ -46,6 +46,7 @@ from ..config_edit import (
     EditError,
     Impact,
     Proposal,
+    add_ranges,
     approach_usage,
     delete_approach,
     delete_entry,
@@ -1098,13 +1099,10 @@ class RangesPage(Model):
 class RangesBody(Model):
     base_hash: str
     rows: list[tuple[str, str]]
-
-
-class SplitBody(Model):
-    base_hash: str
-    start: int
-    end: int | None = None
-    path: str
+    added: list[tuple[str, str]] = Field(
+        default=[],
+        description="New rows, each cutting back the rows it overlaps",
+    )
 
 
 class ApproachUsage(Model):
@@ -2857,35 +2855,31 @@ def _config_routes(
 
     @api.post("/config/ranges/{kind}/preview")
     def ranges_preview(kind: RangeKind, body: RangesBody) -> Preview:
+        """The table as edited, with any new rows put in: a new row (e.g.
+        `500-` for a new geometry) cuts back the ranges it overlaps."""
+        added = [
+            (k.strip(), v.strip()) for k, v in body.added if k.strip() or v.strip()
+        ]
         try:
-            edit = set_range_table(kind, body.rows)
+            edit = set_range_table(kind, add_ranges(body.rows, added))
         except EditError as e:
             raise _invalid(e.problems) from e
-        return preview(edit, f"Edit {kind} table", body.base_hash)
-
-    @api.post("/config/ranges/{kind}/split/preview")
-    def ranges_split_preview(kind: RangeKind, body: SplitBody) -> Preview:
-        if body.end is not None and body.end < body.start:
-            raise _invalid("Runs: end before start")
-        path = body.path.strip()
-        if not path:
-            raise _invalid(
-                "A distance is needed" if kind == "distance" else "A file is needed"
-            )
-        current = [(k, str(v)) for k, v in range_table(engine.config, kind).items()]
-        try:
-            edit = set_range_table(
-                kind, split_ranges(current, body.start, body.end, path)
-            )
-        except EditError as e:
-            raise _invalid(e.problems) from e
-        span = (
-            f"{body.start}-{body.end}"
-            if body.end is not None
-            else f"{body.start} onwards"
+        current = [
+            (str(k), f"{v:g}" if kind == "distance" else str(v))
+            for k, v in range_table(engine.config, kind).items()
+        ]
+        edited = sorted(
+            (k.strip(), v.strip()) for k, v in body.rows if k.strip() or v.strip()
         )
-        what = f"{path} mm" if kind == "distance" else path
-        return preview(edit, f"Use {what} as {kind} for runs {span}", body.base_hash)
+        if added and edited == sorted(current):
+            message = "; ".join(
+                f"Use {f'{v} mm' if kind == 'distance' else v} as {kind} for runs "
+                + (f"{k[:-1]} onwards" if k.endswith("-") else k)
+                for k, v in added
+            )
+        else:
+            message = f"Edit {kind} table"
+        return preview(edit, message, body.base_hash)
 
     @api.post("/xes/calibrations/{job_id}/apply/preview")
     def xes_calibration_apply_preview(

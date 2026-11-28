@@ -371,9 +371,10 @@ def test_geometry_split_and_conflict(app_client, factory):
     geom = factory.root / "g.expt"
     geom.write_text("{}")
     preview = client.post(
-        "/api/config/ranges/geometry/split/preview",
-        json={"base_hash": _base(engine), "start": 1, "path": str(geom)},
+        "/api/config/ranges/geometry/preview",
+        json={"base_hash": _base(engine), "rows": [], "added": [["1-", str(geom)]]},
     ).json()
+    assert preview["message"] == f"Use {geom} as geometry for runs 1 onwards"
     assert any(line.startswith("+") and "1-:" in line for line in preview["diff"])
     # Someone edits the file by hand before the save
     factory.path.write_text(factory.path.read_text() + "\n")
@@ -504,8 +505,8 @@ def test_distance_table_blocks_uncovered_runs(app_client):
     client, engine = app_client
     client.post("/api/annotate", json={"runs": "1-3", "sample": "cld", "chip": "a"})
     preview = client.post(
-        "/api/config/ranges/distance/split/preview",
-        json={"base_hash": _base(engine), "start": 3, "path": "147.5"},
+        "/api/config/ranges/distance/preview",
+        json={"base_hash": _base(engine), "rows": [], "added": [["3-", "147.5"]]},
     ).json()
     assert any("3-: 147.5" in line for line in preview["diff"])
     # Runs 1 and 2 are pending and no longer covered
@@ -1027,3 +1028,39 @@ def test_approach_note(app_client):
         json={"stage": "integrate", "name": "default-v1", "note": "x"},
     )
     assert r.status_code == 400
+
+
+def test_range_table_new_row_cuts_back(app_client):
+    client, engine = app_client
+
+    def save(rows, added=()):
+        preview = client.post(
+            "/api/config/ranges/distance/preview",
+            json={"base_hash": _base(engine), "rows": rows, "added": list(added)},
+        )
+        if preview.status_code != 200:
+            return preview
+        p = preview.json()
+        client.post(
+            "/api/config/commit",
+            json={"new_text": p["new_text"], "base_hash": p["base_hash"]},
+        )
+        return preview
+
+    save([], [["1-", "150"]])
+    # A new open range cuts back the one before it; a closed one splits it
+    r = save([["1-", "150"]], [["5-", "147.5"]]).json()
+    assert r["message"] == "Use 147.5 mm as distance for runs 5 onwards"
+    assert engine.config.nexus.distance == {"1-4": 150, "5-": 147.5}
+    save([["1-4", "150"], ["5-", "147.5"]], [["7-8", "149"]])
+    assert engine.config.nexus.distance == {
+        "1-4": 150,
+        "5-6": 147.5,
+        "7-8": 149,
+        "9-": 147.5,
+    }
+    # Overlaps among the edited rows themselves are still refused
+    r = save([["1-4", "150"], ["3-", "147.5"]])
+    assert r.status_code == 400
+    r = save([["1-", "150"]], [["5-", ""]])
+    assert r.status_code == 400 and "needs both" in r.json()["detail"][0]

@@ -304,25 +304,12 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Ranges Preview */
+    /**
+     * Ranges Preview
+     * @description The table as edited, with any new rows put in: a new row (e.g.
+     *     `500-` for a new geometry) cuts back the ranges it overlaps.
+     */
     post: operations["ranges_preview_api_config_ranges__kind__preview_post"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/config/ranges/{kind}/split/preview": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Ranges Split Preview */
-    post: operations["ranges_split_preview_api_config_ranges__kind__split_preview_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -2233,6 +2220,12 @@ export interface components {
     };
     /** RangesBody */
     RangesBody: {
+      /**
+       * Added
+       * @description New rows, each cutting back the rows it overlaps
+       * @default []
+       */
+      added?: [string, string][];
       /** Base Hash */
       base_hash: string;
       /** Rows */
@@ -2651,17 +2644,6 @@ export interface components {
        * @description photons, background subtracted
        */
       signal: number[];
-    };
-    /** SplitBody */
-    SplitBody: {
-      /** Base Hash */
-      base_hash: string;
-      /** End */
-      end?: number | null;
-      /** Path */
-      path: string;
-      /** Start */
-      start: number;
     };
     /** StageApproachesOut */
     StageApproachesOut: {
@@ -3646,41 +3628,6 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["RangesBody"];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Preview"];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  ranges_split_preview_api_config_ranges__kind__split_preview_post: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        kind: "geometry" | "mask" | "distance" | "xes_calibration";
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["SplitBody"];
       };
     };
     responses: {
