@@ -80,3 +80,44 @@ export function counts(values: string[]): [string, number][] {
   for (const v of values) m.set(v, (m.get(v) ?? 0) + 1);
   return [...m].sort((a, b) => b[1] - a[1]);
 }
+
+/** A fold group as the server sends it (fold.py), for pages that list only some runs. */
+export interface RunGroup {
+  first: number;
+  last: number;
+  chip: string | null;
+  sample: string | null;
+  tags: string[];
+}
+
+export function groupLabel(g: RunGroup): string {
+  const what = g.chip ? `chip ${g.chip}` : (g.sample ?? g.tags.join(", "));
+  const runs = g.first === g.last ? `Run ${g.first}` : `Runs ${g.first}–${g.last}`;
+  return what ? `${runs} · ${what}` : runs;
+}
+
+/**
+ * Rows in the order given, consecutive ones in the same fold group gathered
+ * together. `runOf` gives a row's run, or null for one that isn't a run's.
+ */
+export function groupRows<T>(
+  rows: T[],
+  runOf: (row: T) => number | null,
+  groups: RunGroup[],
+): { group: RunGroup | null; rows: T[] }[] {
+  const out: { group: RunGroup | null; rows: T[] }[] = [];
+  for (const row of rows) {
+    const run = runOf(row);
+    const group =
+      run == null ? null : (groups.find((g) => g.first <= run && run <= g.last) ?? null);
+    const last = out[out.length - 1];
+    if (group && last?.group === group) last.rows.push(row);
+    else out.push({ group, rows: [row] });
+  }
+  return out;
+}
+
+/** The one value all of `values` share, else undefined. */
+export function common<T>(values: T[]): T | undefined {
+  return values.length && values.every((v) => v === values[0]) ? values[0] : undefined;
+}

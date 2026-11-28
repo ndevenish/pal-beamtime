@@ -19,10 +19,12 @@ import {
   SectionTitle,
   StateChip,
 } from "../components/common";
+import { GroupToggle, useOpenGroups } from "../components/GroupToggle";
 import { useNotify } from "../components/notify";
 import { SuggestionChip } from "../components/Suggestion";
 import { plural } from "../format";
 import { useWho } from "../who";
+import { common, groupLabel, groupRows } from "./runGroups";
 
 type Item = Schemas["PendingItem"];
 
@@ -63,6 +65,7 @@ export default function Pending() {
   const queryClient = useQueryClient();
   // Every resolvable run is selected unless someone unticks it
   const [unticked, setUnticked] = useState<Set<number>>(new Set());
+  const { isOpen, toggle } = useOpenGroups();
 
   const confirm = useMutation({
     mutationFn: (runs: number[]) => call(client.POST("/api/confirm", { body: { runs, who } })),
@@ -91,17 +94,75 @@ export default function Pending() {
 
   return (
     <Loaded query={pending}>
-      {({ items, arriving, characterise: ch }) => {
+      {({ items, groups, arriving, characterise: ch }) => {
         const selectable = items.filter((i) => i.plan).map((i) => i.run.run);
         const selected = selectable.filter((r) => !unticked.has(r));
         const nSuggested = items.filter((i) => !i.run.sample && i.suggestion?.sample).length;
-        const toggle = (run: number) =>
+        const setTicked = (runs: number[], on: boolean) =>
           setUnticked((u) => {
             const next = new Set(u);
-            if (next.has(run)) next.delete(run);
-            else next.add(run);
+            for (const r of runs) {
+              if (on) next.delete(r);
+              else next.add(r);
+            }
             return next;
           });
+        const row = (item: Item, indent = false) => {
+          const { run, plan } = item;
+          const pad = indent ? { pl: 4 } : undefined;
+          return (
+            <TableRow key={run.run} hover>
+              <TableCell padding="checkbox" sx={pad}>
+                {plan && (
+                  <Checkbox
+                    checked={!unticked.has(run.run)}
+                    onChange={(e) => setTicked([run.run], e.target.checked)}
+                  />
+                )}
+              </TableCell>
+              <TableCell sx={pad}>
+                <Link to={`/runs/${run.run}`}>{run.run}</Link>
+              </TableCell>
+              <TableCell align="right">{run.n_frames ?? ""}</TableCell>
+              {ch.enabled && (
+                <TableCell sx={{ maxWidth: 320 }}>
+                  <CharacteriseCell
+                    item={item}
+                    onUse={(sample) => assignSample.mutate({ run: run.run, sample })}
+                  />
+                </TableCell>
+              )}
+              {plan ? (
+                <>
+                  <TableCell>
+                    {plan.sample.key} · {plan.sample.name}
+                  </TableCell>
+                  <TableCell>{plan.sample.space_group}</TableCell>
+                  <TableCell>{plan.sample.unit_cell.join(", ")}</TableCell>
+                  <TableCell>
+                    <Muted>{plan.geometry ?? "none"}</Muted>
+                  </TableCell>
+                  <TableCell>
+                    <Muted>{plan.mask ?? "none"}</Muted>
+                  </TableCell>
+                  <TableCell>
+                    <Muted>
+                      {plan.n_images} {plan.make_nxs && "(NeXus, made from the h5 by pal)"}
+                    </Muted>
+                  </TableCell>
+                  <TableCell />
+                </>
+              ) : (
+                <>
+                  <TableCell colSpan={6} />
+                  <TableCell>
+                    <StateChip state="blocked" /> {item.problems.join("; ")}
+                  </TableCell>
+                </>
+              )}
+            </TableRow>
+          );
+        };
         return (
           <>
             <PageTitle sub="Ready runs wait here until someone confirms the metadata below. Runs with missing metadata cannot be confirmed: fix them on the Runs page first. Confirmed runs are integrated automatically.">
@@ -171,61 +232,67 @@ export default function Pending() {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {items.map((item) => {
-                    const { run, plan } = item;
-                    return (
-                      <TableRow key={run.run} hover>
+                  {groupRows(items, (i) => i.run.run, groups).map(({ group, rows }) => {
+                    if (!group || rows.length === 1) return rows.map((i) => row(i));
+                    const runs = rows.filter((i) => i.plan).map((i) => i.run.run);
+                    const ticked = runs.filter((r) => !unticked.has(r)).length;
+                    const expanded = isOpen(group.first);
+                    const plans = rows.map((i) => i.plan);
+                    const sample = common(
+                      plans.map((p) => p && `${p.sample.key} · ${p.sample.name}`),
+                    );
+                    const blocked = rows.length - runs.length;
+                    const suggested = rows.filter(
+                      (i) => !i.run.sample && i.suggestion?.sample,
+                    ).length;
+                    const frames = rows.reduce((n, i) => n + (i.run.n_frames ?? 0), 0);
+                    const show = (value: string | null | undefined) =>
+                      value === undefined ? (
+                        <Muted>various</Muted>
+                      ) : (
+                        <Muted>{value ?? "none"}</Muted>
+                      );
+                    return [
+                      <TableRow key={`group-${group.first}`} hover sx={{ bgcolor: "action.hover" }}>
                         <TableCell padding="checkbox">
-                          {plan && (
+                          {runs.length > 0 && (
                             <Checkbox
-                              checked={!unticked.has(run.run)}
-                              onChange={() => toggle(run.run)}
+                              checked={ticked === runs.length}
+                              indeterminate={ticked > 0 && ticked < runs.length}
+                              onChange={(e) => setTicked(runs, e.target.checked)}
                             />
                           )}
                         </TableCell>
-                        <TableCell>
-                          <Link to={`/runs/${run.run}`}>{run.run}</Link>
+                        <TableCell sx={{ whiteSpace: "nowrap" }}>
+                          <GroupToggle open={expanded} onClick={() => toggle(group.first)} />
+                          {groupLabel(group)} <Muted>({plural(rows.length, "run")})</Muted>
                         </TableCell>
-                        <TableCell align="right">{run.n_frames ?? ""}</TableCell>
+                        <TableCell align="right">{frames || ""}</TableCell>
                         {ch.enabled && (
-                          <TableCell sx={{ maxWidth: 320 }}>
-                            <CharacteriseCell
-                              item={item}
-                              onUse={(sample) => assignSample.mutate({ run: run.run, sample })}
-                            />
+                          <TableCell>
+                            {suggested > 0 && <Muted>{plural(suggested, "suggestion")}</Muted>}
                           </TableCell>
                         )}
-                        {plan ? (
-                          <>
-                            <TableCell>
-                              {plan.sample.key} · {plan.sample.name}
-                            </TableCell>
-                            <TableCell>{plan.sample.space_group}</TableCell>
-                            <TableCell>{plan.sample.unit_cell.join(", ")}</TableCell>
-                            <TableCell>
-                              <Muted>{plan.geometry ?? "none"}</Muted>
-                            </TableCell>
-                            <TableCell>
-                              <Muted>{plan.mask ?? "none"}</Muted>
-                            </TableCell>
-                            <TableCell>
-                              <Muted>
-                                {plan.n_images}{" "}
-                                {plan.make_nxs && "(NeXus, made from the h5 by pal)"}
-                              </Muted>
-                            </TableCell>
-                            <TableCell />
-                          </>
-                        ) : (
-                          <>
-                            <TableCell colSpan={6} />
-                            <TableCell>
-                              <StateChip state="blocked" /> {item.problems.join("; ")}
-                            </TableCell>
-                          </>
-                        )}
-                      </TableRow>
-                    );
+                        <TableCell>
+                          {sample === undefined ? <Muted>various</Muted> : (sample ?? "")}
+                        </TableCell>
+                        <TableCell>
+                          {show(common(plans.map((p) => p?.sample.space_group ?? null)))}
+                        </TableCell>
+                        <TableCell>
+                          {show(common(plans.map((p) => p?.sample.unit_cell.join(", ") ?? null)))}
+                        </TableCell>
+                        <TableCell>{show(common(plans.map((p) => p?.geometry ?? null)))}</TableCell>
+                        <TableCell>{show(common(plans.map((p) => p?.mask ?? null)))}</TableCell>
+                        <TableCell />
+                        <TableCell>
+                          {blocked > 0 && (
+                            <StateChip state="blocked" label={`${blocked} blocked`} />
+                          )}
+                        </TableCell>
+                      </TableRow>,
+                      ...(expanded ? rows.map((i) => row(i, true)) : []),
+                    ];
                   })}
                   {!items.length && (
                     <TableRow>

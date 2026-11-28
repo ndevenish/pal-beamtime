@@ -564,6 +564,17 @@ class ImageMetadata(Model):
     )
 
 
+class RunGroupOut(Model):
+    """Consecutive runs that look alike, as the Runs page folds them
+    (fold.py)."""
+
+    first: int
+    last: int
+    chip: str | None
+    sample: str | None
+    tags: list[str]
+
+
 class PendingItem(Model):
     run: Run
     characterise_job: Job | None
@@ -574,6 +585,7 @@ class PendingItem(Model):
 
 class Pending(Model):
     items: list[PendingItem]
+    groups: list[RunGroupOut] = Field(description="the run groups the items are in")
     arriving: list[int]
     characterise: CharacteriseInfo
 
@@ -663,17 +675,6 @@ class CurrentApproach(Model):
     stage: str
     current: str
     fingerprint: str
-
-
-class RunGroupOut(Model):
-    """Consecutive runs that look alike, as the Runs page folds them
-    (fold.py)."""
-
-    first: int
-    last: int
-    chip: str | None
-    sample: str | None
-    tags: list[str]
 
 
 class Stale(Model):
@@ -1386,12 +1387,19 @@ def _calibration_job(cfg: Any, db: Database, job: dict) -> XesCalibrationJob:
 def _stale_groups(db: Database, found: dict[str, list]) -> list[RunGroupOut]:
     """The fold groups (as on the Runs page) that per-run stale targets are
     in, so the Stale page can tick a group at once."""
-    stale_runs = {
-        int(parse_target(s.target)[1].partition("@")[0])
-        for stage in RUN_STAGES
-        for s in found.get(stage, [])
-    }
-    if not stale_runs:
+    return run_groups(
+        db,
+        {
+            int(parse_target(s.target)[1].partition("@")[0])
+            for stage in RUN_STAGES
+            for s in found.get(stage, [])
+        },
+    )
+
+
+def run_groups(db: Database, runs: set[int]) -> list[RunGroupOut]:
+    """The fold groups (fold.py, as the Runs page folds) that `runs` are in."""
+    if not runs:
         return []
     rows = {r["run"]: r for r in db.runs()}
     groups = fold_groups(rows.values(), db.detector_counts())
@@ -1399,7 +1407,7 @@ def _stale_groups(db: Database, found: dict[str, list]) -> list[RunGroupOut]:
     for run, group in groups.items():
         members.setdefault(group, []).append(run)
     out = []
-    for group in sorted({groups[r] for r in stale_runs if r in groups}):
+    for group in sorted({groups[r] for r in runs if r in groups}):
         first = rows[group]
         out.append(
             RunGroupOut(
@@ -1849,8 +1857,10 @@ def build_router(engine: Engine) -> APIRouter:
 
     @api.get("/pending")
     def pending() -> Pending:
+        items = pending_items()
         return Pending(
-            items=pending_items(),
+            items=items,
+            groups=run_groups(engine.db, {i.run.run for i in items}),
             arriving=[r["run"] for r in engine.db.runs() if r["ready_at"] is None],
             characterise=characterise_info(),
         )

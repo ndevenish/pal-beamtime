@@ -2010,6 +2010,11 @@ export interface components {
       /** Arriving */
       arriving: number[];
       characterise: components["schemas"]["CharacteriseInfo"];
+      /**
+       * Groups
+       * @description the run groups the items are in
+       */
+      groups: components["schemas"]["RunGroupOut"][];
       /** Items */
       items: components["schemas"]["PendingItem"][];
     };

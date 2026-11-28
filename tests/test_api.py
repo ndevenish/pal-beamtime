@@ -49,6 +49,8 @@ def test_annotate_and_confirm(app_client):
     assert [i["run"]["run"] for i in pending["items"]] == [1, 2]
     assert "no sample assigned" in pending["items"][0]["problems"][0]
     assert pending["arriving"] == [3]
+    # As the Runs page folds them: only run 1 has a Jungfrau file
+    assert [(g["first"], g["last"]) for g in pending["groups"]] == [(1, 1), (2, 2)]
 
     # Confirming without a sample is refused
     r = client.post("/api/confirm", json={"runs": [1, 2]}).json()
