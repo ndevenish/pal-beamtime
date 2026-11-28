@@ -1,7 +1,7 @@
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import MuiLink from "@mui/material/Link";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
 import { call, client, logStreamUrl, logUrl } from "../api/client";
@@ -9,6 +9,9 @@ import { AnsiSpans } from "../components/ansi";
 import { parseAnsiTexts } from "../components/ansiParse";
 import { ErrorAlert, Muted, PageTitle, StateChip, TargetLink } from "../components/common";
 import { XesSpectra } from "../components/XesSpectra";
+
+// States a job can be cancelled in (as on the Jobs page)
+const ACTIVE = ["queued", "submitted", "running", "held"];
 
 // Keep the page responsive on a huge log: only the end is kept
 const MAX_CHARS = 2_000_000;
@@ -171,6 +174,13 @@ export default function JobLog() {
     queryFn: () => call(client.GET("/api/jobs/{job_id}", { params: { path: { job_id: jobId } } })),
   });
   const { log, state, status } = useLogStream(jobId);
+  const queryClient = useQueryClient();
+  const cancel = useMutation({
+    mutationFn: () =>
+      call(client.POST("/api/jobs/{job_id}/cancel", { params: { path: { job_id: jobId } } })),
+    // The log stream reports the new state
+    onSuccess: () => queryClient.invalidateQueries(),
+  });
   const { before, chunks } = log;
   const rows = useMemo(() => toRows(chunks), [chunks]);
   // Colours and bold from ANSI codes, each row carrying on the last's style
@@ -187,18 +197,34 @@ export default function JobLog() {
   const shown = state?.state ?? j?.state;
   return (
     <>
-      <PageTitle
-        sub={
-          j && (
-            <>
-              {j.stage} <TargetLink target={j.target} /> · {j.approach} · <Muted>{j.workdir}</Muted>
-            </>
-          )
-        }
-      >
-        Job {jobId} log
-      </PageTitle>
-      <ErrorAlert error={job.error} />
+      <Box sx={{ display: "flex", alignItems: "flex-start", gap: 2 }}>
+        <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+          <PageTitle
+            sub={
+              j && (
+                <>
+                  {j.stage} <TargetLink target={j.target} /> · {j.approach} ·{" "}
+                  <Muted>{j.workdir}</Muted>
+                </>
+              )
+            }
+          >
+            Job {jobId} log
+          </PageTitle>
+        </Box>
+        {shown && ACTIVE.includes(shown) && (
+          <Button
+            color="warning"
+            variant="outlined"
+            disabled={cancel.isPending}
+            onClick={() => cancel.mutate()}
+            sx={{ flexShrink: 0 }}
+          >
+            Cancel job
+          </Button>
+        )}
+      </Box>
+      <ErrorAlert error={job.error ?? cancel.error} />
       <Box sx={{ display: "flex", gap: 1.5, alignItems: "center", mb: 1, flexWrap: "wrap" }}>
         {shown && (
           <StateChip
