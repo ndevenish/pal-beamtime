@@ -80,6 +80,22 @@ def test_refined_geometry_beats_nexus_distance(factory, db, clock, tmp_path):
     assert "distance" not in script and "import.phil" not in script
 
 
+def test_refining_geometry_per_run(factory, db, clock, tmp_path):
+    """refine-v1 and pedestal-refine-v1 start from the geometry and refine
+    it per run; default-v1's fingerprint isn't affected."""
+    geom = tmp_path / "g.expt"
+    geom.write_text("{}")
+    factory.write(geometry={"1-": str(geom)})
+    config = ready_runs(factory, db, clock, [1])
+    db.annotate([1], {"sample": "cld"})
+    for name in ("refine-v1", "pedestal-refine-v1"):
+        script = render_script(config, plan_integrate(config, db, 1, name))
+        assert f'starting_geometry="{geom}"' in script
+        assert "reference_geometry" not in script
+    script = render_script(config, plan_integrate(config, db, 1, "pedestal-refine-v1"))
+    assert "pedestal = 10" in script
+
+
 def test_plan_and_hash(factory, db, clock):
     config = ready_runs(factory, db, clock, [1])
     db.annotate([1], {"sample": "cld", "chip": "alpha"})

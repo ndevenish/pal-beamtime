@@ -81,6 +81,17 @@ xia2.ssx \
 """
 )
 
+# INTEGRATE_DEFAULT with the run's geometry only a starting point (xia2.ssx
+# starting_geometry instead of reference_geometry): xia2.ssx refines the
+# detector for each run, from its first crystals (250 by default), before
+# processing it, which follows a sample-detector distance that changes
+# between runs (at PAL, by up to ~2.5 mm, chip to chip). A separate script,
+# so the approaches using INTEGRATE_DEFAULT keep their fingerprints.
+INTEGRATE_REFINE = INTEGRATE_DEFAULT.replace(
+    'reference_geometry="{{ geometry }}"', 'starting_geometry="{{ geometry }}"'
+)
+assert INTEGRATE_REFINE.count("starting_geometry=") == 1
+
 REDUCE_DEFAULT = r"""
 INPUTS=(
 {%- for d in input_dirs %}
@@ -323,6 +334,13 @@ BUILTIN_APPROACHES: dict[str, dict[str, dict]] = {
         # padding from the distortion correction; 65535 is saturated.
         "pedestal-v1": {
             "script": INTEGRATE_DEFAULT,
+            "params": {"pedestal": 10, "gain": 0.6, "trusted_range": [1, 65534]},
+        },
+        # default-v1 and pedestal-v1, refining the geometry for each run
+        # (INTEGRATE_REFINE)
+        "refine-v1": {"script": INTEGRATE_REFINE},
+        "pedestal-refine-v1": {
+            "script": INTEGRATE_REFINE,
             "params": {"pedestal": 10, "gain": 0.6, "trusted_range": [1, 65534]},
         },
     },
