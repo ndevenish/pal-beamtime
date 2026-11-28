@@ -296,7 +296,7 @@ def set_dataset(name: str, values: dict[str, Any], original: str | None = None) 
     return edit
 
 
-RANGE_KINDS = ("geometry", "mask", "distance")
+RANGE_KINDS = ("geometry", "mask", "distance", "xes_calibration")
 
 
 def range_table(config: Config, kind: str) -> dict[str, Any]:
@@ -304,6 +304,8 @@ def range_table(config: Config, kind: str) -> dict[str, Any]:
     nexus.distance in mm."""
     if kind == "distance":
         return dict(config.nexus.distance)
+    if kind == "xes_calibration":
+        return dict(config.xes.calibration)
     return dict(getattr(config, kind))
 
 
@@ -354,6 +356,8 @@ def set_range_table(kind: str, rows: Iterable[tuple[str, str]]) -> Edit:
     def edit(doc: CommentedMap) -> None:
         if kind == "distance":
             table = _section(_section(doc, "nexus"), "distance")
+        elif kind == "xes_calibration":
+            table = _section(_section(doc, "xes"), "calibration")
         else:
             table = _section(doc, kind)
         wanted = dict(clean)

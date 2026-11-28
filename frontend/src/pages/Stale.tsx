@@ -22,7 +22,7 @@ import {
 import { useQueue } from "../components/useQueue";
 import { plural } from "../format";
 
-const STAGES = ["integrate", "reduce", "downstream"] as const;
+const STAGES = ["integrate", "reduce", "downstream", "xes", "xes_reduce"] as const;
 
 function StageTable({
   stage,
@@ -135,7 +135,10 @@ export default function Stale() {
               <b>Reprocessing cost: </b>
               {plural(s.stages.integrate?.length ?? 0, "run")},{" "}
               {plural(s.stages.reduce?.length ?? 0, "dataset")},{" "}
-              {plural(s.stages.downstream?.length ?? 0, "downstream result")} stale.
+              {plural(s.stages.downstream?.length ?? 0, "downstream result")}
+              {(s.stages.xes?.length || s.stages.xes_reduce?.length) &&
+                `, ${plural(s.stages.xes?.length ?? 0, "XES run")}, ${plural(s.stages.xes_reduce?.length ?? 0, "XES dataset")}`}{" "}
+              stale.
             </Typography>
           </Paper>
           <Box>

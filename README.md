@@ -124,6 +124,19 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   reference lines marked; drag to zoom, double-click to reset, "Each crystal"
   overlays each analyser crystal, scaled).
 
+  **Calibrating.** A run tagged `Foil` has *Generate XES calibration* on its
+  run page (the XES calibration page can start one from any run too). It
+  queues an `xes_calibrate` job: `xes calibrate` refits the crystals of the
+  previous calibration (the one covering the run, else the nearest before
+  it), or, with *Find the crystals again*, of `xes find-rois --element`.
+  Either way the previous calibration's crystals are drawn on the run's sum,
+  to show drift. The XES calibration page shows the plots and each crystal's
+  fit and movement since the previous calibration; *Use it* from a run on
+  (onwards, or to a run) previews the change to `xes.calibration` and which
+  XES results it makes stale before saving. The calibration is copied to
+  `proc/calibration/xes_<run>_job<id>.toml`, which the table points at.
+  Nothing is calibrated or applied automatically.
+
   ```yaml
   detectors:
     jungfrau: {raw_data: raw_data_jf, glob: "*/*_JF*.h5",

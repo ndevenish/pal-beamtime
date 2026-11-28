@@ -19,6 +19,7 @@ const NAV = [
   { to: "/datasets", label: "Datasets" },
   { to: "/stale", label: "Stale" },
   { to: "/jobs", label: "Jobs" },
+  { to: "/xes", label: "XES calibration", xes: true },
   { to: "/config", label: "Config" },
 ];
 
@@ -90,7 +91,7 @@ export default function Layout() {
         <Toolbar variant="dense" sx={{ gap: 2, flexWrap: "wrap", py: 1 }}>
           <Typography sx={{ fontWeight: 600 }}>pal · {s?.visit ?? "…"}</Typography>
           <Box component="nav" sx={{ display: "flex", gap: 0.5, flexWrap: "wrap" }}>
-            {NAV.map((item) => (
+            {NAV.filter((item) => !item.xes || s?.xes).map((item) => (
               <Button
                 key={item.to}
                 component={NavLink}

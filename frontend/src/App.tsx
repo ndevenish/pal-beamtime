@@ -9,6 +9,7 @@ import Pending from "./pages/Pending";
 import RunDetail from "./pages/RunDetail";
 import Runs from "./pages/Runs";
 import Stale from "./pages/Stale";
+import XesCalibration from "./pages/XesCalibration";
 import Approaches from "./pages/config/Approaches";
 import ConfigDatasets from "./pages/config/ConfigDatasets";
 import ConfigLayout from "./pages/config/ConfigLayout";
@@ -30,6 +31,7 @@ export default function App() {
         <Route path="datasets" element={<Datasets />} />
         <Route path="stale" element={<Stale />} />
         <Route path="jobs" element={<Jobs />} />
+        <Route path="xes" element={<XesCalibration />} />
         <Route path="jobs/:id/log" element={<JobLog />} />
         <Route path="config" element={<ConfigLayout />}>
           <Route index element={<Overview />} />

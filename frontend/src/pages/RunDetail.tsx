@@ -12,6 +12,7 @@ import { Link as RouterLink, useParams } from "react-router";
 import { call, client } from "../api/client";
 import {
   ErrorAlert,
+  Link,
   Loaded,
   Mono,
   Muted,
@@ -23,6 +24,7 @@ import { JobTable } from "../components/JobTable";
 import { SuggestionChip } from "../components/Suggestion";
 import { TagChips } from "../components/TagsInput";
 import { useQueue } from "../components/useQueue";
+import { CalibrateButton, isFoil } from "../components/XesCalibrate";
 import { XesSpectra } from "../components/XesSpectra";
 import { fmtTime } from "../format";
 import { useWho } from "../who";
@@ -192,6 +194,21 @@ export default function RunDetail() {
                 >
                   {d.xes.problems.length > 0 && <Muted>{d.xes.problems.join("; ")}</Muted>}
                 </Box>
+                {isFoil(r.tags) && (
+                  <Box
+                    sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap", mb: 1 }}
+                  >
+                    <CalibrateButton run={r.run} />
+                    {d.xes.calibrations.map((c) => (
+                      <Link key={c.id} to={`/xes?job=${c.id}`}>
+                        <StateChip
+                          state={c.state}
+                          label={`calibration (job ${c.id}): ${c.state}`}
+                        />
+                      </Link>
+                    ))}
+                  </Box>
+                )}
                 {d.xes.approaches.map((a) => {
                   const several = d.xes!.approaches.length > 1;
                   return (

@@ -985,6 +985,113 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/xes/calibrate": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Xes Calibrate
+     * @description Queue an XES calibration from a run (or find the one already
+     *     made from it with these options).
+     */
+    post: operations["xes_calibrate_api_xes_calibrate_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/xes/calibrations": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Xes Calibrations
+     * @description Every calibration job, newest first, and the calibration table.
+     */
+    get: operations["xes_calibrations_api_xes_calibrations_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/xes/calibrations/{job_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Xes Calibration
+     * @description A calibration job: its crystals (compared with the calibration it
+     *     started from), its images and where it is applied.
+     */
+    get: operations["xes_calibration_api_xes_calibrations__job_id__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/xes/calibrations/{job_id}/apply/preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Xes Calibration Apply Preview
+     * @description Use a finished calibration for runs start..end (end left out: from
+     *     start on), cutting the ranges it overlaps. Its xes.toml is copied to
+     *     proc/calibration/ first (calibration_copy), since a workdir can be
+     *     moved aside; a copy left by a preview that isn't saved is harmless.
+     */
+    post: operations["xes_calibration_apply_preview_api_xes_calibrations__job_id__apply_preview_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/xes/calibrations/{job_id}/images/{name}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Xes Calibration Image
+     * @description A calibration's diagnostic image: rois (the crystals find-rois
+     *     found), calibration (the line fits), spectra (the calibrated
+     *     spectra), previous (the previous calibration's crystals on this run).
+     */
+    get: operations["xes_calibration_image_api_xes_calibrations__job_id__images__name__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1047,6 +1154,15 @@ export interface components {
       applied: {
         [key: string]: number[];
       };
+    };
+    /** ApplyCalibrationBody */
+    ApplyCalibrationBody: {
+      /** Base Hash */
+      base_hash: string;
+      /** End */
+      end?: number | null;
+      /** Start */
+      start: number;
     };
     /** ApproachBody */
     ApproachBody: {
@@ -1218,6 +1334,33 @@ export interface components {
        * @description s without new runs before it stops
        */
       period: number;
+    };
+    /** CalibrateBody */
+    CalibrateBody: {
+      /**
+       * Element
+       * @default Fe
+       */
+      element?: string;
+      /**
+       * Find Rois
+       * @default false
+       */
+      find_rois?: boolean;
+      /** Run */
+      run: number;
+      /**
+       * Who
+       * @default
+       */
+      who?: string;
+    };
+    /** CalibrateOutcome */
+    CalibrateOutcome: {
+      /** Job Id */
+      job_id: number | null;
+      /** Outcome */
+      outcome: string;
     };
     /** CancelJobsBody */
     CancelJobsBody: {
@@ -1961,7 +2104,7 @@ export interface components {
        * Kind
        * @enum {string}
        */
-      kind: "geometry" | "mask" | "distance";
+      kind: "geometry" | "mask" | "distance" | "xes_calibration";
       /** Last Run */
       last_run: number | null;
       /** N Uncovered */
@@ -2401,6 +2544,11 @@ export interface components {
       runs: number;
       /** Visit */
       visit: string;
+      /**
+       * Xes
+       * @description XES (the Jungfrau) is enabled
+       */
+      xes: boolean;
     };
     /** SuggestionOut */
     SuggestionOut: {
@@ -2494,6 +2642,119 @@ export interface components {
        */
       who?: string;
     };
+    /** XesCalibrationJob */
+    XesCalibrationJob: {
+      /**
+       * Applied
+       * @description the run ranges that now use it
+       */
+      applied: string[];
+      /** Element */
+      element: string;
+      /** Error */
+      error: string | null;
+      /** Find Rois */
+      find_rois: boolean;
+      /**
+       * Images
+       * @description the diagnostic images written so far
+       */
+      images: string[];
+      job: components["schemas"]["Job"];
+      /**
+       * Lost
+       * @description crystals the previous calibration calibrated that this one doesn't
+       */
+      lost: string[];
+      /**
+       * Offset Rows
+       * @description how far the crystals moved together since the previous calibration, when found afresh
+       */
+      offset_rows: number | null;
+      /**
+       * Previous
+       * @description the calibration it started from
+       */
+      previous: string | null;
+      /** Rois */
+      rois: components["schemas"]["XesCalibrationRoi"][];
+      /** Run */
+      run: number;
+    };
+    /** XesCalibrationRange */
+    XesCalibrationRange: {
+      /** Exists */
+      exists: boolean;
+      /**
+       * Job Id
+       * @description the calibration job it was made by, if one
+       */
+      job_id: number | null;
+      /** Path */
+      path: string;
+      /** Range */
+      range: string;
+    };
+    /** XesCalibrationRoi */
+    XesCalibrationRoi: {
+      /** Calibrated */
+      calibrated: boolean;
+      /** Element */
+      element: string;
+      /**
+       * Emission
+       * @description Ka or Kb
+       */
+      emission: string;
+      /** Enabled */
+      enabled: boolean;
+      /** Fwhm Ev */
+      fwhm_ev: number | null;
+      /** Method */
+      method: string | null;
+      /** Name */
+      name: string;
+      /** Note */
+      note: string | null;
+      /**
+       * Previous
+       * @description the previous calibration's crystal this one is, if any
+       */
+      previous: string | null;
+      /** Reflection */
+      reflection: string | null;
+      /**
+       * Shift Y
+       * @description rows moved since the previous one (only when found afresh)
+       */
+      shift_y: number | null;
+      /**
+       * X
+       * @description columns [start, end), the dispersion direction
+       */
+      x: number[];
+      /**
+       * Y
+       * @description rows [start, end)
+       */
+      y: number[];
+    };
+    /** XesCalibrations */
+    XesCalibrations: {
+      /**
+       * Base Hash
+       * @description the config file's, for applying one
+       */
+      base_hash: string;
+      /** Enabled */
+      enabled: boolean;
+      /** Jobs */
+      jobs: components["schemas"]["Job"][];
+      /** Last Run */
+      last_run: number | null;
+      /** Table */
+      table: components["schemas"]["XesCalibrationRange"][];
+    };
     /**
      * XesDataset
      * @description A dataset's summed XES (xes_reduce).
@@ -2553,6 +2814,11 @@ export interface components {
        * @description each xes approach the run is needed with
        */
       approaches: components["schemas"]["ApproachState"][];
+      /**
+       * Calibrations
+       * @description XES calibrations made from this run
+       */
+      calibrations: components["schemas"]["Job"][];
       /** Jobs */
       jobs: components["schemas"]["Job"][];
       /** @description the newest finished one, plotted */
@@ -2993,7 +3259,7 @@ export interface operations {
       query?: never;
       header?: never;
       path: {
-        kind: "geometry" | "mask" | "distance";
+        kind: "geometry" | "mask" | "distance" | "xes_calibration";
       };
       cookie?: never;
     };
@@ -3024,7 +3290,7 @@ export interface operations {
       query?: never;
       header?: never;
       path: {
-        kind: "geometry" | "mask" | "distance";
+        kind: "geometry" | "mask" | "distance" | "xes_calibration";
       };
       cookie?: never;
     };
@@ -3059,7 +3325,7 @@ export interface operations {
       query?: never;
       header?: never;
       path: {
-        kind: "geometry" | "mask" | "distance";
+        kind: "geometry" | "mask" | "distance" | "xes_calibration";
       };
       cookie?: never;
     };
@@ -4125,6 +4391,157 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Version"];
+        };
+      };
+    };
+  };
+  xes_calibrate_api_xes_calibrate_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CalibrateBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CalibrateOutcome"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  xes_calibrations_api_xes_calibrations_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["XesCalibrations"];
+        };
+      };
+    };
+  };
+  xes_calibration_api_xes_calibrations__job_id__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["XesCalibrationJob"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  xes_calibration_apply_preview_api_xes_calibrations__job_id__apply_preview_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ApplyCalibrationBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Preview"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  xes_calibration_image_api_xes_calibrations__job_id__images__name__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: number;
+        name: "rois" | "calibration" | "spectra" | "previous";
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "image/png": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };

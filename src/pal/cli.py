@@ -343,7 +343,15 @@ def rayonix2nxs(args: tuple[str, ...]) -> None:
 @click.argument(
     "stage",
     type=click.Choice(
-        ["characterise", "integrate", "reduce", "downstream", "xes", "xes_reduce"]
+        [
+            "characterise",
+            "integrate",
+            "reduce",
+            "downstream",
+            "xes",
+            "xes_reduce",
+            "xes_calibrate",
+        ]
     ),
 )
 @click.argument("target")

@@ -24,7 +24,7 @@ from jinja2 import Environment, StrictUndefined
 from .config import Config
 from .db import STARTED_FILE, Database
 from .pipeline import Plan, parse_target, product_dir
-from .xes import xes_stats
+from .xes import CALIBRATION_FILE, calibration_stats, xes_stats
 
 logger = logging.getLogger(__name__)
 
@@ -706,6 +706,18 @@ def collect_results(config: Config, db: Database, job: dict) -> tuple[bool, str 
         db.update_job(job["id"], stats=stats)
         if not stats["lines"]:
             return False, "xes wrote no merged spectra (no calibrated crystals?)"
+        return True, None
+
+    if stage == "xes_calibrate":
+        if not (workdir / CALIBRATION_FILE).is_file():
+            return False, f"no {CALIBRATION_FILE} written"
+        try:
+            stats = calibration_stats(workdir)
+        except ValueError as e:
+            return False, str(e)
+        db.update_job(job["id"], stats=stats)
+        if not stats["calibrated"]:
+            return False, "no crystal was calibrated"
         return True, None
 
     if stage == "downstream":

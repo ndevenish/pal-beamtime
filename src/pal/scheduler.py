@@ -17,6 +17,7 @@ Automatic rules (anything else needs a person):
     and that has never had a job (it needs no confirmation).
   - xes_reduce (if xes.enabled): like reduce, once every confirmed member
     run with Jungfrau data has a current xes result.
+  - xes_calibrate: never; only on request (the XES calibration page).
 Jobs are created `queued`, and go oldest first, except that characterise
 reruns wait behind runs' first characterise jobs. Each stage's jobs run on the
 backend or, for characterise with `characterise.cluster: frontend`, on this
@@ -366,6 +367,7 @@ class Scheduler:
                     cells=(job.get("inputs") or {}).get("cells"),
                     partial="partial_of" in (job.get("inputs") or {}),
                     approach=job["approach"] if job["stage"] in RUN_STAGES else None,
+                    calibrate=(job.get("inputs") or {}).get("calibrate"),
                 )
             except Unresolvable as e:
                 self.db.update_job(
@@ -559,17 +561,25 @@ class Scheduler:
     # Human actions
 
     def request(
-        self, stage: str, targets: list[str], who: str | None, force: bool = False
+        self,
+        stage: str,
+        targets: list[str],
+        who: str | None,
+        force: bool = False,
+        calibrate: dict | None = None,
     ) -> dict[str, str]:
         """Queue jobs for targets with their current inputs. Returns
         per-target outcome. A target already done with them is skipped unless
         `force` (to run again what the inputs don't capture, such as a new
-        build of the program); one with a job under way always is."""
+        build of the program); one with a job under way always is.
+        `calibrate`: an xes_calibrate job's options."""
         outcome: dict[str, str] = {}
         skip = ACTIVE_STATES if force else (*ACTIVE_STATES, "done")
         for target in targets:
             try:
-                plan = plan_for_target(self.config, self.db, stage, target)
+                plan = plan_for_target(
+                    self.config, self.db, stage, target, calibrate=calibrate
+                )
             except Unresolvable as e:
                 outcome[target] = f"not queued: {e}"
                 continue
@@ -634,11 +644,35 @@ class Scheduler:
             if job["stage"] in RUN_STAGES
             else job["target"]
         )
-        result = self.request(job["stage"], [target], who)[target]
+        result = self.request(
+            job["stage"],
+            [target],
+            who,
+            calibrate=(job.get("inputs") or {}).get("calibrate"),
+        )[target]
         # The new attempt supersedes this one, so it leaves the failed list
         if not result.startswith("not queued"):
             self.db.set_cleared([job_id], who, True)
         return result
+
+    def request_calibration(
+        self, run: int, options: dict, who: str | None
+    ) -> tuple[int | None, str]:
+        """Queue an XES calibration from a run (options: see
+        pipeline.calibrate_options). If one with the same inputs is done or
+        under way, that one is the answer. Returns (job id, outcome)."""
+        target = run_target(run)
+        try:
+            plan = plan_for_target(
+                self.config, self.db, "xes_calibrate", target, calibrate=options
+            )
+        except Unresolvable as e:
+            return None, f"not queued: {e}"
+        existing = self.db.job_for_hash(plan.stage, plan.target, plan.input_hash)
+        if existing and existing["state"] in (*ACTIVE_STATES, "done"):
+            return existing["id"], f"already {existing['state']} (job {existing['id']})"
+        job_id = create_job(self.config, self.db, plan, requested_by=who)
+        return job_id, f"queued (job {job_id})"
 
     def reduce_now(
         self, dataset: str, who: str | None, stage: str = "reduce"

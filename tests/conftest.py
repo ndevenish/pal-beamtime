@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -188,6 +189,52 @@ def write_xes_outputs(workdir: Path) -> None:
         )
 
 
+CALIBRATED_TOML = """merge_step_ev = 0.25
+
+[[roi]]
+name = "FeKa_y63"
+element = "Fe"
+emission = "Ka"
+y = [54, 72]
+x = [140, 563]
+enabled = true
+fwhm_ev = 3.3
+
+[roi.calibration]
+reflection = "Si(333)"
+method = "Kα1/Kα2 doublet fit"
+
+[[roi]]
+name = "FeKb_y96"
+element = "Fe"
+emission = "Kb"
+y = [91, 99]
+x = [396, 742]
+enabled = false
+note = "poor resolution"
+"""
+
+
+def write_xes_calibration(workdir: Path) -> None:
+    """What an xes_calibrate job leaves: xes.toml with one calibrated
+    crystal (two rows down and two columns right of xes156.toml's, as
+    tests write it) and one disabled, and the diagnostic images."""
+    context = json.loads((workdir / "job.json").read_text())["context"]
+    label = f"{context['run']:07d}"
+    if context.get("previous"):
+        shutil.copy(context["previous"], workdir / "previous.toml")
+    (workdir / "xes.toml").write_text(CALIBRATED_TOML)
+    out = workdir / "out"
+    (out / "previous").mkdir(parents=True)
+    names = [f"calibration_{label}.png", f"calibration_{label}_spectra.png"]
+    if context["find_rois"]:
+        names.append(f"rois_{label}.png")
+    for name in names:
+        (out / name).write_bytes(b"\x89PNG")
+    if context.get("previous"):
+        (out / "previous" / f"sum_{label}.png").write_bytes(b"\x89PNG")
+
+
 class FakeBackend:
     """Completes jobs immediately by writing plausible output files."""
 
@@ -269,6 +316,8 @@ class FakeBackend:
                 )
         elif job["stage"] in ("xes", "xes_reduce"):
             write_xes_outputs(workdir)
+        elif job["stage"] == "xes_calibrate":
+            write_xes_calibration(workdir)
         elif job["stage"] == "downstream":
             (workdir / "out").mkdir()
             (workdir / "out" / "dimple.log").write_text(

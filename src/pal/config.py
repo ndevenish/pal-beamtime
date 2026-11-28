@@ -23,14 +23,28 @@ from .approaches import BUILTIN_APPROACHES, BUILTIN_CURRENT
 from .crystal import check_symmetry
 from .ranges import RangeMap, RunRange, parse_run_list
 
-STAGES = ("characterise", "integrate", "reduce", "downstream", "xes", "xes_reduce")
+STAGES = (
+    "characterise",
+    "integrate",
+    "reduce",
+    "downstream",
+    "xes",
+    "xes_reduce",
+    "xes_calibrate",
+)
 # A run marked frozen is never reprocessed, like any marked run, but its last
 # finished integrate still goes into its datasets' reduce, whatever it was made
 # with: for old chips that shouldn't be redone with new approaches
 FROZEN = "frozen"
 
 Stage = Literal[
-    "characterise", "integrate", "reduce", "downstream", "xes", "xes_reduce"
+    "characterise",
+    "integrate",
+    "reduce",
+    "downstream",
+    "xes",
+    "xes_reduce",
+    "xes_calibrate",
 ]
 
 
@@ -180,6 +194,7 @@ class CondorConfig(Strict):
         "downstream": 4,
         "xes": 8,
         "xes_reduce": 16,
+        "xes_calibrate": 8,
     }
     # One value for every stage, or {stage: value}; stages left out get the default
     request_memory: str | dict[Stage, str] = DEFAULT_REQUEST_MEMORY
@@ -338,6 +353,8 @@ class XesConfig(Strict):
     # The calibrated xes.toml (from `xes find-rois` + `xes calibrate` on a
     # reference foil run) by run range. Runs no range covers aren't
     # processed; a dataset whose runs span calibrations can't be reduced.
+    # The xes_calibrate stage makes one from a run, which the XES
+    # calibration page then applies from a run onwards.
     calibration: dict[str, Path] = {}
 
     @field_validator("calibration", mode="before")

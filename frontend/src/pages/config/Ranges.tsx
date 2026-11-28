@@ -44,6 +44,13 @@ const KINDS: Record<
     placeholder: "e.g. 147.5",
     changeHint: "The usual change after moving the detector",
   },
+  xes_calibration: {
+    title: "XES calibration",
+    value: "File",
+    what: "XES calibration (xes.toml)",
+    changeHint:
+      "Usually done from the XES calibration page, which makes the calibration from a foil run",
+  },
 };
 
 function SplitForm({ page }: { page: Page }) {
@@ -231,17 +238,21 @@ export default function Ranges() {
                 Ranges are <code>N</code>, <code>N-M</code> or open-ended <code>N-</code>, and may
                 not overlap.{" "}
                 {p.rows.length
-                  ? "Every processed run must be covered: runs outside all ranges can't be confirmed."
+                  ? kind === "xes_calibration"
+                    ? "Runs outside all ranges get no XES spectra."
+                    : "Every processed run must be covered: runs outside all ranges can't be confirmed."
                   : kind === "distance"
                     ? "The table is empty, so each run uses the distance recorded in its file."
-                    : "The table is empty, so runs are processed without one."}
+                    : kind === "xes_calibration"
+                      ? "The table is empty, so no run gets XES spectra."
+                      : "The table is empty, so runs are processed without one."}
               </>
             }
           >
             {KINDS[kind].title} by run
           </PageTitle>
           {p.n_uncovered > 0 && (
-            <Alert severity="error" sx={{ mb: 2 }}>
+            <Alert severity={kind === "xes_calibration" ? "warning" : "error"} sx={{ mb: 2 }}>
               {p.n_uncovered} runs seen so far are not covered: {p.uncovered}
             </Alert>
           )}

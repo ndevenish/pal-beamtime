@@ -15,7 +15,7 @@ import { useWho } from "../who";
 import { ErrorAlert, Muted } from "./common";
 import { useNotify } from "./notify";
 
-const STAGES = ["integrate", "reduce", "downstream"];
+const STAGES = ["integrate", "reduce", "downstream", "xes", "xes_reduce"];
 const truncate = (text: string, n = 300) => (text.length > n ? `${text.slice(0, n)}…` : text);
 
 /** A unified diff, coloured. Skips the ---/+++ header lines. */
@@ -100,11 +100,13 @@ export function ImpactView({ impact }: { impact: Schemas["ImpactOut"] }) {
                   )}
                   .{" "}
                   <Muted>
-                    {stage === "integrate"
+                    {stage === "integrate" || stage === "xes"
                       ? "They go to the Stale page; nothing is resubmitted until someone asks."
                       : stage === "reduce"
                         ? "Datasets are reduced again once their runs are current."
-                        : "Redone after their reduce results."}
+                        : stage === "xes_reduce"
+                          ? "Datasets are reduced again once their runs' XES is current."
+                          : "Redone after their reduce results."}
                   </Muted>
                 </P>
                 <details style={{ marginBottom: 8 }}>

@@ -15,6 +15,7 @@ from __future__ import annotations
 import csv
 import math
 import re
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -183,3 +184,183 @@ def xes_stats(workdir: Path) -> dict[str, Any]:
             "crystals": max(m.n_rois, default=0),
         }
     return out
+
+
+# Calibrations (the xes_calibrate stage): xes.toml as `xes calibrate` leaves
+# it, an [[roi]] table per analyser crystal (y and x are [start, end) pixel
+# ranges, y slow), with a [roi.calibration] table once calibrated.
+
+CALIBRATION_FILE = "xes.toml"
+PREVIOUS_FILE = "previous.toml"
+# The diagnostic images of a calibration job, by the name the API serves
+# them under: globs relative to its workdir
+CALIBRATION_IMAGES = {
+    "rois": "out/rois_*.png",
+    "calibration": "out/calibration_*[0-9].png",
+    "spectra": "out/calibration_*_spectra.png",
+    "previous": "out/previous/sum_*.png",
+}
+
+
+@dataclass
+class CalibrationRoi:
+    name: str
+    element: str
+    emission: str  # Ka | Kb
+    y: tuple[int, int]
+    x: tuple[int, int]
+    enabled: bool
+    calibrated: bool
+    reflection: str | None = None
+    fwhm_ev: float | None = None
+    method: str | None = None
+    note: str | None = None
+
+
+def read_calibration(path: Path) -> list[CalibrationRoi]:
+    """The analyser crystals of an xes.toml. Raises ValueError if it can't
+    be read."""
+    try:
+        doc = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        raise ValueError(f"{path}: {e}") from None
+    rois = []
+    for roi in doc.get("roi", []):
+        cal = roi.get("calibration") or {}
+        rois.append(
+            CalibrationRoi(
+                name=str(roi.get("name", "")),
+                element=str(roi.get("element", "")),
+                emission=str(roi.get("emission", "")),
+                y=_pair(roi.get("y")),
+                x=_pair(roi.get("x")),
+                enabled=bool(roi.get("enabled", True)),
+                calibrated=bool(cal),
+                reflection=cal.get("reflection"),
+                fwhm_ev=roi.get("fwhm_ev"),
+                method=cal.get("method"),
+                note=roi.get("note"),
+            )
+        )
+    return rois
+
+
+def _pair(value: Any) -> tuple[int, int]:
+    if isinstance(value, list) and len(value) == 2:
+        return int(value[0]), int(value[1])
+    return 0, 0
+
+
+def _overlap(a: tuple[int, int], b: tuple[int, int], shift: int = 0) -> int:
+    return max(0, min(a[1], b[1] + shift) - max(a[0], b[0] + shift))
+
+
+def _same_line(a: CalibrationRoi, b: CalibrationRoi) -> bool:
+    return a.element == b.element and a.emission == b.emission
+
+
+# How far (rows) the crystals are searched for, as `xes process --y-search`
+ROW_SEARCH = 80
+
+
+def row_offset(
+    rois: list[CalibrationRoi], previous: list[CalibrationRoi]
+) -> int | None:
+    """How many rows the crystals moved since the previous calibration, all
+    together (the analyser images shift as one): the shift that best lines
+    the previous crystals up with these, the smallest if several do. None if
+    no shift lines any up."""
+    best, best_score = None, 0
+    for shift in sorted(range(-ROW_SEARCH, ROW_SEARCH + 1), key=abs):
+        score = sum(
+            max(
+                (_overlap(r.y, p.y, shift) for p in previous if _same_line(r, p)),
+                default=0,
+            )
+            for r in rois
+        )
+        if score > best_score:
+            best, best_score = shift, score
+    return best
+
+
+def match_previous(
+    rois: list[CalibrationRoi], previous: list[CalibrationRoi], offset: int = 0
+) -> list[CalibrationRoi | None]:
+    """For each crystal, the previous calibration's crystal it is: of the same
+    line, the one whose rows, moved by `offset` (row_offset), overlap it
+    most, each previous crystal used once."""
+    pairs = sorted(
+        (
+            (_overlap(r.y, p.y, offset), i, j)
+            for i, r in enumerate(rois)
+            for j, p in enumerate(previous)
+            if _same_line(r, p)
+        ),
+        reverse=True,
+    )
+    out: list[CalibrationRoi | None] = [None] * len(rois)
+    used: set[int] = set()
+    for overlap, i, j in pairs:
+        if overlap > 0 and out[i] is None and j not in used:
+            out[i] = previous[j]
+            used.add(j)
+    return out
+
+
+def row_shift(roi: CalibrationRoi, before: CalibrationRoi) -> float:
+    """How far a crystal moved (rows), centre to centre. Columns aren't
+    compared: calibrate trims them to the energies the crystal covers."""
+    return _centre(roi.y) - _centre(before.y)
+
+
+def _centre(r: tuple[int, int]) -> float:
+    return (r[0] + r[1]) / 2
+
+
+def lost_crystals(
+    rois: list[CalibrationRoi],
+    previous: list[CalibrationRoi],
+    matches: list[CalibrationRoi | None],
+) -> list[str]:
+    """The previous calibration's calibrated crystals this one doesn't
+    calibrate: not found again, or found but failing its fit (as when they
+    moved and weren't searched for)."""
+    good = {
+        m.name
+        for r, m in zip(rois, matches, strict=True)
+        if m is not None and r.enabled and r.calibrated
+    }
+    return [
+        p.name for p in previous if p.enabled and p.calibrated and p.name not in good
+    ]
+
+
+def calibration_images(workdir: Path) -> dict[str, Path]:
+    """The diagnostic images a calibration job wrote, by name."""
+    found = {}
+    for name, pattern in CALIBRATION_IMAGES.items():
+        matches = sorted(workdir.glob(pattern))
+        if matches:
+            found[name] = matches[0]
+    return found
+
+
+def calibration_stats(workdir: Path) -> dict[str, Any]:
+    """What pal keeps of a finished calibration: how many crystals it has,
+    and how many of each line were calibrated."""
+    version = workdir / VERSION_FILE
+    rois = read_calibration(workdir / CALIBRATION_FILE)
+    lines: dict[str, int] = {}
+    for roi in rois:
+        if roi.enabled and roi.calibrated:
+            tag = f"{roi.element}{roi.emission}"
+            lines[tag] = lines.get(tag, 0) + 1
+    return {
+        "xes_version": version.read_text(encoding="utf-8").strip()
+        if version.is_file()
+        else None,
+        "crystals": len(rois),
+        "calibrated": sum(lines.values()),
+        "lines": lines,
+    }

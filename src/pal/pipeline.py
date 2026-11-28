@@ -19,6 +19,7 @@ from typing import Any
 from .config import FROZEN, RUN_STAGES, Approach, Config, DatasetRule
 from .db import Database
 from .geometry import GeometryError, read_refined
+from .ranges import RangeMap
 
 logger = logging.getLogger(__name__)
 
@@ -975,6 +976,89 @@ def plan_xes_reduce(
     )
 
 
+# XES calibration: a calibration made from a reference foil run, on request
+
+
+XES_ELEMENT = re.compile(r"[A-Z][a-z]?")
+
+
+def previous_xes_calibration(config: Config, run: int) -> Path | None:
+    """The calibration a new one from `run` starts from (and is compared
+    with): the one covering the run, else that of the nearest range before
+    it, else that of the first range after it."""
+    covering = config.xes_calibration_for(run)
+    if covering is not None:
+        return covering
+    ranges = sorted(RangeMap(config.xes.calibration).items(), key=lambda i: i[0].start)
+    before = [path for rng, path in ranges if rng.start <= run]
+    if before:
+        return before[-1]
+    return ranges[0][1] if ranges else None
+
+
+def calibrate_options(options: dict[str, Any] | None) -> dict[str, Any]:
+    """An xes_calibrate job's options (recorded in its inputs as
+    `calibrate`), with defaults: find the crystals again or not, and the
+    foil's element for finding them."""
+    options = options or {}
+    return {
+        "find_rois": bool(options.get("find_rois", False)),
+        "element": options.get("element") or "Fe",
+    }
+
+
+def plan_xes_calibrate(
+    config: Config, db: Database, run: int, options: dict[str, Any] | None = None
+) -> Plan:
+    """An XES calibration from a run's Jungfrau file (`options`:
+    calibrate_options). Without find_rois, it recalibrates the crystals of
+    the previous calibration (previous_xes_calibration), so needs one."""
+    opts = calibrate_options(options)
+    if not XES_ELEMENT.fullmatch(opts["element"]):
+        raise Unresolvable([f"not an element symbol: {opts['element']!r}"])
+    row = db.run(run)
+    if row is None:
+        raise Unresolvable([f"run {run} has not been seen"])
+    problems: list[str] = []
+    files = jungfrau_files(config, db, run)
+    if not files:
+        problems.append("no Jungfrau file")
+    elif len(files) > 1:
+        problems.append(f"{len(files)} Jungfrau files; xes reads one")
+    elif files[0]["ready_at"] is None:
+        problems.append("Jungfrau file not ready")
+    previous = previous_xes_calibration(config, run)
+    if previous is None and not opts["find_rois"]:
+        problems.append("no previous calibration to start from: find the crystals")
+    if problems:
+        raise Unresolvable(problems)
+    approach_name, approach_def = config.approach("xes_calibrate")
+    context = {
+        "run": run,
+        "file": files[0]["path"],
+        "previous": str(previous) if previous else None,
+        "find_rois": opts["find_rois"],
+        "element": opts["element"],
+        "xes": config.xes_command(),
+        "nproc": None,
+    }
+    hash_inputs = {
+        "file": [files[0]["path"], files[0]["size"], int(files[0]["mtime"])],
+        "previous": file_identity(previous),
+        "find_rois": opts["find_rois"],
+        **({"element": opts["element"]} if opts["find_rois"] else {}),
+    }
+    return Plan(
+        "xes_calibrate",
+        run_target(run),
+        approach_name,
+        approach_def,
+        context,
+        hash_inputs,
+        inputs={"calibrate": opts},
+    )
+
+
 def plan_for_target(
     config: Config,
     db: Database,
@@ -983,11 +1067,15 @@ def plan_for_target(
     cells: bool | None = None,
     partial: bool = False,
     approach: str | None = None,
+    calibrate: dict[str, Any] | None = None,
 ) -> Plan:
     """`cells`: for characterise, see plan_characterise; `partial`: for
     reduce and xes_reduce, see plan_reduce; `approach`: for integrate and
-    xes, the approach, overriding any in the target (stage_target)."""
+    xes, the approach, overriding any in the target (stage_target);
+    `calibrate`: for xes_calibrate, its options (calibrate_options)."""
     kind, name = parse_target(target)
+    if stage == "xes_calibrate" and kind == "run":
+        return plan_xes_calibrate(config, db, int(name), calibrate)
     if stage == "characterise" and kind == "run":
         return plan_characterise(config, db, int(name), cells)
     if stage in RUN_STAGES and kind == "run":
@@ -1084,6 +1172,8 @@ def all_targets(config: Config, db: Database) -> dict[str, list[str]]:
         "downstream": downstream,
         "xes": xes,
         "xes_reduce": reduce if config.xes.enabled else [],
+        # Calibrations are made on request, and never go stale
+        "xes_calibrate": [],
     }
 
 

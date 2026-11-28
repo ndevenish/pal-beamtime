@@ -10,6 +10,7 @@ const TABS = [
   ["/config/ranges/geometry", "Geometry"],
   ["/config/ranges/mask", "Mask"],
   ["/config/ranges/distance", "Distance"],
+  ["/config/ranges/xes_calibration", "XES calibration"],
   ["/config/approaches", "Approaches"],
   ["/config/raw", "Raw YAML"],
   ["/config/history", "History"],

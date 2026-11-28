@@ -251,6 +251,51 @@ cp "{{ calibration }}" xes.toml
     -c xes.toml -o spectra
 """
 
+# xes_calibrate: a calibration (xes.toml) from a reference foil run's
+# Jungfrau file. With `find_rois`, `xes find-rois` finds the analyser
+# crystals afresh; without, the crystals of the previous calibration are used
+# as they are. Either way `xes calibrate` then fits each crystal's reference
+# lines into xes.toml, with diagnostics in out/ (rois_<label>.png from
+# find-rois; calibration_<label>.png and calibration_<label>_spectra.png). If
+# there is a previous calibration, its crystals are also drawn on this run's
+# sum (out/previous/sum_<label>.png), to show whether they have drifted.
+# `find_rois_args` and `calibrate_args`: more options for each.
+XES_CALIBRATE = r"""
+{%- if params.get("nproc") %}
+export RAYON_NUM_THREADS={{ params.nproc }}
+{%- elif nproc %}
+export RAYON_NUM_THREADS={{ nproc }}
+{%- else %}
+NPROC="${OMP_NUM_THREADS:-}"
+if [[ -z "$NPROC" && -n "${_CONDOR_JOB_AD:-}" ]]; then
+    NPROC=$(awk '$1 == "RequestCpus" {print $3}' "$_CONDOR_JOB_AD")
+fi
+if [[ -n "$NPROC" ]]; then export RAYON_NUM_THREADS="$NPROC"; fi
+{%- endif %}
+"{{ xes }}" --version > xes_version.txt
+mkdir -p out
+{%- if previous %}
+cp "{{ previous }}" previous.toml
+{%- endif %}
+{%- if find_rois %}
+"{{ xes }}" find-rois "{{ file }}" \
+{%- for arg in params.get("find_rois_args", []) %}
+    {{ arg }} \
+{%- endfor %}
+    --element {{ element }} -o xes.toml --out out
+{%- else %}
+cp previous.toml xes.toml
+{%- endif %}
+{%- if previous %}
+"{{ xes }}" sum "{{ file }}" -c previous.toml -o out/previous
+{%- endif %}
+"{{ xes }}" calibrate "{{ file }}" \
+{%- for arg in params.get("calibrate_args", []) %}
+    {{ arg }} \
+{%- endfor %}
+    -c xes.toml --out out
+"""
+
 BUILTIN_APPROACHES: dict[str, dict[str, dict]] = {
     "characterise": {
         # Images with fewer than `min_spots` strong spots are neither indexed
@@ -295,6 +340,7 @@ BUILTIN_APPROACHES: dict[str, dict[str, dict]] = {
     # `extra_args`: more `xes process` options, e.g. --y-offset 0
     "xes": {"default-v1": {"script": XES_PROCESS}},
     "xes_reduce": {"default-v1": {"script": XES_PROCESS}},
+    "xes_calibrate": {"default-v1": {"script": XES_CALIBRATE}},
 }
 
 BUILTIN_CURRENT = {
@@ -304,4 +350,5 @@ BUILTIN_CURRENT = {
     "downstream": "dimple-v1",
     "xes": "default-v1",
     "xes_reduce": "default-v1",
+    "xes_calibrate": "default-v1",
 }

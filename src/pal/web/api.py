@@ -17,6 +17,7 @@ import gzip
 import hashlib
 import json
 import re
+import shutil
 import time
 from collections.abc import Callable
 from dataclasses import asdict
@@ -93,7 +94,18 @@ from ..pipeline import (
     xes_dataset_status,
 )
 from ..ranges import RangeMap, compress_runs, expand, parse_run_list
-from ..xes import read_lines, reference_lines
+from ..xes import (
+    CALIBRATION_FILE,
+    PREVIOUS_FILE,
+    calibration_images,
+    lost_crystals,
+    match_previous,
+    read_calibration,
+    read_lines,
+    reference_lines,
+    row_offset,
+    row_shift,
+)
 
 if TYPE_CHECKING:
     from .app import Engine
@@ -104,7 +116,15 @@ DATASET_STAGE_LABELS = {
     "xes": "Jungfrau xes",
     "xes_reduce": "Jungfrau xes reduce",
 }
-JOB_STAGES = ("characterise", "integrate", "reduce", "downstream", "xes", "xes_reduce")
+JOB_STAGES = (
+    "characterise",
+    "integrate",
+    "reduce",
+    "downstream",
+    "xes",
+    "xes_reduce",
+    "xes_calibrate",
+)
 STALE_STAGES = ("integrate", "reduce", "downstream", "xes", "xes_reduce")
 # How often a streamed job log is checked for new output
 LOG_POLL_SECONDS = 1.0
@@ -285,6 +305,7 @@ class Status(Model):
     config_error: str | None
     loop_error: str | None
     now: float
+    xes: bool = Field(description="XES (the Jungfrau) is enabled")
 
 
 class Version(Model):
@@ -319,6 +340,7 @@ class XesRun(Model):
     problems: list[str] = Field(description="why it can't be processed now")
     jobs: list[Job]
     latest_done: Job | None = Field(description="the newest finished one, plotted")
+    calibrations: list[Job] = Field(description="XES calibrations made from this run")
 
 
 class XesDataset(Model):
@@ -368,6 +390,81 @@ class XesSpectra(Model):
     label: str | None
     stats: dict[str, Any]
     lines: list[XesLineOut]
+
+
+# XES calibration
+
+
+class XesCalibrationRoi(Model):
+    name: str
+    element: str
+    emission: str = Field(description="Ka or Kb")
+    y: list[int] = Field(description="rows [start, end)")
+    x: list[int] = Field(description="columns [start, end), the dispersion direction")
+    enabled: bool
+    calibrated: bool
+    reflection: str | None
+    fwhm_ev: float | None
+    method: str | None
+    note: str | None
+    previous: str | None = Field(
+        description="the previous calibration's crystal this one is, if any"
+    )
+    shift_y: float | None = Field(
+        description="rows moved since the previous one (only when found afresh)"
+    )
+
+
+class XesCalibrationRange(Model):
+    range: str
+    path: str
+    exists: bool
+    job_id: int | None = Field(description="the calibration job it was made by, if one")
+
+
+class XesCalibrationJob(Model):
+    job: Job
+    run: int
+    find_rois: bool
+    element: str
+    previous: str | None = Field(description="the calibration it started from")
+    images: list[str] = Field(description="the diagnostic images written so far")
+    rois: list[XesCalibrationRoi]
+    offset_rows: int | None = Field(
+        description="how far the crystals moved together since the previous "
+        "calibration, when found afresh"
+    )
+    lost: list[str] = Field(
+        description="crystals the previous calibration calibrated that this one doesn't"
+    )
+    applied: list[str] = Field(description="the run ranges that now use it")
+    error: str | None = None
+
+
+class XesCalibrations(Model):
+    enabled: bool
+    base_hash: str = Field(description="the config file's, for applying one")
+    jobs: list[Job]
+    table: list[XesCalibrationRange]
+    last_run: int | None
+
+
+class CalibrateBody(Model):
+    who: str = ""
+    run: int
+    find_rois: bool = False
+    element: str = "Fe"
+
+
+class CalibrateOutcome(Model):
+    job_id: int | None
+    outcome: str
+
+
+class ApplyCalibrationBody(Model):
+    base_hash: str
+    start: int
+    end: int | None = None
 
 
 class RunDetail(Model):
@@ -869,7 +966,7 @@ class DatasetsPage(Model):
     )
 
 
-RangeKind = Literal["geometry", "mask", "distance"]
+RangeKind = Literal["geometry", "mask", "distance", "xes_calibration"]
 
 
 class RangeRow(Model):
@@ -1038,6 +1135,10 @@ def _xes_run(cfg: Any, db: Database, run: int) -> XesRun | None:
         problems=problems,
         jobs=[Job.model_validate(j) for j in jobs],
         latest_done=_job(next((j for j in jobs if j["state"] == "done"), None)),
+        calibrations=[
+            Job.model_validate(j)
+            for j in db.jobs(stage="xes_calibrate", target=f"run:{run}")
+        ],
     )
 
 
@@ -1165,6 +1266,88 @@ def _ranges(text: str, db: Database) -> list[int]:
         raise _invalid(f"Runs: {e}") from e
 
 
+CalibrationImage = Literal["rois", "calibration", "spectra", "previous"]
+_CALIBRATION_COPY = re.compile(r"xes_\d+_job(?P<job>\d+)\.toml$")
+
+
+def calibration_copy(cfg: Any, job: dict) -> Path:
+    """Where an applied calibration job's xes.toml is copied to, so the
+    config doesn't point into a workdir (which a rerun moves aside)."""
+    run = int(job["target"].partition(":")[2])
+    return cfg.visit.proc_path() / "calibration" / f"xes_{run:07d}_job{job['id']}.toml"
+
+
+def _calibration_job_id(path: Path | str) -> int | None:
+    m = _CALIBRATION_COPY.search(str(path))
+    return int(m["job"]) if m else None
+
+
+def _calibration_job(cfg: Any, db: Database, job: dict) -> XesCalibrationJob:
+    workdir = Path(job["workdir"])
+    inputs = job.get("inputs") or {}
+    context = inputs.get("context") or {}
+    opts = inputs.get("calibrate") or {}
+    error = None
+    rois: list[XesCalibrationRoi] = []
+    lost: list[str] = []
+    offset: int | None = None
+    toml = workdir / CALIBRATION_FILE
+    if toml.is_file():
+        try:
+            found = read_calibration(toml)
+            prev_file = workdir / PREVIOUS_FILE
+            previous = read_calibration(prev_file) if prev_file.is_file() else []
+            # Refitted crystals are the previous ones, where they were: only
+            # crystals found afresh say anything about drift
+            if opts.get("find_rois") and previous:
+                offset = row_offset(found, previous)
+            matches = match_previous(found, previous, offset or 0)
+            for roi, before in zip(found, matches, strict=True):
+                rois.append(
+                    XesCalibrationRoi(
+                        name=roi.name,
+                        element=roi.element,
+                        emission=roi.emission,
+                        y=list(roi.y),
+                        x=list(roi.x),
+                        enabled=roi.enabled,
+                        calibrated=roi.calibrated,
+                        reflection=roi.reflection,
+                        fwhm_ev=roi.fwhm_ev,
+                        method=roi.method,
+                        note=roi.note,
+                        previous=before.name if before else None,
+                        shift_y=(
+                            row_shift(roi, before)
+                            if before and opts.get("find_rois")
+                            else None
+                        ),
+                    )
+                )
+            lost = lost_crystals(found, previous, matches)
+        except ValueError as e:
+            error = str(e)
+    copy = calibration_copy(cfg, job)
+    applied = [
+        str(rng)
+        for rng, path in RangeMap(cfg.xes.calibration).items()
+        if Path(path) == copy
+    ]
+    return XesCalibrationJob(
+        job=Job.model_validate(job),
+        run=int(job["target"].partition(":")[2]),
+        find_rois=bool(opts.get("find_rois")),
+        element=opts.get("element") or "Fe",
+        previous=context.get("previous"),
+        images=list(calibration_images(workdir)),
+        rois=rois,
+        offset_rows=offset,
+        lost=lost,
+        applied=applied,
+        error=error,
+    )
+
+
 def build_router(engine: Engine) -> APIRouter:
     api = APIRouter(prefix="/api")
 
@@ -1193,6 +1376,7 @@ def build_router(engine: Engine) -> APIRouter:
             active_jobs=engine.db.count_active(),
             last_scan=engine.last_scan,
             last_tick=engine.last_tick,
+            xes=engine.config.xes.enabled,
             config_error=engine.config_error,
             loop_error=engine.loop_error,
             now=time.time(),
@@ -1920,6 +2104,70 @@ def build_router(engine: Engine) -> APIRouter:
             raise HTTPException(404, f"No {name} for job {job_id}")
         return FileResponse(path, media_type="application/octet-stream")
 
+    # XES calibration
+
+    def _calibration(job_id: int) -> dict:
+        job = engine.db.job(job_id)
+        if job is None:
+            raise HTTPException(404, f"No job {job_id}")
+        if job["stage"] != "xes_calibrate":
+            raise _invalid(f"Job {job_id} is a {job['stage']} job, not a calibration")
+        return job
+
+    @api.get("/xes/calibrations")
+    def xes_calibrations() -> XesCalibrations:
+        """Every calibration job, newest first, and the calibration table."""
+        cfg = engine.config
+        seen = [r["run"] for r in engine.db.runs()]
+        return XesCalibrations(
+            enabled=cfg.xes.enabled,
+            base_hash=engine.editor.read()[1],
+            jobs=[Job.model_validate(j) for j in engine.db.jobs(stage="xes_calibrate")],
+            table=[
+                XesCalibrationRange(
+                    range=str(rng),
+                    path=str(path),
+                    exists=Path(path).is_file(),
+                    job_id=_calibration_job_id(path),
+                )
+                for rng, path in RangeMap(cfg.xes.calibration).items()
+            ],
+            last_run=max(seen) if seen else None,
+        )
+
+    @api.get("/xes/calibrations/{job_id}")
+    def xes_calibration(job_id: int) -> XesCalibrationJob:
+        """A calibration job: its crystals (compared with the calibration it
+        started from), its images and where it is applied."""
+        return _calibration_job(engine.config, engine.db, _calibration(job_id))
+
+    @api.get(
+        "/xes/calibrations/{job_id}/images/{name}",
+        response_class=Response,
+        responses={200: {"content": {"image/png": {}}}},
+    )
+    def xes_calibration_image(job_id: int, name: CalibrationImage) -> Response:
+        """A calibration's diagnostic image: rois (the crystals find-rois
+        found), calibration (the line fits), spectra (the calibrated
+        spectra), previous (the previous calibration's crystals on this run)."""
+        job = _calibration(job_id)
+        path = calibration_images(Path(job["workdir"])).get(name)
+        if path is None:
+            raise HTTPException(404, f"No {name} image for job {job_id}")
+        return FileResponse(path, media_type="image/png")
+
+    @api.post("/xes/calibrate")
+    def xes_calibrate(body: CalibrateBody, request: Request) -> CalibrateOutcome:
+        """Queue an XES calibration from a run (or find the one already
+        made from it with these options)."""
+        job_id, outcome = engine.scheduler.request_calibration(
+            body.run,
+            {"find_rois": body.find_rois, "element": body.element.strip()},
+            who(request, body.who),
+        )
+        engine.invalidate()
+        return CalibrateOutcome(job_id=job_id, outcome=outcome)
+
     @api.get("/jobs/{job_id}/log", response_class=PlainTextResponse)
     def job_log(job_id: int, lines: int | None = None) -> Response:
         """The whole log, or its last `lines` lines."""
@@ -2321,6 +2569,51 @@ def _config_routes(
         )
         what = f"{path} mm" if kind == "distance" else path
         return preview(edit, f"Use {what} as {kind} for runs {span}", body.base_hash)
+
+    @api.post("/xes/calibrations/{job_id}/apply/preview")
+    def xes_calibration_apply_preview(
+        job_id: int, body: ApplyCalibrationBody
+    ) -> Preview:
+        """Use a finished calibration for runs start..end (end left out: from
+        start on), cutting the ranges it overlaps. Its xes.toml is copied to
+        proc/calibration/ first (calibration_copy), since a workdir can be
+        moved aside; a copy left by a preview that isn't saved is harmless."""
+        job = engine.db.job(job_id)
+        if job is None or job["stage"] != "xes_calibrate":
+            raise HTTPException(404, f"No calibration job {job_id}")
+        if job["state"] != "done":
+            raise _invalid(f"Job {job_id} is {job['state']}, not done")
+        if body.end is not None and body.end < body.start:
+            raise _invalid("Runs: end before start")
+        source = Path(job["workdir"]) / CALIBRATION_FILE
+        if not source.is_file():
+            raise _invalid(f"Job {job_id} has no {CALIBRATION_FILE}")
+        copy = calibration_copy(engine.config, job)
+        if not copy.is_file() or copy.read_bytes() != source.read_bytes():
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, copy)
+        current = [
+            (k, str(v))
+            for k, v in range_table(engine.config, "xes_calibration").items()
+        ]
+        try:
+            edit = set_range_table(
+                "xes_calibration",
+                split_ranges(current, body.start, body.end, str(copy)),
+            )
+        except EditError as e:
+            raise _invalid(e.problems) from e
+        span = (
+            f"{body.start}-{body.end}"
+            if body.end is not None
+            else f"{body.start} onwards"
+        )
+        run = job["target"].partition(":")[2]
+        return preview(
+            edit,
+            f"Use the XES calibration from run {run} (job {job_id}) for runs {span}",
+            body.base_hash,
+        )
 
     # Approaches
 
