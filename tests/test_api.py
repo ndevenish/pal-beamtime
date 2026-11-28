@@ -338,6 +338,7 @@ def test_sample_in_use_cannot_be_deleted_or_renamed(app_client):
 def test_dataset_match_and_preview(app_client):
     client, engine = app_client
     engine.db.annotate([1, 2], {"sample": "cld", "tags": ["B"]})
+    engine.db.annotate([1, 2], {"chip": "Mumbai"})
     engine.db.confirm([1], "t")
     m = client.post(
         "/api/config/datasets/match", json={"sample": "cld", "tags": "B"}
@@ -359,6 +360,9 @@ def test_dataset_match_and_preview(app_client):
     assert preview["impact"]["added"]["reduce"] == ["dataset:cld_b2"]
     page = client.get("/api/config/datasets").json()
     assert page["known"]["tags"] == ["B"]
+    assert page["known"]["chip_info"] == [
+        {"chip": "Mumbai", "samples": ["cld"], "runs": 2}
+    ]
     delete = client.post(
         "/api/config/datasets/delete/preview",
         json={"base_hash": _base(engine), "key": "cld_a"},

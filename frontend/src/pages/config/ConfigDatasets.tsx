@@ -183,8 +183,12 @@ export function DatasetForm({
           slotProps={{ htmlInput: { list: listId("chips") } }}
         />
         <datalist id={listId("chips")}>
-          {page.known.chips.map((c) => (
-            <option key={c} value={c} />
+          {page.known.chip_info.map((c) => (
+            <option
+              key={c.chip}
+              value={c.chip}
+              label={`${c.chip} (${[...c.samples, `${c.runs} run${c.runs === 1 ? "" : "s"}`].join(", ")})`}
+            />
           ))}
         </datalist>
         <TextField
