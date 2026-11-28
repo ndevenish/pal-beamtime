@@ -174,6 +174,11 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   by a changed approach or changed metadata waits for a person on the Stale
   page (or `pal reprocess STAGE --yes`), and is submitted at most
   `backend.max_in_flight` jobs at a time.
+- **Viewing dimple results.** Once dimple has run on a dataset's `all`
+  product, the Datasets page shows a snapshot of its best unmodelled blob
+  (2mFo-DFc in blue, mFo-DFc in green/red) on the right of the dataset.
+  Click it for a Coot-like viewer (GemmiMol) in the browser: H for help,
+  the menu bottom right moves between blobs.
 - **Series repeats.** A reduce approach with `series_repeat: N` splits the data
   with `dials.split_still_data` and reduces each group as well as the whole;
   each group is a product with its own downstream jobs. Built in:

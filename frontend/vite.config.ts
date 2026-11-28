@@ -44,6 +44,13 @@ export default defineConfig({
     outDir: "../src/pal/web/dist",
     emptyOutDir: true,
     chunkSizeWarningLimit: 2000,
+    rolldownOptions: {
+      // molview.html: the structure viewer, its own page (src/molview/main.ts)
+      input: {
+        main: resolve(import.meta.dirname, "index.html"),
+        molview: resolve(import.meta.dirname, "molview.html"),
+      },
+    },
   },
   server: {
     // Only reached through `pal serve --dev`, which serves /api itself and

@@ -26,6 +26,7 @@ import {
   PageTitle,
   StateChip,
 } from "../components/common";
+import { DimplePreview } from "../components/DimplePreview";
 import { useNotify } from "../components/notify";
 import { useQueue } from "../components/useQueue";
 import { XesSpectra } from "../components/XesSpectra";
@@ -379,6 +380,13 @@ function XesSection({ d, onReduce }: { d: Dataset; onReduce: () => void }) {
   );
 }
 
+/** The product whose dimple result the card shows: `all` if it has one. */
+function dimpleProduct(d: Dataset): { label: string; jobId: number } | null {
+  const done = d.products.filter((p) => p.downstream.latest_job?.state === "done");
+  const p = done.find((p) => p.label === "all") ?? done[0];
+  return p ? { label: p.label, jobId: p.downstream.latest_job!.id } : null;
+}
+
 function DatasetCard({
   d,
   onReduce,
@@ -390,119 +398,132 @@ function DatasetCard({
   const missing = Object.entries(d.missing);
   const integrated = d.members.length - missing.length;
   const partialOf = d.latest_done?.inputs.partial_of;
+  const dimple = dimpleProduct(d);
   return (
-    <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
-      <Box sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
-        <Typography variant="h2">{d.name}</Typography>
-        {d.complete ? (
-          <StateChip state="complete" />
-        ) : d.members.length ? (
-          <StateChip state="incomplete" />
-        ) : (
-          <StateChip state="" label="no runs" />
-        )}
-        <ReduceChip d={d} />
-        <Muted>{d.reduce.detail}</Muted>
-        <StaleWaiting stage="integrate" targets={d.stale} />
-        <Box sx={{ flexGrow: 1 }} />
-        {d.complete ? (
-          d.reduce.status === "current" ? (
-            <Button
-              variant="outlined"
-              onClick={() =>
-                queue({
-                  kind: "resubmit",
-                  stage: "reduce",
-                  targets: [`dataset:${d.name}`],
-                  force: true,
-                })
-              }
-            >
-              Rerun reduce
-            </Button>
+    <Paper
+      variant="outlined"
+      sx={{ p: 2, mb: 2, display: "flex", gap: 2, alignItems: "flex-start" }}
+    >
+      <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+        <Box sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
+          <Typography variant="h2">{d.name}</Typography>
+          {d.complete ? (
+            <StateChip state="complete" />
+          ) : d.members.length ? (
+            <StateChip state="incomplete" />
           ) : (
-            <Button variant="outlined" onClick={() => onReduce("reduce")}>
-              Reduce now
-            </Button>
-          )
-        ) : (
-          integrated > 0 && (
-            <Tooltip title="Reduce the runs integrated so far. The whole dataset is still reduced once every run is.">
-              <Button variant="outlined" onClick={() => onReduce("reduce")}>
-                Reduce now ({integrated} of {d.members.length} runs)
+            <StateChip state="" label="no runs" />
+          )}
+          <ReduceChip d={d} />
+          <Muted>{d.reduce.detail}</Muted>
+          <StaleWaiting stage="integrate" targets={d.stale} />
+          <Box sx={{ flexGrow: 1 }} />
+          {d.complete ? (
+            d.reduce.status === "current" ? (
+              <Button
+                variant="outlined"
+                onClick={() =>
+                  queue({
+                    kind: "resubmit",
+                    stage: "reduce",
+                    targets: [`dataset:${d.name}`],
+                    force: true,
+                  })
+                }
+              >
+                Rerun reduce
               </Button>
-            </Tooltip>
-          )
+            ) : (
+              <Button variant="outlined" onClick={() => onReduce("reduce")}>
+                Reduce now
+              </Button>
+            )
+          ) : (
+            integrated > 0 && (
+              <Tooltip title="Reduce the runs integrated so far. The whole dataset is still reduced once every run is.">
+                <Button variant="outlined" onClick={() => onReduce("reduce")}>
+                  Reduce now ({integrated} of {d.members.length} runs)
+                </Button>
+              </Tooltip>
+            )
+          )}
+        </Box>
+        <Typography color="text.secondary" sx={{ my: 1 }}>
+          Rule:{" "}
+          {Object.entries(d.rule)
+            .map(([k, v]) => `${k} ${Array.isArray(v) ? v.join(", ") : v}`)
+            .join(" · ")}{" "}
+          · {d.members.length} runs
+          {missing.length > 0 && ` · ${missing.length} not complete`}
+        </Typography>
+        {missing.length > 0 && (
+          <details>
+            <summary>Incomplete runs</summary>
+            <Box component="ul" sx={{ mt: 0.5 }}>
+              {missing.map(([run, why]) => (
+                <li key={run}>
+                  <Link to={`/runs/${run}`}>{run}</Link>: {why}
+                </li>
+              ))}
+            </Box>
+          </details>
         )}
+        {d.latest_done && d.products.length > 0 && (
+          <>
+            <Typography variant="h3" sx={{ mt: 2, mb: 1 }}>
+              Products of job {d.latest_done.id}{" "}
+              <Muted>
+                ({d.latest_done.approach}, {fmtTime(d.latest_done.finished_at)}
+                {typeof partialOf === "number" &&
+                  `, early: ${(d.latest_done.inputs.integrate_jobs as unknown[]).length} of ${partialOf} runs`}
+                )
+              </Muted>
+            </Typography>
+            <Products d={d} jobId={d.latest_done.id} />
+          </>
+        )}
+        {d.reduce_jobs.length > 0 && (
+          <details style={{ marginTop: 12 }}>
+            <summary>Recent reduce jobs</summary>
+            <Table>
+              <TableBody>
+                {d.reduce_jobs.map((j) => {
+                  const runs = j.inputs.integrate_jobs;
+                  return (
+                    <TableRow key={j.id}>
+                      <TableCell>{j.id}</TableCell>
+                      <TableCell>
+                        <StateChip state={j.state} />
+                      </TableCell>
+                      <TableCell>{j.approach}</TableCell>
+                      <TableCell>
+                        {Array.isArray(runs) ? `${runs.length} runs` : ""}
+                        {typeof j.inputs.partial_of === "number" &&
+                          ` (early, of ${j.inputs.partial_of})`}
+                      </TableCell>
+                      <TableCell>{fmtTime(j.created_at)}</TableCell>
+                      <TableCell>
+                        <Muted>{j.message ?? ""}</Muted>
+                      </TableCell>
+                      <TableCell>
+                        <LogLink jobId={j.id} />
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </details>
+        )}
+        <XesSection d={d} onReduce={() => onReduce("xes_reduce")} />
       </Box>
-      <Typography color="text.secondary" sx={{ my: 1 }}>
-        Rule:{" "}
-        {Object.entries(d.rule)
-          .map(([k, v]) => `${k} ${Array.isArray(v) ? v.join(", ") : v}`)
-          .join(" · ")}{" "}
-        · {d.members.length} runs
-        {missing.length > 0 && ` · ${missing.length} not complete`}
-      </Typography>
-      {missing.length > 0 && (
-        <details>
-          <summary>Incomplete runs</summary>
-          <Box component="ul" sx={{ mt: 0.5 }}>
-            {missing.map(([run, why]) => (
-              <li key={run}>
-                <Link to={`/runs/${run}`}>{run}</Link>: {why}
-              </li>
-            ))}
-          </Box>
-        </details>
+      {dimple && (
+        <DimplePreview
+          key={dimple.jobId}
+          jobId={dimple.jobId}
+          title={dimple.label === "all" ? d.name : `${d.name} ${dimple.label}`}
+        />
       )}
-      {d.latest_done && d.products.length > 0 && (
-        <>
-          <Typography variant="h3" sx={{ mt: 2, mb: 1 }}>
-            Products of job {d.latest_done.id}{" "}
-            <Muted>
-              ({d.latest_done.approach}, {fmtTime(d.latest_done.finished_at)}
-              {typeof partialOf === "number" &&
-                `, early: ${(d.latest_done.inputs.integrate_jobs as unknown[]).length} of ${partialOf} runs`}
-              )
-            </Muted>
-          </Typography>
-          <Products d={d} jobId={d.latest_done.id} />
-        </>
-      )}
-      {d.reduce_jobs.length > 0 && (
-        <details style={{ marginTop: 12 }}>
-          <summary>Recent reduce jobs</summary>
-          <Table>
-            <TableBody>
-              {d.reduce_jobs.map((j) => {
-                const runs = j.inputs.integrate_jobs;
-                return (
-                  <TableRow key={j.id}>
-                    <TableCell>{j.id}</TableCell>
-                    <TableCell>
-                      <StateChip state={j.state} />
-                    </TableCell>
-                    <TableCell>{j.approach}</TableCell>
-                    <TableCell>
-                      {Array.isArray(runs) ? `${runs.length} runs` : ""}
-                      {typeof j.inputs.partial_of === "number" &&
-                        ` (early, of ${j.inputs.partial_of})`}
-                    </TableCell>
-                    <TableCell>{fmtTime(j.created_at)}</TableCell>
-                    <TableCell>
-                      <Muted>{j.message ?? ""}</Muted>
-                    </TableCell>
-                    <TableCell>
-                      <LogLink jobId={j.id} />
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </details>
-      )}
-      <XesSection d={d} onReduce={() => onReduce("xes_reduce")} />
       {dialog}
     </Paper>
   );

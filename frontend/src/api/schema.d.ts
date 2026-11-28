@@ -546,6 +546,48 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/jobs/{job_id}/dimple": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Job Dimple
+     * @description A downstream (dimple) job's blobs and which of its model and map
+     *     coefficients exist, for the structure viewer.
+     */
+    get: operations["job_dimple_api_jobs__job_id__dimple_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/jobs/{job_id}/dimple/{name}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Job Dimple File
+     * @description dimple's refined model or its map coefficients (2mFo-DFc as
+     *     FWT/PHWT, mFo-DFc as DELFWT/PHDELWT).
+     */
+    get: operations["job_dimple_file_api_jobs__job_id__dimple__name__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/jobs/{job_id}/log": {
     parameters: {
       query?: never;
@@ -1456,6 +1498,35 @@ export interface components {
       path: string;
       /** Role */
       role: string;
+    };
+    /** DimpleBlob */
+    DimpleBlob: {
+      /** Score */
+      score: number | null;
+      /**
+       * Xyz
+       * @description orthogonal coordinates, Å
+       */
+      xyz: number[];
+    };
+    /** DimpleResult */
+    DimpleResult: {
+      /**
+       * Blobs
+       * @description find-blobs' unmodelled density, best first
+       */
+      blobs: components["schemas"]["DimpleBlob"][];
+      /**
+       * Files
+       * @description the DimpleFiles that exist
+       */
+      files: ("final.pdb" | "final.mtz")[];
+      /** Job Id */
+      job_id: number;
+      /** State */
+      state: string;
+      /** Target */
+      target: string;
     };
     /** Features */
     Features: {
@@ -3394,6 +3465,69 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Job"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  job_dimple_api_jobs__job_id__dimple_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DimpleResult"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  job_dimple_file_api_jobs__job_id__dimple__name__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: number;
+        name: "final.pdb" | "final.mtz";
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/octet-stream": unknown;
         };
       };
       /** @description Validation Error */

@@ -273,7 +273,11 @@ class FakeBackend:
             (workdir / "out").mkdir()
             (workdir / "out" / "dimple.log").write_text(
                 "refmac5 ... R/Rfree 0.3000/0.3400 -> 0.2011/0.2412\n"
+                "[find-blobs]\n"
+                "blobs: [[-36.4, -49.77, -14.29], [1.0, 2.0, 3.0]]\n"
+                "scores: [58.82, 21.5]\n"
             )
+            (workdir / "out" / "final.pdb").write_text("END\n")
         (workdir / EXIT_FILE).write_text("0")
         return f"fake-{job['id']}"
 

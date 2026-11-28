@@ -72,7 +72,7 @@ from ..images import (
     read_frame,
     read_geometry,
 )
-from ..jobs import LOG_FILE, LogFollower, log_tail
+from ..jobs import LOG_FILE, LogFollower, log_tail, parse_dimple_blobs
 from ..pipeline import (
     Suggestion,
     TargetState,
@@ -462,6 +462,24 @@ class Pending(Model):
 
 # A reduce product's files the API serves, by name: where each is in the
 # product directory, and for reports, the title to rewrite
+DimpleFile = Literal["final.pdb", "final.mtz"]
+
+
+class DimpleBlob(Model):
+    xyz: list[float] = Field(description="orthogonal coordinates, Å")
+    score: float | None
+
+
+class DimpleResult(Model):
+    job_id: int
+    target: str
+    state: str
+    blobs: list[DimpleBlob] = Field(
+        description="find-blobs' unmodelled density, best first"
+    )
+    files: list[DimpleFile] = Field(description="the DimpleFiles that exist")
+
+
 ProductFile = Literal[
     "merged.mtz", "merged_full.mtz", "dials.merge.html", "dials.merge_full.html"
 ]
@@ -1863,6 +1881,44 @@ def build_router(engine: Engine) -> APIRouter:
                 for line in lines
             ],
         )
+
+    def _dimple_job(job_id: int) -> tuple[dict, Path]:
+        """A downstream job, and its dimple output directory."""
+        job = engine.db.job(job_id)
+        if job is None:
+            raise HTTPException(404, f"No job {job_id}")
+        if job["stage"] != "downstream":
+            raise _invalid(f"Job {job_id} is a {job['stage']} job, not dimple")
+        return job, Path(job["workdir"]) / "out"
+
+    @api.get("/jobs/{job_id}/dimple")
+    def job_dimple(job_id: int) -> DimpleResult:
+        """A downstream (dimple) job's blobs and which of its model and map
+        coefficients exist, for the structure viewer."""
+        job, out = _dimple_job(job_id)
+        log = out / "dimple.log"
+        text = log.read_text(errors="replace") if log.is_file() else ""
+        return DimpleResult(
+            job_id=job_id,
+            target=job["target"],
+            state=job["state"],
+            blobs=[DimpleBlob.model_validate(b) for b in parse_dimple_blobs(text)],
+            files=[f for f in ("final.pdb", "final.mtz") if (out / f).is_file()],
+        )
+
+    @api.get(
+        "/jobs/{job_id}/dimple/{name}",
+        response_class=Response,
+        responses={200: {"content": {"application/octet-stream": {}}}},
+    )
+    def job_dimple_file(job_id: int, name: DimpleFile) -> Response:
+        """dimple's refined model or its map coefficients (2mFo-DFc as
+        FWT/PHWT, mFo-DFc as DELFWT/PHDELWT)."""
+        _, out = _dimple_job(job_id)
+        path = out / name
+        if not path.is_file():
+            raise HTTPException(404, f"No {name} for job {job_id}")
+        return FileResponse(path, media_type="application/octet-stream")
 
     @api.get("/jobs/{job_id}/log", response_class=PlainTextResponse)
     def job_log(job_id: int, lines: int | None = None) -> Response:

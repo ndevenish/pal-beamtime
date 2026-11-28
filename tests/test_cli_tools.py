@@ -6,7 +6,7 @@ import pytest
 from click.testing import CliRunner
 
 from pal.cli import main
-from pal.jobs import parse_dimple_log
+from pal.jobs import parse_dimple_blobs, parse_dimple_log
 from pal.rayonix2nxs import main as rayonix2nxs
 from pal.synthetic import write_rayonix_h5
 from pal.watcher import Watcher
@@ -87,6 +87,20 @@ def test_dimple_log_parsing():
         "r_free": 0.2412,
     }
     assert parse_dimple_log("nothing here") is None
+
+
+def test_dimple_blob_parsing():
+    text = (
+        "[find-blobs]\nblobs: [[-36.4, -49.77, -14.29], [1, 2, 3]]\n"
+        "scores: [58.82]\ndensity_info: ...\n"
+    )
+    assert parse_dimple_blobs(text) == [
+        {"xyz": [-36.4, -49.77, -14.29], "score": 58.82},
+        {"xyz": [1.0, 2.0, 3.0], "score": None},
+    ]
+    assert parse_dimple_blobs("blobs: []\nscores: []\n") == []
+    assert parse_dimple_blobs("no find-blobs here") == []
+    assert parse_dimple_blobs("blobs: [[1, 2\n") == []
 
 
 def test_cli_flow(factory, tmp_path):

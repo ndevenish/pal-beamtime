@@ -150,6 +150,17 @@ def test_full_cycle(app_client):
     assert downstream["status"] == "current"
     assert downstream["latest_job"]["stats"]["r_free"] == pytest.approx(0.2412)
 
+    dimple_id = downstream["latest_job"]["id"]
+    dimple = client.get(f"/api/jobs/{dimple_id}/dimple").json()
+    assert dimple["blobs"][0] == {"xyz": [-36.4, -49.77, -14.29], "score": 58.82}
+    assert dimple["files"] == ["final.pdb"]
+    pdb = client.get(f"/api/jobs/{dimple_id}/dimple/final.pdb")
+    assert pdb.status_code == 200 and pdb.text == "END\n"
+    assert client.get(f"/api/jobs/{dimple_id}/dimple/final.mtz").status_code == 404
+    assert client.get(f"/api/jobs/{dimple_id}/dimple/ini.pdb").status_code == 422
+    reduce_id = cld_a["latest_done"]["id"]
+    assert client.get(f"/api/jobs/{reduce_id}/dimple").status_code == 400
+
     jobs = client.get("/api/jobs").json()
     assert {j["stage"] for j in jobs} >= {"integrate", "reduce"}
     assert client.get("/api/jobs?state=active").json() == []

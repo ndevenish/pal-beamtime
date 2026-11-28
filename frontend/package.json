@@ -19,6 +19,7 @@
     "@mui/material": "^9.6.0",
     "@tanstack/react-query": "^5.108.4",
     "diffrant": "file:lib/diffrant",
+    "gemmimol": "^0.8.8",
     "openapi-fetch": "^0.17.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

@@ -553,6 +553,38 @@ def parse_dimple_log(text: str) -> dict | None:
     return {"r_work": float(r_work), "r_free": float(r_free)}
 
 
+# dimple.log's [find-blobs] section: `blobs: [[x, y, z], ...]` and
+# `scores: [s, ...]`, best first
+_DIMPLE_BLOBS = re.compile(r"^blobs:\s*(\[.*\])\s*$", re.M)
+_DIMPLE_SCORES = re.compile(r"^scores:\s*(\[.*\])\s*$", re.M)
+
+
+def parse_dimple_blobs(text: str) -> list[dict]:
+    """The unmodelled blobs dimple's find-blobs reported, best first, as
+    {"xyz": [x, y, z], "score": s}; empty if it found none or didn't run."""
+    blobs = _DIMPLE_BLOBS.search(text)
+    if blobs is None:
+        return []
+    try:
+        xyzs = json.loads(blobs.group(1))
+        scores_match = _DIMPLE_SCORES.search(text)
+        scores = json.loads(scores_match.group(1)) if scores_match else []
+    except ValueError:
+        return []
+    out = []
+    for i, xyz in enumerate(xyzs):
+        if not (isinstance(xyz, list) and len(xyz) == 3):
+            continue
+        score = scores[i] if i < len(scores) else None
+        out.append(
+            {
+                "xyz": [float(v) for v in xyz],
+                "score": float(score) if isinstance(score, (int, float)) else None,
+            }
+        )
+    return out
+
+
 CELLS_SCHEMA = "https://github.com/ndevenish/quickening/schemas/quicken-screen-cells.v1.schema.json"
 
 
