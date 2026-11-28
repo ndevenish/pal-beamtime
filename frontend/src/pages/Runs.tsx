@@ -198,14 +198,15 @@ const markedBad = (row: DisplayRow) =>
   (row.kind === "run" ? [row.run] : row.runs).every((r) => r.bad && (r.mark ?? "bad") === "bad");
 const BAD_ROW_COLUMNS = ["run", "ready_at", "notes"];
 // Half height (no vertical padding, a smaller checkbox and chip), greyed
-// out, and no highlight under the mouse
+// out on a grey background, which the mouse doesn't change
 const BAD_ROW_SX = {
+  bgcolor: "action.hover",
   "& > td": { py: 0, lineHeight: 1.3, color: "text.disabled" },
   "& a": { color: "text.disabled" },
   "& .MuiCheckbox-root": { p: 0 },
   "& .MuiChip-root": { height: 18, color: "text.disabled", borderColor: "divider" },
   "& .MuiSvgIcon-root": { fontSize: 18 },
-  "&.MuiTableRow-hover:hover": { bgcolor: "transparent" },
+  "&.MuiTableRow-hover:hover": { bgcolor: "action.hover" },
 };
 
 /** The Runs table's columns; `toggle` folds or unfolds a block. */
