@@ -717,10 +717,38 @@ class Scheduler:
             plan = plan_for_target(self.config, self.db, stage, target, partial=True)
         except Unresolvable as e:
             return {target: f"not queued: {e}"}
+        if stage == "xes_reduce":
+            # One XES reduce at a time: the new one replaces those over fewer runs
+            blocker, replaced = xes_reduce_now(self.db, plan)
+            if blocker:
+                return {target: blocker}
+            for job in replaced:
+                self.cancel(
+                    job["id"], f"{who or 'user'} (XES reduce now over more runs)"
+                )
         return {target: self._queue(plan, who, (*ACTIVE_STATES, "done"))}
 
 
 CANCELLED_BY = "cancelled by "
+
+
+def xes_reduce_now(db: Database, plan: Plan) -> tuple[str | None, list[dict]]:
+    """For an xes_reduce plan made for "reduce now": why queuing it would do
+    nothing (a job with these inputs is active or done, or an active one sums
+    at least as many runs), else None and the active jobs over fewer runs
+    that it replaces."""
+    existing = db.job_for_hash(plan.stage, plan.target, plan.input_hash)
+    if existing and existing["state"] in (*ACTIVE_STATES, "done"):
+        return f"already {existing['state']} (job {existing['id']})", []
+    n = len(plan.inputs["xes_jobs"])
+    active = db.jobs(stage=plan.stage, target=plan.target, states=ACTIVE_STATES)
+    for job in active:
+        runs = len((job.get("inputs") or {}).get("xes_jobs") or [])
+        if runs >= n:
+            return f"job {job['id']} ({job['state']}) already sums {runs} runs", []
+    return None, active
+
+
 # Context keys naming a program a job runs that may be in a build tree
 PINNED_PROGRAMS = ("quicken", "xes")
 

@@ -2915,6 +2915,11 @@ export interface components {
         [key: string]: string;
       };
       /**
+       * Reduce Now Blocked
+       * @description while incomplete, why XES reduce now would do nothing (null: it would queue a reduce over the runs with spectra so far, cancelling active ones over fewer)
+       */
+      reduce_now_blocked: string | null;
+      /**
        * Stale
        * @description handles of the missing runs' results that are stale: they wait for a person to reprocess them (POST /api/reprocess)
        */

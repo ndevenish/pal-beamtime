@@ -270,7 +270,8 @@ function Pills({ d }: { d: Dataset }) {
   return <Box sx={{ display: "flex", gap: 0.5, flexWrap: "wrap" }}>{pills}</Box>;
 }
 
-type Action = { label: string; run: () => void; tip?: string; needed: boolean };
+// `blocked`: why the action would do nothing, shown on a disabled button
+type Action = { label: string; run: () => void; tip?: string; needed: boolean; blocked?: string };
 
 /** The card's buttons: what the dataset needs first, the rest in a menu. */
 function Actions({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => void }) {
@@ -325,7 +326,8 @@ function Actions({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => void
       actions.push({
         label: `XES reduce now (${withSpectra} of ${n})`,
         needed: false,
-        tip: "Sum the runs with spectra so far. The whole dataset is still reduced once every run has them.",
+        tip: "Sum the runs with spectra so far, replacing an active XES reduce over fewer. The whole dataset is still reduced once every run has them.",
+        blocked: x.reduce_now_blocked ?? undefined,
         run: () => onReduce("xes_reduce"),
       });
     if (x.stale.length)
@@ -347,14 +349,17 @@ function Actions({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => void
             key={a.label}
             size="small"
             variant={a.needed ? "contained" : "outlined"}
+            disabled={!!a.blocked}
             onClick={a.run}
           >
             {a.label}
           </Button>
         );
-        return a.tip ? (
-          <Tooltip key={a.label} title={a.tip}>
-            {button}
+        const tip = a.blocked ? `Nothing to do: ${a.blocked}` : a.tip;
+        return tip ? (
+          <Tooltip key={a.label} title={tip}>
+            {/* A span, so a disabled button still shows why */}
+            <span>{button}</span>
           </Tooltip>
         ) : (
           button
@@ -373,6 +378,7 @@ function Actions({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => void
             {rest.map((a) => (
               <MenuItem
                 key={a.label}
+                disabled={!!a.blocked}
                 onClick={() => {
                   setMenu(null);
                   a.run();

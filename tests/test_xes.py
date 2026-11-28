@@ -16,6 +16,7 @@ from pal.pipeline import (
 )
 from pal.scheduler import Scheduler
 from pal.watcher import Watcher
+from pal.web.api import _xes_dataset
 from pal.web.app import create_app
 from pal.xes import read_frames, read_lines, reference_lines
 
@@ -210,6 +211,59 @@ def test_early_xes_reduce(factory, db, clock):
     run_until_idle(scheduler)
     full = db.jobs(stage="xes_reduce")[0]
     assert full["state"] == "done" and full["inputs"]["context"]["members"] == [1, 2]
+
+
+def blocked_now(config, db) -> str | None:
+    """Why XES reduce now on cld_a would do nothing, as the API says."""
+    x = _xes_dataset(config, db, "cld_a")
+    assert x is not None
+    return x.reduce_now_blocked
+
+
+def test_xes_reduce_now_replaces_one_over_fewer_runs(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1, 2, 3])
+    run_until_idle(scheduler)
+    sums = {}
+    for run in (2, 3):
+        old = next(j for j in db.jobs(stage="xes") if j["target"] == f"run:{run}")
+        path = Path(old["workdir"]) / "spectra" / f"run_{run:07d}_sum.h5"
+        sums[run] = (path, path.read_bytes())
+        path.unlink()
+    db.annotate([1, 2, 3], {"sample": "cld", "tags": ["A"]})
+    db.confirm([1, 2, 3], "test")
+    run_until_idle(scheduler)
+    assert blocked_now(config, db) is None
+
+    out = scheduler.reduce_now("cld_a", "alice", "xes_reduce")
+    assert "queued" in out["dataset:cld_a"]
+    (first,) = db.jobs(stage="xes_reduce")
+    # Again over the same runs: nothing to do
+    blocked = blocked_now(config, db)
+    assert blocked == f"already queued (job {first['id']})"
+    assert scheduler.reduce_now("cld_a", "alice", "xes_reduce") == {
+        "dataset:cld_a": blocked
+    }
+
+    # Run 2's spectra arrive: the new reduce replaces the one over fewer runs
+    path, data = sums[2]
+    path.write_bytes(data)
+    assert blocked_now(config, db) is None
+    assert (
+        "queued"
+        in scheduler.reduce_now("cld_a", "alice", "xes_reduce")["dataset:cld_a"]
+    )
+    second, first = db.jobs(stage="xes_reduce")
+    assert first["state"] == "cancelled" and "alice" in first["message"]
+    assert second["state"] == "queued"
+    assert second["inputs"]["context"]["members"] == [1, 2]
+
+    # An active one over at least as many runs: nothing to do
+    path.unlink()
+    blocked = blocked_now(config, db)
+    assert blocked == f"job {second['id']} (queued) already sums 2 runs"
+    assert scheduler.reduce_now("cld_a", "alice", "xes_reduce") == {
+        "dataset:cld_a": blocked
+    }
 
 
 def test_dataset_spanning_calibrations_is_refused(factory, db, clock):

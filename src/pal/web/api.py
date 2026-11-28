@@ -90,6 +90,7 @@ from ..pipeline import (
     plan_for_target,
     plan_integrate,
     plan_xes,
+    plan_xes_reduce,
     product_target,
     run_approaches,
     stage_target,
@@ -99,6 +100,7 @@ from ..pipeline import (
 )
 from ..ranges import RangeMap, compress_runs, expand, parse_run_list
 from ..rename import check_rename, rename_dataset
+from ..scheduler import xes_reduce_now
 from ..xes import (
     CALIBRATION_FILE,
     PREVIOUS_FILE,
@@ -366,6 +368,11 @@ class XesDataset(Model):
     )
     jobs: list[Job]
     latest_done: Job | None
+    reduce_now_blocked: str | None = Field(
+        description="while incomplete, why XES reduce now would do nothing "
+        "(null: it would queue a reduce over the runs with spectra so far, "
+        "cancelling active ones over fewer)"
+    )
 
 
 class SpectrumOut(Model):
@@ -1247,6 +1254,14 @@ def _xes_dataset(cfg: Any, db: Database, name: str) -> XesDataset | None:
     if not cfg.datasets[name].uses("xes_reduce"):
         return None
     status = xes_dataset_status(cfg, db, name)
+    blocked = None
+    if not status.complete:
+        try:
+            blocked, _ = xes_reduce_now(
+                db, plan_xes_reduce(cfg, db, name, partial=True)
+            )
+        except Unresolvable as e:
+            blocked = str(e)
     return XesDataset(
         state=_state(target_state(cfg, db, "xes_reduce", target)),
         members=status.members,
@@ -1255,6 +1270,7 @@ def _xes_dataset(cfg: Any, db: Database, name: str) -> XesDataset | None:
         stale=status.stale,
         jobs=[Job.model_validate(j) for j in jobs[:5]],
         latest_done=_job(next((j for j in jobs if j["state"] == "done"), None)),
+        reduce_now_blocked=blocked,
     )
 
 

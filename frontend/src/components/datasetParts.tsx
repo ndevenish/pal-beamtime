@@ -315,10 +315,19 @@ export function XesSection({ d, onReduce }: { d: Dataset; onReduce: () => void }
               </Button>
             )
           : withSpectra > 0 && (
-              <Tooltip title="Sum the runs with spectra so far. The whole dataset is still reduced once every run has them.">
-                <Button variant="outlined" onClick={onReduce}>
-                  XES reduce now ({withSpectra} of {x.members.length} runs)
-                </Button>
+              <Tooltip
+                title={
+                  x.reduce_now_blocked
+                    ? `Nothing to do: ${x.reduce_now_blocked}`
+                    : "Sum the runs with spectra so far, replacing an active XES reduce over fewer. The whole dataset is still reduced once every run has them."
+                }
+              >
+                {/* A span, so a disabled button still shows why */}
+                <span>
+                  <Button variant="outlined" disabled={!!x.reduce_now_blocked} onClick={onReduce}>
+                    XES reduce now ({withSpectra} of {x.members.length} runs)
+                  </Button>
+                </span>
               </Tooltip>
             )}
       </Box>
