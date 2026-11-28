@@ -6,9 +6,9 @@ Automatic rules (anything else needs a person):
     gets a cell decision, which only suggests a sample; a person still
     confirms. A sample assigned meanwhile doesn't change the job.
   - integrate: a confirmed, ready run that has never had a job, with each
-    approach it is needed with (pipeline.integrate_approaches: the current
-    one, or those its datasets are pinned to). A run that has had a job
-    and is now needed with another approach waits for a person.
+    approach it is needed with (pipeline.run_approaches: the current one,
+    or those its datasets are pinned to). A run that has had a job and is
+    now needed with another approach waits for a person. xes likewise.
   - reduce: a dataset whose member runs are all complete, unless the reduce
     approach changed since its last job.
   - downstream: a current reduce product, unless the downstream approach
@@ -39,7 +39,7 @@ from typing import Literal, Protocol
 
 from . import nexus
 from .binaries import CopyFailed, NotReady, Pinner
-from .config import Config
+from .config import RUN_STAGES, Config
 from .db import ACTIVE_STATES, Database, read_started
 from .fold import fold_groups
 from .jobs import (
@@ -56,8 +56,6 @@ from .pipeline import (
     Unresolvable,
     current_products,
     dataset_target,
-    integrate_approaches,
-    integrate_target,
     nexus_target,
     plan_characterise,
     plan_downstream,
@@ -66,7 +64,9 @@ from .pipeline import (
     plan_reduce,
     plan_xes,
     plan_xes_reduce,
+    run_approaches,
     run_target,
+    stage_target,
     target_state,
 )
 
@@ -238,7 +238,7 @@ class Scheduler:
             target = run_target(row["run"])
             if self._has_jobs("integrate", target):
                 continue
-            for approach in integrate_approaches(self.config, row):
+            for approach in run_approaches(self.config, row, "integrate"):
                 try:
                     plan = plan_integrate(self.config, self.db, row["run"], approach)
                 except Unresolvable as e:
@@ -269,13 +269,14 @@ class Scheduler:
         for row in self.db.runs():
             if row["bad"] or self._has_jobs("xes", run_target(row["run"])):
                 continue
-            try:
-                plan = plan_xes(self.config, self.db, row["run"])
-            except Unresolvable as e:
-                logger.debug("Run %s: no xes yet: %s", row["run"], e)
-                continue
-            create_job(self.config, self.db, plan, requested_by="auto")
-            created += 1
+            for approach in run_approaches(self.config, row, "xes"):
+                try:
+                    plan = plan_xes(self.config, self.db, row["run"], approach)
+                except Unresolvable as e:
+                    logger.debug("Run %s: no xes yet: %s", row["run"], e)
+                    break
+                create_job(self.config, self.db, plan, requested_by="auto")
+                created += 1
         for name in self.config.datasets:
             try:
                 plan = plan_xes_reduce(self.config, self.db, name)
@@ -364,7 +365,7 @@ class Scheduler:
                     job["target"],
                     cells=(job.get("inputs") or {}).get("cells"),
                     partial="partial_of" in (job.get("inputs") or {}),
-                    approach=job["approach"] if job["stage"] == "integrate" else None,
+                    approach=job["approach"] if job["stage"] in RUN_STAGES else None,
                 )
             except Unresolvable as e:
                 self.db.update_job(
@@ -629,8 +630,8 @@ class Scheduler:
                 finished_at=time.time(),
             )
         target = (
-            integrate_target(self.config, _target_run(job), job["approach"])
-            if job["stage"] == "integrate"
+            stage_target(self.config, job["stage"], _target_run(job), job["approach"])
+            if job["stage"] in RUN_STAGES
             else job["target"]
         )
         result = self.request(job["stage"], [target], who)[target]

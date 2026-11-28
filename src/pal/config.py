@@ -400,16 +400,56 @@ class StageApproaches(Strict):
     available: dict[str, Approach] = {}
 
 
+# Stages a dataset can pin an approach for: per run (a run is processed with
+# the approach of every dataset it belongs to) and per dataset
+DATASET_STAGES = ("integrate", "reduce", "xes", "xes_reduce")
+RUN_STAGES = ("integrate", "xes")
+# Keys from before `approaches`, still read: (key, stage)
+LEGACY_APPROACH_KEYS = (("approach", "reduce"), ("integrate_approach", "integrate"))
+
+
 class DatasetRule(Strict):
     sample: str | None = None
     chips: list[str] | None = None
     runs: str | None = None
     tags: list[str] | None = None
-    # Override the current reduce approach for this dataset
-    approach: str | None = None
-    # The integrate approach its runs' results come from; the current one if
-    # unset. Its runs are then integrated with it as well as any other.
-    integrate_approach: str | None = None
+    # The approach of each stage this dataset uses, by stage (DATASET_STAGES);
+    # a stage left out follows its current approach
+    approaches: dict[str, str] = {}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _legacy_keys(cls, data: Any) -> Any:
+        """`approach` (reduce) and `integrate_approach` go into `approaches`."""
+        if not isinstance(data, dict) or not any(
+            key in data for key, _ in LEGACY_APPROACH_KEYS
+        ):
+            return data
+        data = dict(data)
+        approaches = dict(data.get("approaches") or {})
+        for key, stage in LEGACY_APPROACH_KEYS:
+            value = data.pop(key, None)
+            if value is None:
+                continue
+            if approaches.get(stage, value) != value:
+                raise ValueError(
+                    f"{key}: {value} disagrees with approaches.{stage}: "
+                    f"{approaches[stage]}"
+                )
+            approaches[stage] = value
+        data["approaches"] = approaches
+        return data
+
+    @field_validator("approaches")
+    @classmethod
+    def _known_stages(cls, value: dict[str, str]) -> dict[str, str]:
+        unknown = set(value) - set(DATASET_STAGES)
+        if unknown:
+            raise ValueError(
+                f"approaches can only be set for {', '.join(DATASET_STAGES)}, "
+                f"not {', '.join(sorted(unknown))}"
+            )
+        return value
 
     @field_validator("runs")
     @classmethod
@@ -515,18 +555,11 @@ class Config(Strict):
                 raise ValueError(
                     f"Dataset {name!r} names unknown sample {rule.sample!r}"
                 )
-            if rule.approach and rule.approach not in merged["reduce"].available:
-                raise ValueError(
-                    f"Dataset {name!r} names unknown reduce approach {rule.approach!r}"
-                )
-            if (
-                rule.integrate_approach
-                and rule.integrate_approach not in merged["integrate"].available
-            ):
-                raise ValueError(
-                    f"Dataset {name!r} names unknown integrate approach "
-                    f"{rule.integrate_approach!r}"
-                )
+            for stage, approach in rule.approaches.items():
+                if approach not in merged[stage].available:
+                    raise ValueError(
+                        f"Dataset {name!r} names unknown {stage} approach {approach!r}"
+                    )
         for key in self.characterise.samples or []:
             if key not in self.samples:
                 raise ValueError(f"characterise.samples names unknown sample {key!r}")

@@ -1068,6 +1068,15 @@ export interface components {
       series_repeat: number | null;
       usage: components["schemas"]["ApproachUsage"];
     };
+    /**
+     * ApproachState
+     * @description A run's processing with one of the approaches it is needed with.
+     */
+    ApproachState: {
+      /** Approach */
+      approach: string;
+      state: components["schemas"]["TargetStateOut"];
+    };
     /** ApproachSummary */
     ApproachSummary: {
       /** Current */
@@ -1330,10 +1339,13 @@ export interface components {
     /** DatasetBody */
     DatasetBody: {
       /**
-       * Approach
-       * @default
+       * Approaches
+       * @description by stage; a stage left out (or empty) follows its current approach
+       * @default {}
        */
-      approach?: string;
+      approaches?: {
+        [key: string]: string;
+      };
       /** Base Hash */
       base_hash: string;
       /**
@@ -1341,11 +1353,6 @@ export interface components {
        * @default
        */
       chips?: string;
-      /**
-       * Integrate Approach
-       * @default
-       */
-      integrate_approach?: string;
       /** Name */
       name: string;
       /** Original */
@@ -1405,17 +1412,14 @@ export interface components {
     DatasetsPage: {
       /** Base Hash */
       base_hash: string;
-      /** Current Integrate */
-      current_integrate: string;
-      /** Current Reduce */
-      current_reduce: string;
-      /** Integrate Approaches */
-      integrate_approaches: string[];
       known: components["schemas"]["KnownValues"];
-      /** Reduce Approaches */
-      reduce_approaches: string[];
       /** Rows */
       rows: components["schemas"]["DatasetRow"][];
+      /**
+       * Stages
+       * @description the stages a dataset can choose an approach for: XES ones only while xes is enabled
+       */
+      stages: components["schemas"]["StageChoice"][];
     };
     /** DeleteApproachBody */
     DeleteApproachBody: {
@@ -1599,7 +1603,7 @@ export interface components {
     /**
      * Integration
      * @description One of the integrate approaches a run is needed with
-     *     (pipeline.integrate_approaches).
+     *     (pipeline.run_approaches).
      */
     Integration: {
       /** Approach */
@@ -1617,12 +1621,6 @@ export interface components {
        * @description its handle, `run:N` or `run:N@APPROACH`
        */
       target: string;
-    };
-    /** IntegrationState */
-    IntegrationState: {
-      /** Approach */
-      approach: string;
-      state: components["schemas"]["TargetStateOut"];
     };
     /** Job */
     Job: {
@@ -1952,20 +1950,18 @@ export interface components {
     /** RuleFields */
     RuleFields: {
       /**
-       * Approach
-       * @default
+       * Approaches
+       * @description by stage; a stage left out (or empty) follows its current approach
+       * @default {}
        */
-      approach?: string;
+      approaches?: {
+        [key: string]: string;
+      };
       /**
        * Chips
        * @default
        */
       chips?: string;
-      /**
-       * Integrate Approach
-       * @default
-       */
-      integrate_approach?: string;
       /**
        * Runs
        * @default
@@ -2043,7 +2039,7 @@ export interface components {
        * Integrations
        * @description each integrate approach the run is needed with
        */
-      integrations: components["schemas"]["IntegrationState"][];
+      integrations: components["schemas"]["ApproachState"][];
       /** Jobs */
       jobs: components["schemas"]["Job"][];
       /** Log */
@@ -2277,6 +2273,17 @@ export interface components {
       /** Stage */
       stage: string;
     };
+    /** StageChoice */
+    StageChoice: {
+      /** Available */
+      available: string[];
+      /** Current */
+      current: string;
+      /** Label */
+      label: string;
+      /** Stage */
+      stage: string;
+    };
     /** Stale */
     Stale: {
       /** Approaches */
@@ -2458,6 +2465,11 @@ export interface components {
      * @description A run's XES processing (its Jungfrau file).
      */
     XesRun: {
+      /**
+       * Approaches
+       * @description each xes approach the run is needed with
+       */
+      approaches: components["schemas"]["ApproachState"][];
       /** Jobs */
       jobs: components["schemas"]["Job"][];
       /** @description the newest finished one, plotted */
@@ -2467,6 +2479,7 @@ export interface components {
        * @description why it can't be processed now
        */
       problems: string[];
+      /** @description its processing with the first of `approaches`' approaches */
       state: components["schemas"]["TargetStateOut"];
     };
     /** XesSpectra */

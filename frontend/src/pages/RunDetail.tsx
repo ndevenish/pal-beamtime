@@ -190,24 +190,45 @@ export default function RunDetail() {
                 <Box
                   sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap", mb: 1 }}
                 >
-                  <StateChip state={d.xes.state.status} label={`xes: ${d.xes.state.status}`} />
-                  <Muted>{d.xes.problems.join("; ") || d.xes.state.detail}</Muted>
-                  {d.xes.problems.length === 0 && (
-                    <Button
-                      variant="outlined"
-                      onClick={() =>
-                        queue({
-                          kind: "resubmit",
-                          stage: "xes",
-                          targets: [target],
-                          force: d.xes!.state.status === "current",
-                        })
-                      }
-                    >
-                      {d.xes.state.status === "current" ? "Rerun XES" : "Queue XES"}
-                    </Button>
-                  )}
+                  {d.xes.problems.length > 0 && <Muted>{d.xes.problems.join("; ")}</Muted>}
                 </Box>
+                {d.xes.approaches.map((a) => {
+                  const several = d.xes!.approaches.length > 1;
+                  return (
+                    <Box
+                      key={a.approach}
+                      sx={{
+                        display: "flex",
+                        gap: 1,
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        mb: 1,
+                      }}
+                    >
+                      <StateChip
+                        state={a.state.status}
+                        label={`xes${several ? ` ${a.approach}` : ""}: ${a.state.status}`}
+                      />
+                      <Muted>{a.state.detail}</Muted>
+                      {d.xes!.problems.length === 0 && (
+                        <Button
+                          variant="outlined"
+                          onClick={() =>
+                            queue({
+                              kind: "resubmit",
+                              stage: "xes",
+                              targets: [a.state.target],
+                              force: a.state.status === "current",
+                            })
+                          }
+                        >
+                          {a.state.status === "current" ? "Rerun XES" : "Queue XES"}
+                          {several && ` (${a.approach})`}
+                        </Button>
+                      )}
+                    </Box>
+                  );
+                })}
                 {d.xes.latest_done ? (
                   <Paper variant="outlined" sx={{ p: 2, mb: 1 }}>
                     <XesSpectra jobId={d.xes.latest_done.id} />

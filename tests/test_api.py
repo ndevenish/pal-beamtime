@@ -855,8 +855,10 @@ def test_api_shows_each_integration_and_pins(app_client, factory):
         engine.scheduler.tick()
 
     page = client.get("/api/config/datasets").json()
-    assert page["current_integrate"] == "default-v1"
-    assert "default-v1" in page["integrate_approaches"]
+    stages = {c["stage"]: c for c in page["stages"]}
+    assert list(stages) == ["integrate", "reduce"]  # xes isn't enabled
+    assert stages["integrate"]["current"] == "default-v1"
+    assert "default-v1" in stages["integrate"]["available"]
     commit = lambda p: client.post(  # noqa: E731
         "/api/config/commit",
         json={"new_text": p["new_text"], "base_hash": p["base_hash"]},
@@ -879,10 +881,10 @@ def test_api_shows_each_integration_and_pins(app_client, factory):
             "name": "trial",
             "sample": "cld",
             "runs": "1",
-            "integrate_approach": "v2",
+            "approaches": {"integrate": "v2", "reduce": ""},
         },
     ).json()
-    assert "integrate_approach: v2" in p["new_text"]
+    assert "approaches: {integrate: v2}" in p["new_text"]
     assert [c["target"] for c in p["impact"]["rerun"]["integrate"]] == ["run:1@v2"]
     assert commit(p).status_code == 200
     engine.step()  # reloads the config

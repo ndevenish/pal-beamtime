@@ -38,7 +38,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .. import auto_annotate
 from ..approaches import BUILTIN_APPROACHES
-from ..config import FROZEN, STAGES, DatasetRule
+from ..config import FROZEN, RUN_STAGES, STAGES, DatasetRule
 from ..config_edit import (
     ConflictError,
     Edit,
@@ -79,8 +79,6 @@ from ..pipeline import (
     Unresolvable,
     dataset_status,
     dataset_target,
-    integrate_approaches,
-    integrate_target,
     jungfrau_files,
     path_name,
     plan_characterise,
@@ -88,6 +86,8 @@ from ..pipeline import (
     plan_integrate,
     plan_xes,
     product_target,
+    run_approaches,
+    stage_target,
     suggest_sample,
     target_state,
     xes_dataset_status,
@@ -98,6 +98,12 @@ from ..xes import read_lines, reference_lines
 if TYPE_CHECKING:
     from .app import Engine
 
+DATASET_STAGE_LABELS = {
+    "integrate": "Rayonix integrate",
+    "reduce": "Rayonix reduce",
+    "xes": "Jungfrau xes",
+    "xes_reduce": "Jungfrau xes reduce",
+}
 JOB_STAGES = ("characterise", "integrate", "reduce", "downstream", "xes", "xes_reduce")
 STALE_STAGES = ("integrate", "reduce", "downstream", "xes", "xes_reduce")
 # How often a streamed job log is checked for new output
@@ -178,7 +184,7 @@ IntegrationStatus = Literal["done", "stale", "none", "active", "failed", "cancel
 
 class Integration(Model):
     """One of the integrate approaches a run is needed with
-    (pipeline.integrate_approaches)."""
+    (pipeline.run_approaches)."""
 
     approach: str
     target: str = Field(description="its handle, `run:N` or `run:N@APPROACH`")
@@ -290,10 +296,22 @@ class Version(Model):
     now: float
 
 
+class ApproachState(Model):
+    """A run's processing with one of the approaches it is needed with."""
+
+    approach: str
+    state: TargetStateOut
+
+
 class XesRun(Model):
     """A run's XES processing (its Jungfrau file)."""
 
-    state: TargetStateOut
+    state: TargetStateOut = Field(
+        description="its processing with the first of `approaches`' approaches"
+    )
+    approaches: list[ApproachState] = Field(
+        description="each xes approach the run is needed with"
+    )
     problems: list[str] = Field(description="why it can't be processed now")
     jobs: list[Job]
     latest_done: Job | None = Field(description="the newest finished one, plotted")
@@ -344,17 +362,12 @@ class XesSpectra(Model):
     lines: list[XesLineOut]
 
 
-class IntegrationState(Model):
-    approach: str
-    state: TargetStateOut
-
-
 class RunDetail(Model):
     run: Run
     integrate: TargetStateOut = Field(
         description="its integration with the first of `integrations`' approaches"
     )
-    integrations: list[IntegrationState] = Field(
+    integrations: list[ApproachState] = Field(
         description="each integrate approach the run is needed with"
     )
     plan: PlanSummary | None
@@ -774,8 +787,10 @@ class RuleFields(Model):
     chips: str = ""
     runs: str = ""
     tags: str = ""
-    approach: str = ""
-    integrate_approach: str = ""
+    approaches: dict[str, str] = Field(
+        default={},
+        description="by stage; a stage left out (or empty) follows its current approach",
+    )
 
 
 class DatasetBody(RuleFields):
@@ -808,14 +823,20 @@ class KnownValues(Model):
     tags: list[str]
 
 
+class StageChoice(Model):
+    stage: str
+    label: str
+    current: str
+    available: list[str]
+
+
 class DatasetsPage(Model):
     base_hash: str
     rows: list[DatasetRow]
     known: KnownValues
-    reduce_approaches: list[str]
-    current_reduce: str
-    integrate_approaches: list[str]
-    current_integrate: str
+    stages: list[StageChoice] = Field(
+        description="the stages a dataset can choose an approach for: XES ones only while xes is enabled"
+    )
 
 
 RangeKind = Literal["geometry", "mask", "distance"]
@@ -971,13 +992,19 @@ def _xes_run(cfg: Any, db: Database, run: int) -> XesRun | None:
     jobs = db.jobs(stage="xes", target=f"run:{run}")
     if not jobs and not (cfg.xes.enabled and jungfrau_files(cfg, db, run)):
         return None
+    row = db.run(run) or {"run": run}
+    states = [
+        (a, target_state(cfg, db, "xes", stage_target(cfg, "xes", run, a)))
+        for a in run_approaches(cfg, row, "xes")
+    ]
     try:
-        plan_xes(cfg, db, run)
+        plan_xes(cfg, db, run, states[0][0])
         problems: list[str] = []
     except Unresolvable as e:
         problems = e.problems
     return XesRun(
-        state=_state(target_state(cfg, db, "xes", f"run:{run}")),
+        state=_state(states[0][1]),
+        approaches=[ApproachState(approach=a, state=_state(s)) for a, s in states],
         problems=problems,
         jobs=[Job.model_validate(j) for j in jobs],
         latest_done=_job(next((j for j in jobs if j["state"] == "done"), None)),
@@ -1177,8 +1204,8 @@ def build_router(engine: Engine) -> APIRouter:
             if row["confirmed_at"] is None or row["bad"]:
                 continue
             items = []
-            for approach in integrate_approaches(cfg, row):
-                target = integrate_target(cfg, row["run"], approach)
+            for approach in run_approaches(cfg, row, "integrate"):
+                target = stage_target(cfg, "integrate", row["run"], approach)
                 job = newest.get((f"run:{row['run']}", approach))
                 status: IntegrationStatus
                 if target in stale:
@@ -1235,10 +1262,10 @@ def build_router(engine: Engine) -> APIRouter:
             (
                 a,
                 target_state(
-                    cfg, engine.db, "integrate", integrate_target(cfg, run, a)
+                    cfg, engine.db, "integrate", stage_target(cfg, "integrate", run, a)
                 ),
             )
-            for a in integrate_approaches(cfg, row)
+            for a in run_approaches(cfg, row, "integrate")
         ]
         state = states[0][1]
         try:
@@ -1257,7 +1284,7 @@ def build_router(engine: Engine) -> APIRouter:
             run=Run.model_validate({**row, "tags": row.get("tags") or []}),
             integrate=_state(state),
             integrations=[
-                IntegrationState(approach=a, state=_state(s)) for a, s in states
+                ApproachState(approach=a, state=_state(s)) for a, s in states
             ],
             plan=_plan_summary(plan, str(cfg.visit.root)) if plan else None,
             context=plan.context if plan else None,
@@ -1722,14 +1749,16 @@ def build_router(engine: Engine) -> APIRouter:
                 run_list = expand(body.runs, seen)
             except ValueError as e:
                 raise _invalid(str(e)) from e
-            if body.stage == "integrate":
+            if body.stage in RUN_STAGES:
                 # Each run with every approach it is needed with
                 cfg = engine.config
                 for r in run_list:
                     row = engine.db.run(r)
                     targets += [
-                        integrate_target(cfg, r, a)
-                        for a in (integrate_approaches(cfg, row) if row else [None])
+                        stage_target(cfg, body.stage, r, a)
+                        for a in (
+                            run_approaches(cfg, row, body.stage) if row else [None]
+                        )
                     ]
             else:
                 targets += [f"run:{r}" for r in run_list]
@@ -2092,8 +2121,7 @@ def _config_routes(
             "chips": split_list(body.chips) or None,
             "runs": body.runs.strip() or None,
             "tags": split_list(body.tags) or None,
-            "approach": body.approach or None,
-            "integrate_approach": body.integrate_approach or None,
+            "approaches": {k: v for k, v in body.approaches.items() if v},
         }
 
     @api.get("/config/datasets")
@@ -2114,10 +2142,16 @@ def _config_routes(
                 chips=sorted({a["chip"] for a in anns if a.get("chip")}),
                 tags=sorted({t for a in anns for t in (a.get("tags") or [])}),
             ),
-            reduce_approaches=sorted(cfg.approaches["reduce"].available),
-            current_reduce=cfg.approaches["reduce"].current,
-            integrate_approaches=sorted(cfg.approaches["integrate"].available),
-            current_integrate=cfg.approaches["integrate"].current,
+            stages=[
+                StageChoice(
+                    stage=stage,
+                    label=label,
+                    current=cfg.approaches[stage].current,
+                    available=sorted(cfg.approaches[stage].available),
+                )
+                for stage, label in DATASET_STAGE_LABELS.items()
+                if cfg.xes.enabled or not stage.startswith("xes")
+            ],
         )
 
     @api.post("/config/datasets/match")
@@ -2127,11 +2161,7 @@ def _config_routes(
             rule = DatasetRule(**rule_values(body))
         except Exception as e:  # noqa: BLE001
             return MatchResult(error=str(e))
-        if not any(
-            v
-            for k, v in rule.model_dump().items()
-            if k not in ("approach", "integrate_approach")
-        ):
+        if not any(v for k, v in rule.model_dump().items() if k != "approaches"):
             return MatchResult(everything=True)
         return MatchResult(match=match_summary(rule))
 

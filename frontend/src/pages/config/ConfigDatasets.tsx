@@ -23,20 +23,24 @@ import { useDebounced } from "../../useDebounced";
 
 type Page = Schemas["DatasetsPage"];
 type Row = Schemas["DatasetRow"];
-const BLANK = {
-  name: "",
-  sample: "",
-  chips: "",
-  runs: "",
-  tags: "",
-  approach: "",
-  integrate_approach: "",
+type Values = {
+  name: string;
+  sample: string;
+  chips: string;
+  runs: string;
+  tags: string;
+  /** By stage; empty follows the current approach */
+  approaches: Record<string, string>;
 };
-type Values = typeof BLANK;
+const BLANK: Values = { name: "", sample: "", chips: "", runs: "", tags: "", approaches: {} };
 
-/** A new dataset is pinned to the integrate approach that is current now. */
+/** A new dataset uses the approaches that are current now, so a later
+ * change of a current approach leaves it as it is. */
 function blank(page: Page): Values {
-  return { ...BLANK, integrate_approach: page.current_integrate };
+  return {
+    ...BLANK,
+    approaches: Object.fromEntries(page.stages.map((s) => [s.stage, s.current])),
+  };
 }
 const RULE_FIELDS = ["sample", "chips", "runs", "tags"] as const;
 
@@ -49,8 +53,7 @@ function valuesOf(row: Row): Values {
     chips: text(r.chips),
     runs: text(r.runs),
     tags: text(r.tags),
-    approach: text(r.approach),
-    integrate_approach: text(r.integrate_approach),
+    approaches: { ...((row.rule.approaches as Record<string, string> | undefined) ?? {}) },
   };
 }
 
@@ -97,8 +100,10 @@ export function DatasetForm({
     if (!original) setV(blank(page));
     onSaved?.();
   });
-  const set = (key: keyof Values) => (e: { target: { value: string } }) =>
+  const set = (key: Exclude<keyof Values, "approaches">) => (e: { target: { value: string } }) =>
     setV({ ...v, [key]: e.target.value });
+  const setApproach = (stage: string) => (e: { target: { value: string } }) =>
+    setV({ ...v, approaches: { ...v.approaches, [stage]: e.target.value } });
   const listId = (name: string) => `${name}-${original ?? "new"}`;
   return (
     <>
@@ -156,32 +161,29 @@ export function DatasetForm({
           placeholder="Enter to add"
           helperText="Runs must have all of these"
         />
-        <TextField select label="Reduce approach" value={v.approach} onChange={set("approach")}>
-          <MenuItem value="">
-            <em>(current: {page.current_reduce})</em>
-          </MenuItem>
-          {page.reduce_approaches.map((a) => (
-            <MenuItem key={a} value={a}>
-              {a}
+        {page.stages.map((c) => (
+          <TextField
+            key={c.stage}
+            select
+            label={`${c.label} approach`}
+            value={v.approaches[c.stage] ?? ""}
+            onChange={setApproach(c.stage)}
+            helperText={
+              c.stage === "integrate" || c.stage === "xes"
+                ? "Its runs are processed with this as well as any other approach they need"
+                : undefined
+            }
+          >
+            <MenuItem value="">
+              <em>(follow current: {c.current})</em>
             </MenuItem>
-          ))}
-        </TextField>
-        <TextField
-          select
-          label="Integrate approach"
-          value={v.integrate_approach}
-          onChange={set("integrate_approach")}
-          helperText="Its runs' results come from this approach; they are integrated with it as well as any other"
-        >
-          <MenuItem value="">
-            <em>(follow current: {page.current_integrate})</em>
-          </MenuItem>
-          {page.integrate_approaches.map((a) => (
-            <MenuItem key={a} value={a}>
-              {a}
-            </MenuItem>
-          ))}
-        </TextField>
+            {c.available.map((a) => (
+              <MenuItem key={a} value={a}>
+                {a}
+              </MenuItem>
+            ))}
+          </TextField>
+        ))}
         <MatchPreview values={v} />
         <Box>
           <CheckButton checking={edit.checking} />
@@ -225,15 +227,12 @@ function DatasetRows({ row, page }: { row: Row; page: Page }) {
       <TableRow>
         <TableCell>
           <b>{row.name}</b>
-          {typeof rule.integrate_approach === "string" && (
-            <Typography variant="body2" color="text.secondary">
-              integrate: {rule.integrate_approach}
-            </Typography>
-          )}
-          {typeof rule.approach === "string" && (
-            <Typography variant="body2" color="text.secondary">
-              reduce: {rule.approach}
-            </Typography>
+          {Object.entries((rule.approaches as Record<string, string> | undefined) ?? {}).map(
+            ([stage, approach]) => (
+              <Typography key={stage} variant="body2" color="text.secondary">
+                {stage.replace("_", " ")}: {approach}
+              </Typography>
+            ),
           )}
         </TableCell>
         <TableCell>

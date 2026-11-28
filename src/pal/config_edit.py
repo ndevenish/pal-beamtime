@@ -31,14 +31,21 @@ from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from .approaches import BUILTIN_CURRENT
-from .config import STAGES, Config, config_from_text
+from .config import (
+    DATASET_STAGES,
+    LEGACY_APPROACH_KEYS,
+    RUN_STAGES,
+    STAGES,
+    Config,
+    config_from_text,
+)
 from .crystal import check_symmetry, space_group_name
 from .db import Database
 from .pipeline import (
     TargetState,
     all_targets,
     plan_integrate,
-    split_integrate_target,
+    split_stage_target,
     target_state,
 )
 from .ranges import RangeMap, RunRange, parse_run_list
@@ -47,7 +54,7 @@ logger = logging.getLogger(__name__)
 
 KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]*$")
 SAMPLE_FIELDS = ("name", "space_group", "unit_cell", "pdb", "mtz", "pdb_code")
-DATASET_FIELDS = ("sample", "chips", "runs", "tags", "approach", "integrate_approach")
+DATASET_FIELDS = ("sample", "chips", "runs", "tags", "approaches")
 DATASET_RULE_FIELDS = ("sample", "chips", "runs", "tags")
 APPROACH_FIELDS = (
     "extends",
@@ -246,6 +253,9 @@ def set_dataset(name: str, values: dict[str, Any], original: str | None = None) 
             parse_run_list(values["runs"])
         except ValueError as e:
             raise EditError(str(e)) from None
+    unknown = set(values.get("approaches") or {}) - set(DATASET_STAGES)
+    if unknown:
+        raise EditError(f"Approaches can't be chosen for {', '.join(sorted(unknown))}")
     if not any(values.get(f) for f in DATASET_RULE_FIELDS):
         raise EditError("A dataset needs at least one of sample, chips, runs or tags")
 
@@ -256,6 +266,9 @@ def set_dataset(name: str, values: dict[str, Any], original: str | None = None) 
         existing = datasets.get(original if original is not None else name)
         entry = existing if isinstance(existing, CommentedMap) else CommentedMap()
         entry.fa.set_block_style()
+        if "approaches" in values:
+            for key, _ in LEGACY_APPROACH_KEYS:  # now in `approaches`
+                entry.pop(key, None)
         _set_fields(entry, values, DATASET_FIELDS)
         _put(datasets, name, original, entry)
 
@@ -465,12 +478,12 @@ def compute_impact(old: Config, new: Config, db: Database) -> Impact:
         before = _states(old, db, stage, old_targets[stage])
         after = _states(new, db, stage, new_targets[stage])
         # A run's integrations, by approach whichever is current
-        runs_before = {_run_of(t) for t in before if stage == "integrate"}
-        runs_after = {_run_of(t) for t in after if stage == "integrate"}
+        runs_before = {_run_of(t) for t in before if stage in RUN_STAGES}
+        runs_after = {_run_of(t) for t in after if stage in RUN_STAGES}
         rerun, restored, removed = [], [], []
         for target, b in before.items():
             a = after.get(target)
-            if a is None and stage == "integrate" and _run_of(target) in runs_after:
+            if a is None and stage in RUN_STAGES and _run_of(target) in runs_after:
                 continue  # no longer needed with this approach: kept, not rerun
             if a is None and stage != "downstream":
                 removed.append(b.target)  # dataset deleted or renamed, run unconfirmed
@@ -486,8 +499,8 @@ def compute_impact(old: Config, new: Config, db: Database) -> Impact:
             elif b.status != "current" and a_status == "current":
                 restored.append(Change(stage, b.target, b.status, a_status))
         added = [t for t in after if t not in before]
-        if stage == "integrate":
-            # A run already integrated, now needed with another approach
+        if stage in RUN_STAGES:
+            # A run already processed, now needed with another approach
             again = [t for t in added if _run_of(t) in runs_before]
             added = [t for t in added if t not in again]
             for target in again:
@@ -498,7 +511,7 @@ def compute_impact(old: Config, new: Config, db: Database) -> Impact:
                     rerun.append(
                         Change(stage, a.target, "not needed", a.status, a.detail)
                     )
-                    if a.status == "unresolvable":
+                    if stage == "integrate" and a.status == "unresolvable":
                         impact.blocked.append(rerun[-1])
         impact.rerun[stage] = rerun
         impact.restored[stage] = restored
@@ -529,11 +542,11 @@ def _states(
     config: Config, db: Database, stage: str, targets: list[str]
 ) -> dict[Any, TargetState]:
     """Each target's state, keyed so that the same target compares equal in
-    two configs: integrate handles as (run, approach), since `run:N` names
+    two configs: per-run handles as (run, approach), since `run:N` names
     whichever approach is current."""
     out: dict[Any, TargetState] = {}
     for t in targets:
-        key: Any = split_integrate_target(config, t) if stage == "integrate" else t
+        key: Any = split_stage_target(config, stage, t) if stage in RUN_STAGES else t
         out[key] = target_state(config, db, stage, t)
     return out
 
@@ -745,14 +758,8 @@ def sample_usage(config: Config, db: Database, key: str) -> dict[str, list]:
 def approach_usage(
     config: Config, db: Database, stage: str, name: str
 ) -> dict[str, Any]:
-    datasets = (
-        sorted(n for n, d in config.datasets.items() if d.approach == name)
-        if stage == "reduce"
-        else sorted(
-            n for n, d in config.datasets.items() if d.integrate_approach == name
-        )
-        if stage == "integrate"
-        else []
+    datasets = sorted(
+        n for n, d in config.datasets.items() if d.approaches.get(stage) == name
     )
     with db.connect() as conn:
         n_jobs = conn.execute(
