@@ -88,9 +88,9 @@ function ConfettiEdge({ side }: { side: "left" | "right" }) {
             position: "absolute",
             top: 0,
             opacity: 0.85,
-            animationName: fall,
-            animationTimingFunction: "linear",
-            animationIterationCount: "infinite",
+            // A template string, as sx can't take the keyframes object itself;
+            // the inline duration and delay above override the shorthand's
+            animation: `${fall} 8s linear infinite`,
           }}
         />
       ))}
