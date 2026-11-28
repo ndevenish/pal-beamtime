@@ -23,8 +23,21 @@ import { useDebounced } from "../../useDebounced";
 
 type Page = Schemas["DatasetsPage"];
 type Row = Schemas["DatasetRow"];
-const BLANK = { name: "", sample: "", chips: "", runs: "", tags: "", approach: "" };
+const BLANK = {
+  name: "",
+  sample: "",
+  chips: "",
+  runs: "",
+  tags: "",
+  approach: "",
+  integrate_approach: "",
+};
 type Values = typeof BLANK;
+
+/** A new dataset is pinned to the integrate approach that is current now. */
+function blank(page: Page): Values {
+  return { ...BLANK, integrate_approach: page.current_integrate };
+}
 const RULE_FIELDS = ["sample", "chips", "runs", "tags"] as const;
 
 function valuesOf(row: Row): Values {
@@ -37,6 +50,7 @@ function valuesOf(row: Row): Values {
     runs: text(r.runs),
     tags: text(r.tags),
     approach: text(r.approach),
+    integrate_approach: text(r.integrate_approach),
   };
 }
 
@@ -77,10 +91,10 @@ export function DatasetForm({
   initial?: Values;
   onSaved?: () => void;
 }) {
-  const [v, setV] = useState(initial ?? BLANK);
+  const [v, setV] = useState(initial ?? blank(page));
   const config = useConfigOverview();
   const edit = useConfigEdit(() => {
-    if (!original) setV(BLANK);
+    if (!original) setV(blank(page));
     onSaved?.();
   });
   const set = (key: keyof Values) => (e: { target: { value: string } }) =>
@@ -152,6 +166,22 @@ export function DatasetForm({
             </MenuItem>
           ))}
         </TextField>
+        <TextField
+          select
+          label="Integrate approach"
+          value={v.integrate_approach}
+          onChange={set("integrate_approach")}
+          helperText="Its runs' results come from this approach; they are integrated with it as well as any other"
+        >
+          <MenuItem value="">
+            <em>(follow current: {page.current_integrate})</em>
+          </MenuItem>
+          {page.integrate_approaches.map((a) => (
+            <MenuItem key={a} value={a}>
+              {a}
+            </MenuItem>
+          ))}
+        </TextField>
         <MatchPreview values={v} />
         <Box>
           <CheckButton checking={edit.checking} />
@@ -195,6 +225,11 @@ function DatasetRows({ row, page }: { row: Row; page: Page }) {
       <TableRow>
         <TableCell>
           <b>{row.name}</b>
+          {typeof rule.integrate_approach === "string" && (
+            <Typography variant="body2" color="text.secondary">
+              integrate: {rule.integrate_approach}
+            </Typography>
+          )}
           {typeof rule.approach === "string" && (
             <Typography variant="body2" color="text.secondary">
               reduce: {rule.approach}
@@ -277,7 +312,7 @@ export default function ConfigDatasets() {
             </Table>
             <SectionTitle>Add a dataset</SectionTitle>
             <Paper variant="outlined" sx={{ p: 2 }}>
-              <DatasetForm page={p} initial={BLANK} />
+              <DatasetForm page={p} />
             </Paper>
           </>
         )}

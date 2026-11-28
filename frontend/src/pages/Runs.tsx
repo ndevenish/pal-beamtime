@@ -45,6 +45,35 @@ import { useWho } from "../who";
 import { counts, distinct, foldKey, foldRuns, groupId, sum } from "./runGroups";
 
 type RunRow = Schemas["RunSummary"];
+type Integration = Schemas["Integration"];
+
+/** An integration's state: its job's while one is under way, and stale for
+ * an approach the run has no job with (it has some with another). */
+function integrationState(i: Integration): string {
+  if (i.status === "active") return i.job?.state ?? "queued";
+  return i.status === "none" ? "stale" : i.status;
+}
+
+/** One state for a run's integrations (an approach per dataset pin):
+ * "partially stale" when some are stale and others not. */
+function integrateSummary(r: RunRow): { state: string; approaches: string; title: string } | null {
+  const items = r.integrations;
+  if (!items.length) {
+    // Unconfirmed or marked: its newest job, if any
+    return r.job ? { state: r.job.state, approaches: r.job.approach, title: "" } : null;
+  }
+  const states = items.map(integrationState);
+  const title = items.map((i, n) => `${i.approach}: ${states[n]}`).join("\n");
+  const approaches = items.map((i) => i.approach).join(", ");
+  const nStale = states.filter((s) => s === "stale").length;
+  if (nStale && nStale < states.length) return { state: "partially stale", approaches, title };
+  const distinctStates = distinct(states);
+  const state =
+    distinctStates.length === 1
+      ? distinctStates[0]
+      : (distinctStates.find((s) => s !== "done") ?? "done");
+  return { state, approaches, title: items.length > 1 ? title : "" };
+}
 
 /** A row of the table: one run (perhaps shown inside an unfolded block), or a block. */
 type DisplayRow =
@@ -220,20 +249,24 @@ function makeColumns(toggle: (id: string) => void): Column<DisplayRow>[] {
       field: "integrate",
       headerName: "Integrate",
       minWidth: 220,
-      value: (row) => (row.kind === "run" ? (row.run.job?.state ?? "") : ""),
+      value: (row) => (row.kind === "run" ? (integrateSummary(row.run)?.state ?? "") : ""),
       render: (row) => {
         if (row.kind === "run") {
-          const job = row.run.job;
+          const s = integrateSummary(row.run);
           return (
-            job && (
-              <>
-                <StateChip state={job.state} /> <Muted>{job.approach}</Muted>
-              </>
+            s && (
+              <span title={s.title || undefined}>
+                <StateChip state={s.state} /> <Muted>{s.approaches}</Muted>
+              </span>
             )
           );
         }
-        const states = counts(row.runs.flatMap((r) => (r.job ? [r.job.state] : [])));
-        const approaches = new Set(row.runs.flatMap((r) => (r.job ? [r.job.approach] : [])));
+        const summaries = row.runs.flatMap((r) => {
+          const s = integrateSummary(r);
+          return s ? [s] : [];
+        });
+        const states = counts(summaries.map((s) => s.state));
+        const approaches = new Set(summaries.map((s) => s.approaches));
         return (
           <Box component="span" sx={{ display: "inline-flex", gap: 0.5, alignItems: "baseline" }}>
             {states.map(([state, n]) => (
@@ -372,6 +405,8 @@ export default function Runs() {
             r.mark,
             r.job?.state,
             r.job?.approach,
+            integrateSummary(r)?.state,
+            ...r.integrations.map((i) => i.approach),
           ])),
     );
   }, [rows, filterText, search, sampleNames]);

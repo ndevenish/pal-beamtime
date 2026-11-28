@@ -749,6 +749,16 @@ class Database:
             ).fetchall()
             return {r["target"]: _decode(r, ("inputs", "stats")) for r in rows}
 
+    def latest_jobs_by_approach(self, stage: str) -> list[dict]:
+        """The most recent job for every target and approach of a stage."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM jobs WHERE id IN "
+                "(SELECT MAX(id) FROM jobs WHERE stage=? GROUP BY target, approach)",
+                (stage,),
+            ).fetchall()
+            return [_decode(r, ("inputs", "stats")) for r in rows]
+
     def job_for_hash(self, stage: str, target: str, input_hash: str) -> dict | None:
         """The newest job for this exact input, excluding cancelled ones."""
         with self.connect() as conn:

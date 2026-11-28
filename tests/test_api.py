@@ -844,3 +844,61 @@ def test_annotating_runs_not_seen_yet(app_client):
         3,
         2,
     ]
+
+
+def test_api_shows_each_integration_and_pins(app_client, factory):
+    client, engine = app_client
+    # A trial dataset with another approach, added after run 1 is integrated
+    client.post("/api/annotate", json={"runs": "1", "sample": "cld", "tags": ["A"]})
+    client.post("/api/confirm", json={"runs": [1]})
+    for _ in range(5):
+        engine.scheduler.tick()
+
+    page = client.get("/api/config/datasets").json()
+    assert page["current_integrate"] == "default-v1"
+    assert "default-v1" in page["integrate_approaches"]
+    commit = lambda p: client.post(  # noqa: E731
+        "/api/config/commit",
+        json={"new_text": p["new_text"], "base_hash": p["base_hash"]},
+    )
+    p = client.post(
+        "/api/config/approaches/preview",
+        json={
+            "base_hash": _base(engine),
+            "stage": "integrate",
+            "name": "v2",
+            "extends": "default-v1",
+            "params": "extra_args: [x=1]",
+        },
+    ).json()
+    assert commit(p).status_code == 200
+    p = client.post(
+        "/api/config/datasets/preview",
+        json={
+            "base_hash": _base(engine),
+            "name": "trial",
+            "sample": "cld",
+            "runs": "1",
+            "integrate_approach": "v2",
+        },
+    ).json()
+    assert "integrate_approach: v2" in p["new_text"]
+    assert [c["target"] for c in p["impact"]["rerun"]["integrate"]] == ["run:1@v2"]
+    assert commit(p).status_code == 200
+    engine.step()  # reloads the config
+
+    (run1,) = [r for r in client.get("/api/runs").json() if r["run"] == 1]
+    assert [(i["approach"], i["status"]) for i in run1["integrations"]] == [
+        ("default-v1", "done"),
+        ("v2", "stale"),
+    ]
+    detail = client.get("/api/runs/1").json()
+    assert [i["state"]["target"] for i in detail["integrations"]] == [
+        "run:1",
+        "run:1@v2",
+    ]
+    out = client.post(
+        "/api/resubmit", json={"stage": "integrate", "runs": "1", "who": "t"}
+    ).json()["outcome"]
+    assert out["run:1"].startswith("already done")
+    assert out["run:1@v2"].startswith("queued")

@@ -1341,6 +1341,11 @@ export interface components {
        * @default
        */
       chips?: string;
+      /**
+       * Integrate Approach
+       * @default
+       */
+      integrate_approach?: string;
       /** Name */
       name: string;
       /** Original */
@@ -1400,8 +1405,12 @@ export interface components {
     DatasetsPage: {
       /** Base Hash */
       base_hash: string;
+      /** Current Integrate */
+      current_integrate: string;
       /** Current Reduce */
       current_reduce: string;
+      /** Integrate Approaches */
+      integrate_approaches: string[];
       known: components["schemas"]["KnownValues"];
       /** Reduce Approaches */
       reduce_approaches: string[];
@@ -1586,6 +1595,34 @@ export interface components {
       job_id: number | null;
       /** Run */
       run: number;
+    };
+    /**
+     * Integration
+     * @description One of the integrate approaches a run is needed with
+     *     (pipeline.integrate_approaches).
+     */
+    Integration: {
+      /** Approach */
+      approach: string;
+      /** @description its newest job with this approach */
+      job: components["schemas"]["Job"] | null;
+      /**
+       * Status
+       * @description stale: done, but not with its current inputs; none: no job with this approach (so stale, if the run has others)
+       * @enum {string}
+       */
+      status: "done" | "stale" | "none" | "active" | "failed" | "cancelled";
+      /**
+       * Target
+       * @description its handle, `run:N` or `run:N@APPROACH`
+       */
+      target: string;
+    };
+    /** IntegrationState */
+    IntegrationState: {
+      /** Approach */
+      approach: string;
+      state: components["schemas"]["TargetStateOut"];
     };
     /** Job */
     Job: {
@@ -1925,6 +1962,11 @@ export interface components {
        */
       chips?: string;
       /**
+       * Integrate Approach
+       * @default
+       */
+      integrate_approach?: string;
+      /**
        * Runs
        * @default
        */
@@ -1995,7 +2037,13 @@ export interface components {
        * @description has a Rayonix file the viewer can show
        */
       has_images: boolean;
+      /** @description its integration with the first of `integrations`' approaches */
       integrate: components["schemas"]["TargetStateOut"];
+      /**
+       * Integrations
+       * @description each integrate approach the run is needed with
+       */
+      integrations: components["schemas"]["IntegrationState"][];
       /** Jobs */
       jobs: components["schemas"]["Job"][];
       /** Log */
@@ -2031,6 +2079,12 @@ export interface components {
       };
       /** First Seen */
       first_seen: number;
+      /**
+       * Integrations
+       * @description each approach the run is needed with; empty unless it is confirmed and not marked
+       * @default []
+       */
+      integrations: components["schemas"]["Integration"][];
       job: components["schemas"]["Job"] | null;
       /**
        * Mark

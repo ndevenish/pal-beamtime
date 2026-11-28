@@ -39,7 +39,7 @@ export function LogLink({ jobId }: { jobId: number }) {
 /** A target such as `run:12`, linked to the run page when it is a run. */
 export function TargetLink({ target }: { target: string }) {
   return target.startsWith("run:") ? (
-    <Link to={`/runs/${target.slice(4)}`}>{target}</Link>
+    <Link to={`/runs/${target.slice(4).split("@")[0]}`}>{target}</Link>
   ) : (
     <>{target}</>
   );
@@ -58,6 +58,7 @@ const COLOURS: Record<string, ChipProps["color"]> = {
   blocked: "error",
   none: "error",
   stale: "warning",
+  "partially stale": "warning",
   held: "warning",
   arriving: "warning",
   mixed: "warning",

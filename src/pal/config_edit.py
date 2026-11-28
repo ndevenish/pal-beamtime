@@ -34,14 +34,21 @@ from .approaches import BUILTIN_CURRENT
 from .config import STAGES, Config, config_from_text
 from .crystal import check_symmetry, space_group_name
 from .db import Database
-from .pipeline import all_targets, plan_integrate, target_state
+from .pipeline import (
+    TargetState,
+    all_targets,
+    plan_integrate,
+    split_integrate_target,
+    target_state,
+)
 from .ranges import RangeMap, RunRange, parse_run_list
 
 logger = logging.getLogger(__name__)
 
 KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]*$")
 SAMPLE_FIELDS = ("name", "space_group", "unit_cell", "pdb", "mtz", "pdb_code")
-DATASET_FIELDS = ("sample", "chips", "runs", "tags", "approach")
+DATASET_FIELDS = ("sample", "chips", "runs", "tags", "approach", "integrate_approach")
+DATASET_RULE_FIELDS = ("sample", "chips", "runs", "tags")
 APPROACH_FIELDS = (
     "extends",
     "script",
@@ -239,7 +246,7 @@ def set_dataset(name: str, values: dict[str, Any], original: str | None = None) 
             parse_run_list(values["runs"])
         except ValueError as e:
             raise EditError(str(e)) from None
-    if not any(values.get(f) for f in DATASET_FIELDS if f != "approach"):
+    if not any(values.get(f) for f in DATASET_RULE_FIELDS):
         raise EditError("A dataset needs at least one of sample, chips, runs or tags")
 
     def edit(doc: CommentedMap) -> None:
@@ -455,27 +462,47 @@ def compute_impact(old: Config, new: Config, db: Database) -> Impact:
     old_targets = all_targets(old, db)
     new_targets = all_targets(new, db)
     for stage in STAGES:
-        before = {t: target_state(old, db, stage, t) for t in old_targets[stage]}
-        after = {t: target_state(new, db, stage, t) for t in new_targets[stage]}
+        before = _states(old, db, stage, old_targets[stage])
+        after = _states(new, db, stage, new_targets[stage])
+        # A run's integrations, by approach whichever is current
+        runs_before = {_run_of(t) for t in before if stage == "integrate"}
+        runs_after = {_run_of(t) for t in after if stage == "integrate"}
         rerun, restored, removed = [], [], []
         for target, b in before.items():
             a = after.get(target)
+            if a is None and stage == "integrate" and _run_of(target) in runs_after:
+                continue  # no longer needed with this approach: kept, not rerun
             if a is None and stage != "downstream":
-                removed.append(target)  # dataset deleted or renamed, run unconfirmed
+                removed.append(b.target)  # dataset deleted or renamed, run unconfirmed
                 continue
             # A downstream target exists only while its reduce result is current
             a_status = a.status if a else "waiting"
             a_detail = a.detail if a else "redone after its reduce result"
             if b.status == "current" and a_status != "current":
-                change = Change(stage, target, b.status, a_status, a_detail)
+                change = Change(stage, b.target, b.status, a_status, a_detail)
                 rerun.append(change)
                 if stage == "integrate" and a_status == "unresolvable":
                     impact.blocked.append(change)
             elif b.status != "current" and a_status == "current":
-                restored.append(Change(stage, target, b.status, a_status))
+                restored.append(Change(stage, b.target, b.status, a_status))
+        added = [t for t in after if t not in before]
+        if stage == "integrate":
+            # A run already integrated, now needed with another approach
+            again = [t for t in added if _run_of(t) in runs_before]
+            added = [t for t in added if t not in again]
+            for target in again:
+                a = after[target]
+                if a.status == "current":
+                    restored.append(Change(stage, a.target, "not needed", a.status))
+                else:
+                    rerun.append(
+                        Change(stage, a.target, "not needed", a.status, a.detail)
+                    )
+                    if a.status == "unresolvable":
+                        impact.blocked.append(rerun[-1])
         impact.rerun[stage] = rerun
         impact.restored[stage] = restored
-        impact.added[stage] = [t for t in after if t not in before]
+        impact.added[stage] = [after[k].target for k in added]
         impact.removed[stage] = removed
         durations = db.stage_durations(stage)
         if durations:
@@ -496,6 +523,23 @@ def compute_impact(old: Config, new: Config, db: Database) -> Impact:
     impact.warnings_added = sorted(new_w - old_w)
     impact.warnings_removed = sorted(old_w - new_w)
     return impact
+
+
+def _states(
+    config: Config, db: Database, stage: str, targets: list[str]
+) -> dict[Any, TargetState]:
+    """Each target's state, keyed so that the same target compares equal in
+    two configs: integrate handles as (run, approach), since `run:N` names
+    whichever approach is current."""
+    out: dict[Any, TargetState] = {}
+    for t in targets:
+        key: Any = split_integrate_target(config, t) if stage == "integrate" else t
+        out[key] = target_state(config, db, stage, t)
+    return out
+
+
+def _run_of(key: Any) -> Any:
+    return key[0] if isinstance(key, tuple) else key
 
 
 def _resolvable(config: Config, db: Database, run: int) -> bool:
@@ -704,6 +748,10 @@ def approach_usage(
     datasets = (
         sorted(n for n, d in config.datasets.items() if d.approach == name)
         if stage == "reduce"
+        else sorted(
+            n for n, d in config.datasets.items() if d.integrate_approach == name
+        )
+        if stage == "integrate"
         else []
     )
     with db.connect() as conn:

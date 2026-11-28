@@ -79,6 +79,8 @@ from ..pipeline import (
     Unresolvable,
     dataset_status,
     dataset_target,
+    integrate_approaches,
+    integrate_target,
     jungfrau_files,
     path_name,
     plan_characterise,
@@ -171,8 +173,29 @@ class ScreenSummary(Model):
     quicken_version: str | None
 
 
+IntegrationStatus = Literal["done", "stale", "none", "active", "failed", "cancelled"]
+
+
+class Integration(Model):
+    """One of the integrate approaches a run is needed with
+    (pipeline.integrate_approaches)."""
+
+    approach: str
+    target: str = Field(description="its handle, `run:N` or `run:N@APPROACH`")
+    status: IntegrationStatus = Field(
+        description="stale: done, but not with its current inputs; none: no job "
+        "with this approach (so stale, if the run has others)"
+    )
+    job: Job | None = Field(description="its newest job with this approach")
+
+
 class RunSummary(Run):
     job: Job | None = None
+    integrations: list[Integration] = Field(
+        default=[],
+        description="each approach the run is needed with; empty "
+        "unless it is confirmed and not marked",
+    )
     screen: ScreenSummary | None = None
     xes: Job | None = Field(default=None, description="the run's newest xes job")
     detectors: dict[str, int] = {}
@@ -321,9 +344,19 @@ class XesSpectra(Model):
     lines: list[XesLineOut]
 
 
+class IntegrationState(Model):
+    approach: str
+    state: TargetStateOut
+
+
 class RunDetail(Model):
     run: Run
-    integrate: TargetStateOut
+    integrate: TargetStateOut = Field(
+        description="its integration with the first of `integrations`' approaches"
+    )
+    integrations: list[IntegrationState] = Field(
+        description="each integrate approach the run is needed with"
+    )
     plan: PlanSummary | None
     context: dict[str, Any] | None
     problems: list[str]
@@ -742,6 +775,7 @@ class RuleFields(Model):
     runs: str = ""
     tags: str = ""
     approach: str = ""
+    integrate_approach: str = ""
 
 
 class DatasetBody(RuleFields):
@@ -780,6 +814,8 @@ class DatasetsPage(Model):
     known: KnownValues
     reduce_approaches: list[str]
     current_reduce: str
+    integrate_approaches: list[str]
+    current_integrate: str
 
 
 RangeKind = Literal["geometry", "mask", "distance"]
@@ -1128,6 +1164,43 @@ def build_router(engine: Engine) -> APIRouter:
             now=time.time(),
         )
 
+    def run_integrations() -> dict[int, list[Integration]]:
+        """Each confirmed, unmarked run's integrations, from the cached
+        stale list (Engine.stale) and every run's newest job per approach."""
+        cfg = engine.config
+        stale = {s.target for s in engine.stale().get("integrate", [])}
+        newest: dict[tuple[str, str], dict] = {}
+        for j in engine.db.latest_jobs_by_approach("integrate"):
+            newest[(j["target"], j["approach"])] = j
+        out: dict[int, list[Integration]] = {}
+        for row in engine.db.runs():
+            if row["confirmed_at"] is None or row["bad"]:
+                continue
+            items = []
+            for approach in integrate_approaches(cfg, row):
+                target = integrate_target(cfg, row["run"], approach)
+                job = newest.get((f"run:{row['run']}", approach))
+                status: IntegrationStatus
+                if target in stale:
+                    status = "stale"
+                elif job is None:
+                    status = "none"
+                elif job["state"] in ACTIVE_STATES:
+                    status = "active"
+                elif job["state"] == "done":
+                    status = "done"
+                elif job["state"] == "cancelled":
+                    status = "cancelled"
+                else:
+                    status = "failed"
+                items.append(
+                    Integration(
+                        approach=approach, target=target, status=status, job=_job(job)
+                    )
+                )
+            out[row["run"]] = items
+        return out
+
     @api.get("/runs")
     def runs() -> list[RunSummary]:
         """Every run seen, newest first, with its latest integrate job and
@@ -1136,12 +1209,14 @@ def build_router(engine: Engine) -> APIRouter:
         screened = engine.db.latest_jobs("characterise")
         xes_jobs = engine.db.latest_jobs("xes")
         counts = engine.db.detector_counts()
+        integrations = run_integrations()
         return [
             RunSummary.model_validate(
                 {
                     **row,
                     "tags": row.get("tags") or [],
                     "job": latest.get(f"run:{row['run']}"),
+                    "integrations": integrations.get(row["run"], []),
                     "screen": _screen(screened.get(f"run:{row['run']}")),
                     "xes": xes_jobs.get(f"run:{row['run']}"),
                     "detectors": counts.get(row["run"], {}),
@@ -1156,9 +1231,18 @@ def build_router(engine: Engine) -> APIRouter:
         if row is None:
             raise HTTPException(404, f"Run {run} not seen")
         cfg = engine.config
-        state = target_state(cfg, engine.db, "integrate", f"run:{run}")
+        states = [
+            (
+                a,
+                target_state(
+                    cfg, engine.db, "integrate", integrate_target(cfg, run, a)
+                ),
+            )
+            for a in integrate_approaches(cfg, row)
+        ]
+        state = states[0][1]
         try:
-            plan = plan_integrate(cfg, engine.db, run)
+            plan = plan_integrate(cfg, engine.db, run, states[0][0])
             problems: list[str] = []
         except Unresolvable as e:
             plan, problems = None, e.problems
@@ -1172,6 +1256,9 @@ def build_router(engine: Engine) -> APIRouter:
         return RunDetail(
             run=Run.model_validate({**row, "tags": row.get("tags") or []}),
             integrate=_state(state),
+            integrations=[
+                IntegrationState(approach=a, state=_state(s)) for a, s in states
+            ],
             plan=_plan_summary(plan, str(cfg.visit.root)) if plan else None,
             context=plan.context if plan else None,
             problems=problems,
@@ -1632,9 +1719,20 @@ def build_router(engine: Engine) -> APIRouter:
                 raise _invalid(f"{body.stage} targets aren't runs")
             try:
                 seen = [r["run"] for r in engine.db.runs()]
-                targets += [f"run:{r}" for r in expand(body.runs, seen)]
+                run_list = expand(body.runs, seen)
             except ValueError as e:
                 raise _invalid(str(e)) from e
+            if body.stage == "integrate":
+                # Each run with every approach it is needed with
+                cfg = engine.config
+                for r in run_list:
+                    row = engine.db.run(r)
+                    targets += [
+                        integrate_target(cfg, r, a)
+                        for a in (integrate_approaches(cfg, row) if row else [None])
+                    ]
+            else:
+                targets += [f"run:{r}" for r in run_list]
         outcome = engine.scheduler.request(
             body.stage, targets, who(request, body.who), force=body.force
         )
@@ -1995,6 +2093,7 @@ def _config_routes(
             "runs": body.runs.strip() or None,
             "tags": split_list(body.tags) or None,
             "approach": body.approach or None,
+            "integrate_approach": body.integrate_approach or None,
         }
 
     @api.get("/config/datasets")
@@ -2017,6 +2116,8 @@ def _config_routes(
             ),
             reduce_approaches=sorted(cfg.approaches["reduce"].available),
             current_reduce=cfg.approaches["reduce"].current,
+            integrate_approaches=sorted(cfg.approaches["integrate"].available),
+            current_integrate=cfg.approaches["integrate"].current,
         )
 
     @api.post("/config/datasets/match")
@@ -2026,7 +2127,11 @@ def _config_routes(
             rule = DatasetRule(**rule_values(body))
         except Exception as e:  # noqa: BLE001
             return MatchResult(error=str(e))
-        if not any(v for k, v in rule.model_dump().items() if k != "approach"):
+        if not any(
+            v
+            for k, v in rule.model_dump().items()
+            if k not in ("approach", "integrate_approach")
+        ):
             return MatchResult(everything=True)
         return MatchResult(match=match_summary(rule))
 

@@ -146,6 +146,23 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   A result is *current* if a done job has the current hash, otherwise *stale*.
   Outputs go to `proc/<stage>/<approach>/<target>-<hash>/` and are never
   overwritten.
+- **Pinned integrate approach.** A dataset's `integrate_approach` says which
+  integrate approach its reduce uses (unset: the current one; new datasets made
+  on the Config page are pinned to the current one). A run is integrated with
+  the approach of every dataset it belongs to, so two datasets over the same
+  runs can compare approaches side by side, and changing
+  `approaches.integrate.current` leaves pinned datasets current. A run already
+  integrated that a pin needs with another approach shows as stale for it
+  (`run:N@APPROACH` on the Stale page; "partially stale" on the Runs page)
+  and waits for a person. Frozen runs are never integrated again: a pinned
+  dataset uses their result with its approach if they have one, else their
+  newest.
+
+  ```yaml
+  datasets:
+    cld_a:    {sample: cld, tags: [A], integrate_approach: default-v1}
+    cld_a_v2: {sample: cld, tags: [A], runs: "2362-2370", integrate_approach: tuned-v2}
+  ```
 - **Automatic vs manual.** Integrate runs automatically once, when a run is
   first confirmed. Reduce runs automatically when every confirmed run in a
   dataset has a current integrate result (and again when new runs complete).

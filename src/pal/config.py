@@ -407,6 +407,9 @@ class DatasetRule(Strict):
     tags: list[str] | None = None
     # Override the current reduce approach for this dataset
     approach: str | None = None
+    # The integrate approach its runs' results come from; the current one if
+    # unset. Its runs are then integrated with it as well as any other.
+    integrate_approach: str | None = None
 
     @field_validator("runs")
     @classmethod
@@ -515,6 +518,14 @@ class Config(Strict):
             if rule.approach and rule.approach not in merged["reduce"].available:
                 raise ValueError(
                     f"Dataset {name!r} names unknown reduce approach {rule.approach!r}"
+                )
+            if (
+                rule.integrate_approach
+                and rule.integrate_approach not in merged["integrate"].available
+            ):
+                raise ValueError(
+                    f"Dataset {name!r} names unknown integrate approach "
+                    f"{rule.integrate_approach!r}"
                 )
         for key in self.characterise.samples or []:
             if key not in self.samples:

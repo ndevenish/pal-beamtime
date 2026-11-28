@@ -71,9 +71,29 @@ export default function RunDetail() {
                     label={`marked ${r.mark ?? "bad"}`}
                   />
                 )}
-                <StateChip state={d.integrate.status} label={`integrate: ${d.integrate.status}`} />
-                <Muted>{d.integrate.detail}</Muted>
+                {d.integrations.length <= 1 && (
+                  <>
+                    <StateChip
+                      state={d.integrate.status}
+                      label={`integrate: ${d.integrate.status}`}
+                    />
+                    <Muted>{d.integrate.detail}</Muted>
+                  </>
+                )}
               </Box>
+              {d.integrations.length > 1 && (
+                <Box sx={{ mb: 1 }}>
+                  {d.integrations.map((i) => (
+                    <Box key={i.approach} sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+                      <StateChip
+                        state={i.state.status}
+                        label={`integrate ${i.approach}: ${i.state.status}`}
+                      />
+                      <Muted>{i.state.detail}</Muted>
+                    </Box>
+                  ))}
+                </Box>
+              )}
               <Typography sx={{ mb: 1 }}>
                 Sample <b>{r.sample ?? "—"}</b> · chip <b>{r.chip ?? "—"}</b> · tags{" "}
                 <TagChips tags={r.tags} />
@@ -85,23 +105,26 @@ export default function RunDetail() {
                 </Typography>
               )}
               <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
-                {d.plan && (
-                  <Button
-                    variant="outlined"
-                    onClick={() =>
-                      queue({
-                        kind: "resubmit",
-                        stage: "integrate",
-                        targets: [target],
-                        force: d.integrate.status === "current",
-                      })
-                    }
-                  >
-                    {d.integrate.status === "current"
-                      ? "Rerun integrate"
-                      : "Queue integrate with current inputs"}
-                  </Button>
-                )}
+                {d.plan &&
+                  d.integrations.map((i) => (
+                    <Button
+                      key={i.approach}
+                      variant="outlined"
+                      onClick={() =>
+                        queue({
+                          kind: "resubmit",
+                          stage: "integrate",
+                          targets: [i.state.target],
+                          force: i.state.status === "current",
+                        })
+                      }
+                    >
+                      {i.state.status === "current"
+                        ? "Rerun integrate"
+                        : "Queue integrate with current inputs"}
+                      {d.integrations.length > 1 && ` (${i.approach})`}
+                    </Button>
+                  ))}
                 {d.has_images && (
                   <Button variant="outlined" component={RouterLink} to={`/runs/${r.run}/images/1`}>
                     View images

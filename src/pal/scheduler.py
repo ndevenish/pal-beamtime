@@ -5,7 +5,10 @@ Automatic rules (anything else needs a person):
     person cancelled counts). A run with no sample when the job is made also
     gets a cell decision, which only suggests a sample; a person still
     confirms. A sample assigned meanwhile doesn't change the job.
-  - integrate: a confirmed, ready run that has never had a job.
+  - integrate: a confirmed, ready run that has never had a job, with each
+    approach it is needed with (pipeline.integrate_approaches: the current
+    one, or those its datasets are pinned to). A run that has had a job
+    and is now needed with another approach waits for a person.
   - reduce: a dataset whose member runs are all complete, unless the reduce
     approach changed since its last job.
   - downstream: a current reduce product, unless the downstream approach
@@ -53,6 +56,8 @@ from .pipeline import (
     Unresolvable,
     current_products,
     dataset_target,
+    integrate_approaches,
+    integrate_target,
     nexus_target,
     plan_characterise,
     plan_downstream,
@@ -233,13 +238,14 @@ class Scheduler:
             target = run_target(row["run"])
             if self._has_jobs("integrate", target):
                 continue
-            try:
-                plan = plan_integrate(self.config, self.db, row["run"])
-            except Unresolvable as e:
-                logger.debug("Run %s confirmed but unresolvable: %s", row["run"], e)
-                continue
-            create_job(self.config, self.db, plan, requested_by="auto")
-            created += 1
+            for approach in integrate_approaches(self.config, row):
+                try:
+                    plan = plan_integrate(self.config, self.db, row["run"], approach)
+                except Unresolvable as e:
+                    logger.debug("Run %s confirmed but unresolvable: %s", row["run"], e)
+                    break
+                create_job(self.config, self.db, plan, requested_by="auto")
+                created += 1
 
         for name in self.config.datasets:
             try:
@@ -358,6 +364,7 @@ class Scheduler:
                     job["target"],
                     cells=(job.get("inputs") or {}).get("cells"),
                     partial="partial_of" in (job.get("inputs") or {}),
+                    approach=job["approach"] if job["stage"] == "integrate" else None,
                 )
             except Unresolvable as e:
                 self.db.update_job(
@@ -621,7 +628,12 @@ class Scheduler:
                 message=f"removed to retry; was held: {reason}",
                 finished_at=time.time(),
             )
-        result = self.request(job["stage"], [job["target"]], who)[job["target"]]
+        target = (
+            integrate_target(self.config, _target_run(job), job["approach"])
+            if job["stage"] == "integrate"
+            else job["target"]
+        )
+        result = self.request(job["stage"], [target], who)[target]
         # The new attempt supersedes this one, so it leaves the failed list
         if not result.startswith("not queued"):
             self.db.set_cleared([job_id], who, True)

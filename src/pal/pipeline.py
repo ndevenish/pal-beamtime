@@ -52,6 +52,45 @@ def run_target(run: int) -> str:
     return f"run:{run}"
 
 
+def integrate_target(config: Config, run: int, approach: str | None = None) -> str:
+    """The handle for integrating a run with an approach: `run:N` for the
+    current integrate approach, else `run:N@APPROACH`. Jobs are all recorded
+    against `run:N` (with their approach); the handle is only how the stale
+    list, reprocess and resubmit name one of a run's integrations."""
+    if approach is None or approach == config.approaches["integrate"].current:
+        return run_target(run)
+    return f"{run_target(run)}@{approach}"
+
+
+def split_integrate_target(config: Config, target: str) -> tuple[int, str]:
+    """(run, approach) from an integrate handle (integrate_target)."""
+    kind, name = parse_target(target)
+    run, _, approach = name.partition("@")
+    if kind != "run":
+        raise ValueError(f"Target {target!r} is not a run")
+    return int(run), approach or config.approaches["integrate"].current
+
+
+def dataset_integrate_approach(config: Config, rule: DatasetRule) -> str:
+    """The integrate approach a dataset's reduce uses: its pin, else the
+    current one."""
+    return rule.integrate_approach or config.approaches["integrate"].current
+
+
+def integrate_approaches(config: Config, row: dict[str, Any]) -> list[str]:
+    """The integrate approaches a run is needed with: that of every dataset it
+    matches (current one first if any dataset uses it), or the current one if
+    it matches none."""
+    ann = {k: row.get(k) for k in ("sample", "chip", "tags")}
+    current = config.approaches["integrate"].current
+    needed = {
+        dataset_integrate_approach(config, rule)
+        for rule in config.datasets.values()
+        if rule.matches(row["run"], ann)
+    } or {current}
+    return sorted(needed, key=lambda a: (a != current, a))
+
+
 _PATH_UNSAFE = re.compile(r"[^A-Za-z0-9_.+\-\u2212]")
 
 
@@ -142,8 +181,17 @@ def _software_context(config: Config) -> dict[str, Any]:
 # Integrate
 
 
-def plan_integrate(config: Config, db: Database, run: int) -> Plan:
+def plan_integrate(
+    config: Config, db: Database, run: int, approach: str | None = None
+) -> Plan:
+    """`approach`: the integrate approach to plan with, default the current
+    one. The job target is `run:N` whichever it is."""
     problems: list[str] = []
+    if (
+        approach is not None
+        and approach not in config.approaches["integrate"].available
+    ):
+        raise Unresolvable([f"unknown integrate approach {approach!r}"])
     row = db.run(run)
     if row is None:
         raise Unresolvable([f"run {run} has not been seen"])
@@ -162,7 +210,7 @@ def plan_integrate(config: Config, db: Database, run: int) -> Plan:
     assert sample_key  # no problems means a known sample
     assert data is not None
 
-    approach_name, approach = config.approach("integrate")
+    approach_name, approach_def = config.approach("integrate", approach)
     hitfind = config.visit.hitfind_path()
     context = {
         "run": run,
@@ -180,7 +228,7 @@ def plan_integrate(config: Config, db: Database, run: int) -> Plan:
         **data.hash_inputs,
     }
     return Plan(
-        "integrate", run_target(run), approach_name, approach, context, hash_inputs
+        "integrate", run_target(run), approach_name, approach_def, context, hash_inputs
     )
 
 
@@ -514,9 +562,16 @@ class DatasetStatus:
     integrate_jobs: dict[int, dict]
 
 
-def frozen_integrate(db: Database, run: int) -> dict | None:
-    """A frozen run's result: its newest finished integrate, whatever its inputs."""
-    jobs = db.jobs(stage="integrate", target=run_target(run), states=("done",), limit=1)
+def frozen_integrate(
+    db: Database, run: int, approach: str | None = None
+) -> dict | None:
+    """A frozen run's result: its newest finished integrate, whatever its
+    inputs; with `approach`, its newest with that approach if it has one.
+    Frozen runs are never integrated again, so this never waits for one."""
+    jobs = db.jobs(stage="integrate", target=run_target(run), states=("done",))
+    if approach is not None:
+        own = [j for j in jobs if j["approach"] == approach]
+        jobs = own or jobs
     return jobs[0] if jobs else None
 
 
@@ -539,18 +594,19 @@ def dataset_members(config: Config, db: Database, rule: DatasetRule) -> list[int
 
 def dataset_status(config: Config, db: Database, name: str) -> DatasetStatus:
     rule = config.datasets[name]
+    approach = dataset_integrate_approach(config, rule)
     members = dataset_members(config, db, rule)
     missing: dict[int, str] = {}
     jobs: dict[int, dict] = {}
     frozen = {r["run"] for r in db.runs() if r.get("mark") == FROZEN}
     for run in members:
         if run in frozen:
-            job = frozen_integrate(db, run)
+            job = frozen_integrate(db, run, approach)
             assert job is not None  # a member only if it has one
             jobs[run] = job
             continue
         try:
-            plan = plan_integrate(config, db, run)
+            plan = plan_integrate(config, db, run, approach)
         except Unresolvable as e:
             missing[run] = str(e)
             continue
@@ -873,14 +929,17 @@ def plan_for_target(
     target: str,
     cells: bool | None = None,
     partial: bool = False,
+    approach: str | None = None,
 ) -> Plan:
     """`cells`: for characterise, see plan_characterise; `partial`: for
-    reduce and xes_reduce, see plan_reduce."""
+    reduce and xes_reduce, see plan_reduce; `approach`: for integrate, the
+    approach, overriding any in the target (integrate_target)."""
     kind, name = parse_target(target)
     if stage == "characterise" and kind == "run":
         return plan_characterise(config, db, int(name), cells)
     if stage == "integrate" and kind == "run":
-        return plan_integrate(config, db, int(name))
+        run, named = split_integrate_target(config, target)
+        return plan_integrate(config, db, run, approach or named)
     if stage == "reduce" and kind == "dataset":
         if name not in config.datasets:
             raise Unresolvable([f"unknown dataset {name!r}"])
@@ -911,13 +970,23 @@ class TargetState:
 
 
 def target_state(config: Config, db: Database, stage: str, target: str) -> TargetState:
-    latest = db.jobs(stage=stage, target=target, limit=1)
-    latest_job = latest[0] if latest else None
+    """For integrate, `target` is a handle (integrate_target), and the state
+    is that of the run's integration with its approach: judged by its own
+    latest job, so one approach's result doesn't make another's look stale."""
+    latest_job: dict | None
+    if stage == "integrate":
+        run, approach = split_integrate_target(config, target)
+        jobs = db.jobs(stage=stage, target=run_target(run))
+        own = [j for j in jobs if j["approach"] == approach]
+        latest_job = (own or jobs)[0] if jobs else None
+    else:
+        latest = db.jobs(stage=stage, target=target, limit=1)
+        latest_job = latest[0] if latest else None
     try:
         plan = plan_for_target(config, db, stage, target)
     except Unresolvable as e:
         return TargetState(stage, target, "unresolvable", str(e), latest_job)
-    job = db.job_for_hash(stage, target, plan.input_hash)
+    job = db.job_for_hash(stage, plan.target, plan.input_hash)
     if job is not None:
         if job["state"] == "done":
             return TargetState(stage, target, "current", "", job, plan)
@@ -940,9 +1009,10 @@ def target_state(config: Config, db: Database, stage: str, target: str) -> Targe
 
 def all_targets(config: Config, db: Database) -> dict[str, list[str]]:
     integrate = [
-        run_target(r["run"])
+        integrate_target(config, r["run"], approach)
         for r in db.runs()
         if r["confirmed_at"] is not None and not r["bad"]
+        for approach in integrate_approaches(config, r)
     ]
     reduce = [dataset_target(name) for name in config.datasets]
     downstream = [product_target(d, label) for d, label in current_products(config, db)]
