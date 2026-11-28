@@ -256,18 +256,19 @@ export default function Ranges() {
               {p.n_uncovered} runs seen so far are not covered: {p.uncovered}
             </Alert>
           )}
-          <SectionTitle>
-            {kind === "distance" ? "New distance" : "New file"} from a run onwards
-          </SectionTitle>
+          <SectionTitle>New {KINDS[kind].what} from a run onwards</SectionTitle>
           <Typography color="text.secondary" sx={{ mb: 1.5 }}>
-            {KINDS[kind].changeHint}: ranges that overlap are cut back to make room.
+            {KINDS[kind].changeHint}: adds a row to the table below, cutting back the ranges it
+            overlaps to make room.
           </Typography>
-          <SplitForm key={`split-${p.base_hash}`} page={p} />
+          {/* Keyed on the kind as well: the file's hash is the same for every kind,
+              so moving between kinds would otherwise keep the last kind's rows */}
+          <SplitForm key={`split-${kind}-${p.base_hash}`} page={p} />
           <SectionTitle>Edit the table</SectionTitle>
           <Typography color="text.secondary" sx={{ mb: 1 }}>
             Remove a row, or clear both its cells, to drop it.
           </Typography>
-          <TableForm key={`table-${p.base_hash}`} page={p} />
+          <TableForm key={`table-${kind}-${p.base_hash}`} page={p} />
         </>
       )}
     </Loaded>
