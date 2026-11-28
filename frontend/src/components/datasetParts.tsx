@@ -25,6 +25,18 @@ import { XesSpectra } from "./XesSpectra";
 import { fixed, fmtTime } from "../format";
 import { DatasetForm } from "../pages/config/ConfigDatasets";
 
+/** A dataset rule field for the subtitle: lists joined, maps (approaches by stage) as "key: value". */
+function ruleValue(v: unknown): string {
+  if (v == null) return "";
+  if (Array.isArray(v)) return v.map(ruleValue).join(", ");
+  if (typeof v === "object")
+    return Object.entries(v)
+      .filter(([, x]) => ruleValue(x) !== "")
+      .map(([k, x]) => `${k}: ${ruleValue(x)}`)
+      .join(", ");
+  return String(v);
+}
+
 export type Dataset = Schemas["DatasetOut"];
 
 type Product = Schemas["ProductRow"];
@@ -465,8 +477,8 @@ export function DatasetCard({
         <Typography color="text.secondary" sx={{ my: 1 }}>
           Rule:{" "}
           {Object.entries(d.rule)
-            .filter(([k]) => k !== "kind" && k !== "note")
-            .map(([k, v]) => `${k} ${Array.isArray(v) ? v.join(", ") : v}`)
+            .filter(([k, v]) => k !== "kind" && k !== "note" && ruleValue(v) !== "")
+            .map(([k, v]) => `${k} ${ruleValue(v)}`)
             .join(" · ")}{" "}
           · {d.members.length} runs
           {diffraction && missing.length > 0 && ` · ${missing.length} not complete`}
