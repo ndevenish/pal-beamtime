@@ -293,7 +293,18 @@ def test_legacy_dataset_keys_load_into_approaches(factory):
 
 
 def test_editing_a_dataset_moves_legacy_keys(factory):
-    factory.write(datasets={"old": {"sample": "cld", "approach": "split-odd-even-v1"}})
+    factory.write(datasets={})
+    factory.path.write_text(
+        factory.path.read_text().replace(
+            "datasets: {}\n",
+            "datasets:\n"
+            "  old:\n"
+            "    sample: cld\n"
+            "    approach: split-odd-even-v1\n"
+            "#  spare:\n"
+            "#    sample: x\n",
+        )
+    )
     doc = load_doc(factory.path.read_text())
     set_dataset(
         "old",
@@ -305,5 +316,10 @@ def test_editing_a_dataset_moves_legacy_keys(factory):
     )(doc)
     text = dump_doc(doc)
     assert "approach:" not in text
+    # In stage order, and the comment after the entry is kept
+    assert (
+        "approaches: {integrate: default-v1, reduce: split-odd-even-v1}\n#  spare:\n"
+        in text
+    )
     rule = config_from_text(text, factory.path).datasets["old"]
     assert rule.approaches == {"reduce": "split-odd-even-v1", "integrate": "default-v1"}

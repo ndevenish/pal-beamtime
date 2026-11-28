@@ -253,9 +253,20 @@ def set_dataset(name: str, values: dict[str, Any], original: str | None = None) 
             parse_run_list(values["runs"])
         except ValueError as e:
             raise EditError(str(e)) from None
-    unknown = set(values.get("approaches") or {}) - set(DATASET_STAGES)
-    if unknown:
-        raise EditError(f"Approaches can't be chosen for {', '.join(sorted(unknown))}")
+    if "approaches" in values:
+        approaches = values["approaches"] or {}
+        unknown = set(approaches) - set(DATASET_STAGES)
+        if unknown:
+            raise EditError(
+                f"Approaches can't be chosen for {', '.join(sorted(unknown))}"
+            )
+        # In stage order, leaving out the ones that follow the current approach
+        values = {
+            **values,
+            "approaches": {
+                s: approaches[s] for s in DATASET_STAGES if approaches.get(s)
+            },
+        }
     if not any(values.get(f) for f in DATASET_RULE_FIELDS):
         raise EditError("A dataset needs at least one of sample, chips, runs or tags")
 
@@ -266,10 +277,20 @@ def set_dataset(name: str, values: dict[str, Any], original: str | None = None) 
         existing = datasets.get(original if original is not None else name)
         entry = existing if isinstance(existing, CommentedMap) else CommentedMap()
         entry.fa.set_block_style()
+        # Comments after the entry belong to its last key, so they go with it
+        last = list(entry)[-1] if entry else None
+        trailing = entry.ca.items.get(last) if last is not None else None
         if "approaches" in values:
-            for key, _ in LEGACY_APPROACH_KEYS:  # now in `approaches`
-                entry.pop(key, None)
+            # The older keys are now in `approaches`, which takes their place
+            keys = list(entry)
+            legacy = [k for k, _ in LEGACY_APPROACH_KEYS if k in entry]
+            if legacy and "approaches" not in entry:
+                entry.insert(keys.index(legacy[0]), "approaches", None)
+            for key in legacy:
+                entry.pop(key)
         _set_fields(entry, values, DATASET_FIELDS)
+        if trailing is not None and entry and list(entry)[-1] != last:
+            entry.ca.items[list(entry)[-1]] = trailing
         _put(datasets, name, original, entry)
 
     return edit
