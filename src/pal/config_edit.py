@@ -45,6 +45,7 @@ from .db import Database
 from .pipeline import (
     TargetState,
     all_targets,
+    memoized,
     plan_integrate,
     split_stage_target,
     target_state,
@@ -521,6 +522,12 @@ class Impact:
 
 
 def compute_impact(old: Config, new: Config, db: Database) -> Impact:
+    # Both configs plan over the same files and jobs: read them once
+    with memoized():
+        return _compute_impact(old, new, db)
+
+
+def _compute_impact(old: Config, new: Config, db: Database) -> Impact:
     impact = Impact()
     old_targets = all_targets(old, db)
     new_targets = all_targets(new, db)

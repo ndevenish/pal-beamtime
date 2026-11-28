@@ -22,7 +22,7 @@ from typing import Any
 from .binaries import program_version, version_number
 from .config import FROZEN, RUN_STAGES, Approach, Config, DatasetRule
 from .db import Database
-from .geometry import GeometryError, read_refined
+from .geometry import DetectorGeometry, GeometryError, read_refined
 from .ranges import RangeMap
 
 logger = logging.getLogger(__name__)
@@ -77,6 +77,30 @@ def _file_identity(p: Path) -> list[Any]:
         return [str(p), st.st_size, int(st.st_mtime)]
     except FileNotFoundError:
         return [str(p), None, None]
+
+
+# Database reads, memoized like the rest (shared lists: callers only read them)
+
+
+def _runs(db: Database) -> list[dict]:
+    return _once(("runs", id(db)), db.runs)
+
+
+def _files(db: Database, run: int) -> list[dict]:
+    return _once(("files", id(db), run), lambda: db.files(run))
+
+
+def _jobs(
+    db: Database,
+    stage: str,
+    target: str,
+    states: tuple[str, ...] | None = None,
+    limit: int | None = None,
+) -> list[dict]:
+    return _once(
+        ("jobs", id(db), stage, target, states, limit),
+        lambda: db.jobs(stage=stage, target=target, states=states, limit=limit),
+    )
 
 
 def _hash(obj: Any) -> str:
@@ -136,7 +160,7 @@ def _newest_done(
     """A frozen run's result in a per-run stage: its newest finished job,
     whatever its inputs; with `approach`, its newest with that approach if it
     has one. Frozen runs are never processed again, so this never waits."""
-    jobs = db.jobs(stage=stage, target=run_target(run), states=("done",))
+    jobs = _jobs(db, stage, run_target(run), states=("done",))
     if approach is not None:
         jobs = [j for j in jobs if j["approach"] == approach] or jobs
     return jobs[0] if jobs else None
@@ -349,11 +373,26 @@ def _nexus_target(
     return NexusTarget(raw, nxs, **_nexus_corrections(config, run))
 
 
+def _read_refined(path: Path) -> DetectorGeometry:
+    """geometry.read_refined, memoized; raises GeometryError as it does."""
+    result = _once(("read_refined", str(path)), lambda: _try_read_refined(path))
+    if isinstance(result, GeometryError):
+        raise result
+    return result
+
+
+def _try_read_refined(path: Path) -> DetectorGeometry | GeometryError:
+    try:
+        return read_refined(path)
+    except GeometryError as e:
+        return e
+
+
 def _nexus_corrections(config: Config, run: int) -> dict[str, Any]:
     """The best geometry known now for a run's .nxs (see NexusTarget)."""
     if refined := config.geometry_for(run):
         try:
-            g = read_refined(refined)
+            g = _read_refined(refined)
             return {
                 "distance": g.distance,
                 "beam_centre": g.beam_centre,
@@ -377,7 +416,7 @@ def nexus_target(config: Config, db: Database, run: int) -> NexusTarget:
         raise Unresolvable(["data not ready"])
     problems: list[str] = []
     files = [
-        f for f in db.files(run) if config.detectors[f["detector"]].role == "process"
+        f for f in _files(db, run) if config.detectors[f["detector"]].role == "process"
     ]
     target = _nexus_target(config, run, files, problems)
     if target is None:
@@ -410,7 +449,7 @@ def _run_data(
         problems.append("no mask covers this run")
 
     files = [
-        f for f in db.files(run) if config.detectors[f["detector"]].role == "process"
+        f for f in _files(db, run) if config.detectors[f["detector"]].role == "process"
     ]
     if not files:
         problems.append("no data files for a processing detector")
@@ -623,11 +662,7 @@ def _not_current(
     """Why a member run has no result of a per-run stage for its current
     inputs, and its handle if that is because its result is stale (which
     waits for a person: the scheduler only runs a stage once by itself)."""
-    jobs = [
-        j
-        for j in db.jobs(stage=stage, target=run_target(run))
-        if j["state"] != "cancelled"
-    ]
+    jobs = [j for j in _jobs(db, stage, run_target(run)) if j["state"] != "cancelled"]
     if not jobs:
         return f"waiting for its first {stage} job", None
     why = (
@@ -652,7 +687,7 @@ def dataset_members(config: Config, db: Database, rule: DatasetRule) -> list[int
     """Confirmed runs that match, leaving out marked ones, except frozen runs
     with a finished integrate."""
     out = []
-    for row in db.runs():
+    for row in _runs(db):
         if row["confirmed_at"] is None:
             continue
         if row["bad"] and not (
@@ -677,7 +712,7 @@ def xes_members(config: Config, db: Database, rule: DatasetRule) -> list[int]:
     xes.process_marks, confirmed or not. Frozen runs with an XES result use
     it."""
     out = []
-    for row in db.runs():
+    for row in _runs(db):
         if row["bad"]:
             if row.get("mark") == FROZEN:
                 if row["confirmed_at"] is None or not frozen_xes(db, row["run"]):
@@ -706,7 +741,7 @@ def _dataset_status(config: Config, db: Database, name: str) -> DatasetStatus:
     missing: dict[int, str] = {}
     jobs: dict[int, dict] = {}
     stale: list[str] = []
-    frozen = {r["run"] for r in db.runs() if r.get("mark") == FROZEN}
+    frozen = {r["run"] for r in _runs(db) if r.get("mark") == FROZEN}
     for run in members:
         if run in frozen:
             job = frozen_integrate(db, run, approach)
@@ -861,7 +896,7 @@ def current_products(config: Config, db: Database) -> list[tuple[str, str]]:
 def jungfrau_files(config: Config, db: Database, run: int) -> list[dict]:
     return [
         f
-        for f in db.files(run)
+        for f in _files(db, run)
         if (det := config.detectors.get(f["detector"])) and det.kind == "jungfrau"
     ]
 
@@ -927,7 +962,8 @@ XES_UNTRACKED_VERSION = "0.1.0"
 
 def xes_version(config: Config) -> str | None:
     """What the configured xes says its version is (binaries.program_version)."""
-    return program_version(config.xes_command())
+    command = config.xes_command()
+    return _once(("xes_version", command), lambda: program_version(command))
 
 
 def _version_input(version: str | None) -> dict[str, str]:
@@ -991,7 +1027,7 @@ def _xes_dataset_status(config: Config, db: Database, name: str) -> XesDatasetSt
     detector sum (xes_sum)."""
     rule = config.datasets[name]
     approach = dataset_approach(config, rule, "xes")
-    frozen = {r["run"] for r in db.runs() if r.get("mark") == FROZEN}
+    frozen = {r["run"] for r in _runs(db) if r.get("mark") == FROZEN}
     members: list[int] = []
     missing: dict[int, str] = {}
     jobs: dict[int, dict] = {}
@@ -1243,11 +1279,11 @@ def target_state(config: Config, db: Database, stage: str, target: str) -> Targe
     latest_job: dict | None
     if stage in RUN_STAGES:
         run, approach = split_stage_target(config, stage, target)
-        jobs = db.jobs(stage=stage, target=run_target(run))
+        jobs = _jobs(db, stage, run_target(run))
         own = [j for j in jobs if j["approach"] == approach]
         latest_job = (own or jobs)[0] if jobs else None
     else:
-        latest = db.jobs(stage=stage, target=target, limit=1)
+        latest = _jobs(db, stage, target, limit=1)
         latest_job = latest[0] if latest else None
     try:
         plan = plan_for_target(config, db, stage, target)
@@ -1282,7 +1318,7 @@ def target_state(config: Config, db: Database, stage: str, target: str) -> Targe
 def all_targets(config: Config, db: Database) -> dict[str, list[str]]:
     integrate = [
         stage_target(config, "integrate", r["run"], approach)
-        for r in db.runs()
+        for r in _runs(db)
         if r["confirmed_at"] is not None and not r["bad"]
         for approach in run_approaches(config, r, "integrate")
     ]
@@ -1299,7 +1335,7 @@ def all_targets(config: Config, db: Database) -> dict[str, list[str]]:
     downstream = [product_target(d, label) for d, label in current_products(config, db)]
     xes = [
         stage_target(config, "xes", r["run"], approach)
-        for r in db.runs()
+        for r in _runs(db)
         if xes_processed(config, r) and jungfrau_files(config, db, r["run"])
         for approach in run_approaches(config, r, "xes")
     ]
