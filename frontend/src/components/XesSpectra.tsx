@@ -12,6 +12,7 @@ import { Loaded, Muted } from "./common";
 
 type Line = Schemas["XesLineOut"];
 type RunOffset = Schemas["XesRunOffset"];
+type FrameSeries = Schemas["XesFrames"];
 type Spectrum = Schemas["SpectrumOut"];
 
 const HC_EV_A = 12398.419843;
@@ -469,6 +470,228 @@ function RunOffsetsPlot({ runs, common }: { runs: RunOffset[]; common: number | 
   );
 }
 
+const FRAMES_HEIGHT = 280;
+
+/** The run and frame at record index `i`. */
+function frameAt(f: FrameSeries, i: number): { label: string; frame: number } | null {
+  let lo = 0;
+  let hi = f.runs.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const r = f.runs[mid];
+    if (i < r.start) hi = mid - 1;
+    else if (i >= r.start + r.frames) lo = mid + 1;
+    else return { label: r.label, frame: i - r.start };
+  }
+  return null;
+}
+
+/** uPlot options for the per-frame chart: each bin's median (line) and
+ * maximum (points) in the Kα and Kβ crystal areas, log scale; run starts as
+ * faint lines, excluded frames as red rings. */
+function framesOptions(f: FrameSeries, width: number, c: Colors): uPlot.Options {
+  const font = "12px system-ui, sans-serif";
+  const axis = {
+    stroke: c.muted,
+    font,
+    labelFont: font,
+    grid: { stroke: c.grid, width: 1 },
+    ticks: { stroke: c.grid, width: 1 },
+  };
+  const where = (i: number) => {
+    const a = frameAt(f, i);
+    if (!a) return "—";
+    return f.bin > 1
+      ? `${a.label} frames ${a.frame}–${a.frame + f.bin - 1}`
+      : `${a.label} frame ${a.frame}`;
+  };
+  const max = (stroke: string, label: string) => ({
+    label,
+    stroke,
+    width: 0,
+    points: { show: true, size: 4, fill: stroke, stroke },
+    value: (_u: uPlot, v: number | null) => fmtCount(v),
+  });
+  const median = (stroke: string, label: string) => ({
+    label,
+    stroke,
+    width: 1.5,
+    points: { show: false },
+    value: (_u: uPlot, v: number | null) => fmtCount(v),
+  });
+  return {
+    width,
+    height: FRAMES_HEIGHT,
+    cursor: { drag: { x: true, y: false }, points: { size: 7 } },
+    scales: { x: { time: false }, y: { distr: 3 } },
+    legend: { live: true },
+    series: [
+      { label: "Frame", value: (_u, v) => (v == null ? "—" : where(v)) },
+      median(c.series[0], `Kα areas${f.bin > 1 ? " (median)" : ""}`),
+      ...(f.bin > 1 ? [max(c.series[0], "Kα areas (max)")] : []),
+      median(c.series[2], `Kβ areas${f.bin > 1 ? " (median)" : ""}`),
+      ...(f.bin > 1 ? [max(c.series[2], "Kβ areas (max)")] : []),
+    ],
+    axes: [
+      {
+        ...axis,
+        label: f.runs.length > 1 ? `Frame (${f.runs.length} runs in order)` : "Frame",
+        values: (_u, s) => s.map((v) => v.toFixed(0)),
+      },
+      { ...axis, label: `${f.unit} in the area`, size: 64, values: (_u, s) => s.map(fmtCount) },
+    ],
+    hooks: {
+      draw: [
+        (u) => {
+          const ctx = u.ctx;
+          const px = devicePixelRatio;
+          const { left, top, width: w, height: h } = u.bbox;
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(left, top, w, h);
+          ctx.clip();
+          // Run starts
+          if (f.runs.length > 1 && f.runs.length <= 400) {
+            ctx.strokeStyle = c.grid;
+            ctx.lineWidth = px;
+            for (const r of f.runs.slice(1)) {
+              const x = u.valToPos(r.start, "x", true);
+              ctx.beginPath();
+              ctx.moveTo(x, top);
+              ctx.lineTo(x, top + h);
+              ctx.stroke();
+            }
+          }
+          // Excluded frames, at their bin's maximum
+          ctx.strokeStyle = c.reference;
+          ctx.lineWidth = 2 * px;
+          for (const i of f.excluded) {
+            const b = Math.floor(i / f.bin);
+            const y = Math.max(f.ka_max[b] ?? 0, f.kb_max[b] ?? 0);
+            if (y <= 0) continue;
+            ctx.beginPath();
+            ctx.arc(u.valToPos(i, "x", true), u.valToPos(y, "y", true), 6 * px, 0, 2 * Math.PI);
+            ctx.stroke();
+          }
+          ctx.restore();
+        },
+      ],
+    },
+  };
+}
+
+function FramesPlot({ f }: { f: FrameSeries }) {
+  const box = useRef<HTMLDivElement>(null);
+  const plotRef = useRef<uPlot | null>(null);
+  const dark = useMediaQuery("(prefers-color-scheme: dark)");
+  const data = useMemo(() => {
+    // Log scale: zero or negative values can't be drawn
+    const pos = (v: number[]) => v.map((y) => (y > 0 ? y : null));
+    return [
+      f.x,
+      pos(f.ka_median),
+      ...(f.bin > 1 ? [pos(f.ka_max)] : []),
+      pos(f.kb_median),
+      ...(f.bin > 1 ? [pos(f.kb_max)] : []),
+    ] as uPlot.AlignedData;
+  }, [f]);
+
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const plot = new uPlot(
+      framesOptions(f, el.clientWidth || 600, dark ? COLORS.dark : COLORS.light),
+      data,
+      el,
+    );
+    plotRef.current = plot;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth && el.clientWidth !== plot.width)
+        plot.setSize({ width: el.clientWidth, height: FRAMES_HEIGHT });
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      plot.destroy();
+      plotRef.current = null;
+    };
+  }, [f, data, dark]);
+
+  /** Zoom to a few hundred frames around record index `i`. */
+  const zoomTo = (i: number) => {
+    const span = Math.max(200, f.bin * 100);
+    plotRef.current?.setScale("x", {
+      min: Math.max(0, i - span / 2),
+      max: Math.min(f.frames, i + span / 2),
+    });
+  };
+
+  return (
+    <>
+      <Box
+        ref={box}
+        sx={{
+          width: "100%",
+          minWidth: 0,
+          "& .u-legend": { textAlign: "left", fontSize: 12, color: "text.primary" },
+          "& .u-legend .u-series th": { fontWeight: 400 },
+          "& .u-select": { background: dark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.07)" },
+        }}
+      />
+      {f.peaks.length > 0 && (
+        <Typography variant="body2" component="div" sx={{ mt: 0.5 }}>
+          Brightest frames against their run&apos;s median (click to zoom):{" "}
+          {f.peaks.map((p, k) => (
+            <Box
+              key={p.index}
+              component="span"
+              onClick={() => zoomTo(p.index)}
+              sx={{
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+                color: p.excluded ? "error.main" : "primary.main",
+                "&:hover": { textDecoration: "underline" },
+              }}
+            >
+              {p.label} #{p.frame} {p.ratio.toFixed(1)}×{p.excluded ? " (excluded)" : ""}
+              {k < f.peaks.length - 1 ? ", " : ""}
+            </Box>
+          ))}
+        </Typography>
+      )}
+    </>
+  );
+}
+
+/** A job's per-frame intensity in the crystal areas, if its xes kept one. */
+function XesFrames({ jobId }: { jobId: number }) {
+  const query = useQuery({
+    queryKey: ["frames", jobId],
+    queryFn: () =>
+      call(client.GET("/api/jobs/{job_id}/frames", { params: { path: { job_id: jobId } } })),
+    staleTime: Infinity,
+  });
+  const f = query.data;
+  if (!f) return null;
+  const nEx = f.excluded.length;
+  return (
+    <Box sx={{ mt: 2 }}>
+      <Typography variant="h3" sx={{ mb: 0.5 }}>
+        Intensity per frame
+      </Typography>
+      <Muted>
+        Energy in the crystal areas (each crystal&apos;s columns, its rows ± 40) in each of{" "}
+        {f.frames.toLocaleString()} frames
+        {f.bin > 1 ? `, in bins of ${f.bin} (line: median, points: brightest frame)` : ""}. A frame
+        where the beam hits something iron-rich stands far above the rest.
+        {nEx > 0 ? ` ${nEx} frame${nEx > 1 ? "s" : ""} excluded (red).` : ""} Drag to zoom,
+        double-click to reset.
+      </Muted>
+      <FramesPlot f={f} />
+    </Box>
+  );
+}
+
 function statsLine(stats: Record<string, unknown>): string {
   const parts = [];
   if (typeof stats.runs_read === "number" && stats.runs_read > 1)
@@ -547,6 +770,7 @@ export function XesSpectra({ jobId }: { jobId: number }) {
                 />
               </Box>
             )}
+            <XesFrames jobId={s.job_id} />
           </>
         ) : (
           <Muted>Job {s.job_id} has no spectra.</Muted>

@@ -591,6 +591,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/jobs/{job_id}/frames": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Job Frames
+     * @description An xes or xes_reduce job's per-frame crystal-area intensity; null if
+     *     its xes kept no per-frame record.
+     */
+    get: operations["job_frames_api_jobs__job_id__frames_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/jobs/{job_id}/log": {
     parameters: {
       query?: never;
@@ -2847,6 +2868,96 @@ export interface components {
       stale: string[];
       state: components["schemas"]["TargetStateOut"];
     };
+    /** XesFramePeak */
+    XesFramePeak: {
+      /**
+       * Excluded
+       * @description excluded by --reject-frames
+       */
+      excluded: boolean;
+      /**
+       * Frame
+       * @description frame number within its run
+       */
+      frame: number;
+      /**
+       * Index
+       * @description index in the record (the chart's x)
+       */
+      index: number;
+      /** Label */
+      label: string;
+      /**
+       * Ratio
+       * @description its crystal-area intensity / its run's median
+       */
+      ratio: number;
+      /** Run */
+      run: number | null;
+    };
+    /** XesFrameRun */
+    XesFrameRun: {
+      /** Frames */
+      frames: number;
+      /**
+       * Label
+       * @description as xes names the run, e.g. 0000283
+       */
+      label: string;
+      /** Run */
+      run: number | null;
+      /**
+       * Start
+       * @description index of its first frame in the record
+       */
+      start: number;
+    };
+    /**
+     * XesFrames
+     * @description An xes or xes_reduce job's per-frame intensity in the crystal areas,
+     *     binned (each bin's median and maximum, so single-frame spikes show).
+     */
+    XesFrames: {
+      /**
+       * Bin
+       * @description frames per bin
+       */
+      bin: number;
+      /**
+       * Excluded
+       * @description record indices of excluded frames
+       */
+      excluded: number[];
+      /** Frames */
+      frames: number;
+      /** Job Id */
+      job_id: number;
+      /** Ka Max */
+      ka_max: number[];
+      /** Ka Median */
+      ka_median: number[];
+      /** Kb Max */
+      kb_max: number[];
+      /** Kb Median */
+      kb_median: number[];
+      /**
+       * Peaks
+       * @description frames ≥2× their run's median (and excluded ones), brightest first
+       */
+      peaks: components["schemas"]["XesFramePeak"][];
+      /** Runs */
+      runs: components["schemas"]["XesFrameRun"][];
+      /**
+       * Unit
+       * @enum {string}
+       */
+      unit: "photons" | "keV";
+      /**
+       * X
+       * @description first frame index of each bin
+       */
+      x: number[];
+    };
     /** XesLineOut */
     XesLineOut: {
       /**
@@ -3898,6 +4009,37 @@ export interface operations {
         };
         content: {
           "application/octet-stream": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  job_frames_api_jobs__job_id__frames_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["XesFrames"] | null;
         };
       };
       /** @description Validation Error */

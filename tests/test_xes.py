@@ -17,7 +17,7 @@ from pal.pipeline import (
 from pal.scheduler import Scheduler
 from pal.watcher import Watcher
 from pal.web.app import create_app
-from pal.xes import read_lines, reference_lines
+from pal.xes import read_frames, read_lines, reference_lines
 
 
 def xes_config(factory, calibration: dict | None = None) -> None:
@@ -288,6 +288,22 @@ def test_api(factory, clock):
         ]
         assert all(o["time"] is not None for o in offsets)
         assert spectra["run_offsets"] == []
+
+        frames = client.get(f"/api/jobs/{reduce_id}/frames").json()
+        assert frames["unit"] == "photons" and frames["frames"] == 20
+        assert [(r["run"], r["start"], r["frames"]) for r in frames["runs"]] == [
+            (1, 0, 10),
+            (2, 10, 10),
+        ]
+        assert frames["bin"] == 1 and frames["ka_max"][17] == pytest.approx(1000.0)
+        assert frames["excluded"] == [17]
+        (peak,) = frames["peaks"]
+        assert (peak["run"], peak["frame"], peak["index"]) == (2, 7, 17)
+        assert peak["ratio"] == pytest.approx(1010 / 20) and peak["excluded"]
+        binned = read_frames(Path(engine.db.job(reduce_id)["workdir"]), max_points=4)
+        assert binned is not None and binned.bin == 5 and binned.x == [0, 5, 10, 15]
+        assert binned.ka_max[3] == pytest.approx(1000.0)
+        assert binned.ka_median[3] == pytest.approx(10.0)
 
         r = client.post(
             "/api/resubmit", json={"stage": "xes", "targets": ["run:1"], "who": "t"}

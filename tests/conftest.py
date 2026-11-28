@@ -173,6 +173,14 @@ def write_xes_outputs(workdir: Path) -> None:
             "run,y_offset,signal_photons,frames\n"
             + "".join(f"{r},{-20 - i},{1000.0 + i},1000\n" for i, r in enumerate(runs))
         )
+    # Per-frame record: 10 frames per run, the last run's frame 7 a hit (excluded)
+    frames = ["run,frame,ka_area_kev,kb_area_kev,detector_kev,excluded"]
+    for k, r in enumerate(runs):
+        for f in range(10):
+            hit = k == len(runs) - 1 and f == 7
+            ka = 6403.84 if hit else 64.0384
+            frames.append(f"{r},{f},{ka:.4f},70.5798,1000.0,{int(hit)}")
+    (out / f"run_{label}_frames.csv").write_text("\n".join(frames) + "\n")
     rows = ["energy_ev,wavelength_a,signal_photons,error,n_rois"]
     for i in range(5):
         e = 6402.84 + 0.5 * i

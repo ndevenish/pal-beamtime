@@ -104,6 +104,7 @@ from ..xes import (
     lost_crystals,
     match_previous,
     read_calibration,
+    read_frames,
     read_lines,
     read_run_offsets,
     reference_lines,
@@ -411,6 +412,42 @@ class XesSpectra(Model):
         default_factory=list,
         description="xes_reduce with --align-runs: each run's y offset before the "
         "runs were added, in the order given; empty otherwise",
+    )
+
+
+class XesFrameRun(Model):
+    label: str = Field(description="as xes names the run, e.g. 0000283")
+    run: int | None
+    start: int = Field(description="index of its first frame in the record")
+    frames: int
+
+
+class XesFramePeak(Model):
+    label: str
+    run: int | None
+    frame: int = Field(description="frame number within its run")
+    index: int = Field(description="index in the record (the chart's x)")
+    ratio: float = Field(description="its crystal-area intensity / its run's median")
+    excluded: bool = Field(description="excluded by --reject-frames")
+
+
+class XesFrames(Model):
+    """An xes or xes_reduce job's per-frame intensity in the crystal areas,
+    binned (each bin's median and maximum, so single-frame spikes show)."""
+
+    job_id: int
+    unit: Literal["photons", "keV"]
+    frames: int
+    bin: int = Field(description="frames per bin")
+    runs: list[XesFrameRun]
+    x: list[int] = Field(description="first frame index of each bin")
+    ka_median: list[float]
+    ka_max: list[float]
+    kb_median: list[float]
+    kb_max: list[float]
+    excluded: list[int] = Field(description="record indices of excluded frames")
+    peaks: list[XesFramePeak] = Field(
+        description="frames ≥2× their run's median (and excluded ones), brightest first"
     )
 
 
@@ -2216,6 +2253,20 @@ def build_router(engine: Engine) -> APIRouter:
                 for o in offsets
             ],
         )
+
+    @api.get("/jobs/{job_id}/frames")
+    def job_frames(job_id: int) -> XesFrames | None:
+        """An xes or xes_reduce job's per-frame crystal-area intensity; null if
+        its xes kept no per-frame record."""
+        job = engine.db.job(job_id)
+        if job is None:
+            raise HTTPException(404, f"No job {job_id}")
+        if job["stage"] not in ("xes", "xes_reduce"):
+            raise _invalid(f"Job {job_id} is a {job['stage']} job, with no frames")
+        series = read_frames(Path(job["workdir"]))
+        if series is None:
+            return None
+        return XesFrames.model_validate({"job_id": job_id, **asdict(series)})
 
     def _dimple_job(job_id: int) -> tuple[dict, Path]:
         """A downstream job, and its dimple output directory."""

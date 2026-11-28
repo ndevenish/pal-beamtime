@@ -127,7 +127,13 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   before adding, for a sample that wanders between runs; give it with the
   xes_reduce approach's `extra_args`) also shows *Per-run alignment*: each
   run's own y offset and its signal per 1000 frames, against when the run was
-  taken, with the combined offset dashed.
+  taken, with the combined offset dashed. Jobs from an xes that keeps a
+  per-frame record also show *Intensity per frame*: each frame's energy in the
+  crystal areas (log scale, runs in order; long records binned, with each bin's
+  median and brightest frame). A frame where the beam hit something iron-rich
+  stands far above the rest. The frames brightest against their run's median are
+  listed under it, and clicking one zooms the chart to it. Frames excluded by
+  `xes process --reject-frames` are ringed in red.
 
   **Calibrating.** A run tagged `Foil` has *Generate XES calibration* on its
   run page (the XES calibration page can start one from any run too). It

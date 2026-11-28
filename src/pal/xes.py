@@ -11,6 +11,10 @@ ROI names start with their line's tag (FeKa_y61 belongs to FeKa).
 With --combine --align-runs, also:
   run_<label>_run_offsets.csv  each run's own y offset before the runs were added:
                                run, y_offset, signal_photons, frames
+From xes versions that keep a per-frame record, also:
+  run_<label>_frames.csv       each frame's energy (keV) in the Kα and Kβ crystal
+                               areas: run, frame, ka_area_kev, kb_area_kev,
+                               detector_kev, excluded (by --reject-frames)
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ from __future__ import annotations
 import csv
 import math
 import re
+import statistics
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -190,6 +195,153 @@ def read_run_offsets(workdir: Path) -> list[RunOffset]:
                     frames=int(frames),
                 )
             )
+    return out
+
+
+_FRAMES_HEADER = [
+    "run",
+    "frame",
+    "ka_area_kev",
+    "kb_area_kev",
+    "detector_kev",
+    "excluded",
+]
+
+
+@dataclass
+class FrameRunSpan:
+    """One run's frames within a job's per-frame record."""
+
+    label: str
+    run: int | None
+    start: int  # index of its first frame in the record
+    frames: int
+
+
+@dataclass
+class FramePeak:
+    """A frame far above its run's typical crystal-area intensity."""
+
+    label: str
+    run: int | None
+    frame: int  # within its run
+    index: int  # in the record
+    ratio: float  # its Kα+Kβ area intensity / its run's median
+    excluded: bool
+
+
+@dataclass
+class FrameSeries:
+    """A job's per-frame crystal-area intensity, binned for plotting: each bin's
+    median and maximum, so single-frame spikes survive binning."""
+
+    unit: str  # "photons" (of the element's Kα1/Kβ1,3) or "keV"
+    frames: int
+    bin: int  # frames per bin
+    runs: list[FrameRunSpan]
+    x: list[int]  # first frame index of each bin
+    ka_median: list[float]
+    ka_max: list[float]
+    kb_median: list[float]
+    kb_max: list[float]
+    excluded: list[int]  # record indices
+    peaks: list[
+        FramePeak
+    ]  # the brightest frames relative to their run, brightest first
+
+
+def _element(workdir: Path) -> str | None:
+    """The element of a job's merged spectra (from run_<label>_<El><Ka|Kb>.csv)."""
+    for path in sorted((workdir / SPECTRA_DIR).glob("run_*.csv")):
+        match = _MERGED.match(path.stem)
+        if match and match["element"] in LINES:
+            return match["element"]
+    return None
+
+
+def read_frames(
+    workdir: Path, max_points: int = 4000, n_peaks: int = 20
+) -> FrameSeries | None:
+    """A job's per-frame record, binned to at most `max_points` bins; None if
+    it has none (made by an older xes)."""
+    spectra = workdir / SPECTRA_DIR
+    paths = sorted(spectra.glob("run_*_frames.csv")) if spectra.is_dir() else []
+    if not paths:
+        return None
+    labels: list[str] = []
+    frame_no: list[int] = []
+    ka: list[float] = []
+    kb: list[float] = []
+    excluded: list[bool] = []
+    with paths[0].open(newline="", encoding="utf-8") as f:
+        reader = csv.reader(f)
+        if next(reader, None) != _FRAMES_HEADER:
+            return None
+        for row in reader:
+            if len(row) != len(_FRAMES_HEADER):
+                continue
+            a, b = _number(row[2]), _number(row[3])
+            if a is None or b is None or not row[1].isdigit():
+                continue
+            labels.append(row[0])
+            frame_no.append(int(row[1]))
+            ka.append(a)
+            kb.append(b)
+            excluded.append(row[5] == "1")
+    n = len(ka)
+    if not n:
+        return None
+    element = _element(workdir)
+    unit = "keV"
+    if element is not None:
+        ka = [v / (LINES[element]["Kα1"] / 1000) for v in ka]
+        kb = [v / (LINES[element]["Kβ1,3"] / 1000) for v in kb]
+        unit = "photons"
+    runs: list[FrameRunSpan] = []
+    for i, label in enumerate(labels):
+        if not runs or runs[-1].label != label:
+            runs.append(
+                FrameRunSpan(label, int(label) if label.isdigit() else None, i, 0)
+            )
+        runs[-1].frames += 1
+    peaks: list[FramePeak] = []
+    for span in runs:
+        idx = range(span.start, span.start + span.frames)
+        totals = [ka[i] + kb[i] for i in idx]
+        typical = statistics.median(
+            [t for i, t in zip(idx, totals, strict=True) if not excluded[i]] or totals
+        )
+        if typical <= 0:
+            continue
+        for i, t in zip(idx, totals, strict=True):
+            ratio = t / typical
+            if ratio >= 2 or excluded[i]:
+                peaks.append(
+                    FramePeak(span.label, span.run, frame_no[i], i, ratio, excluded[i])
+                )
+    peaks.sort(key=lambda p: -p.ratio)
+    size = max(1, math.ceil(n / max_points))
+    out = FrameSeries(
+        unit=unit,
+        frames=n,
+        bin=size,
+        runs=runs,
+        x=[],
+        ka_median=[],
+        ka_max=[],
+        kb_median=[],
+        kb_max=[],
+        excluded=[i for i, e in enumerate(excluded) if e],
+        peaks=peaks[:n_peaks],
+    )
+    for start in range(0, n, size):
+        ka_bin = ka[start : start + size]
+        kb_bin = kb[start : start + size]
+        out.x.append(start)
+        out.ka_median.append(statistics.median(ka_bin))
+        out.ka_max.append(max(ka_bin))
+        out.kb_median.append(statistics.median(kb_bin))
+        out.kb_max.append(max(kb_bin))
     return out
 
 
