@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -118,3 +119,47 @@ class Pinner:
         finally:
             tmp.unlink(missing_ok=True)
         return copy, digest
+
+
+# What `--version` printed, by program file (path, size, mtime_ns), and the
+# last version seen for each path, used while it is being rebuilt
+_versions: dict[tuple[str, int, int], str | None] = {}
+_last_version: dict[str, str | None] = {}
+_VERSION_NUMBER = re.compile(r"\b(\d+\.\d+\.\d+)\b")
+
+
+def program_version(command: str, clock: Callable[[], float] = time.time) -> str | None:
+    """What `command --version` prints (e.g. `xes 0.1.1 (c109080
+    2026-11-28)`), read once per build of the file. While the file is being
+    rebuilt, the version of the build before it; None if it can't be run or
+    was never seen. A command on PATH is looked up there."""
+    path_text = command if "/" in command else shutil.which(command)
+    if not path_text:
+        return None
+    path = Path(path_text)
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    key = (str(path), st.st_size, st.st_mtime_ns)
+    if key in _versions:
+        return _versions[key]
+    if clock() - st.st_mtime < SETTLE_SECONDS:
+        return _last_version.get(str(path))
+    try:
+        result = subprocess.run(
+            [str(path), "--version"], capture_output=True, text=True, timeout=30
+        )
+        version = result.stdout.strip() or None if result.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        version = None
+    _versions[key] = version
+    _last_version[str(path)] = version
+    return version
+
+
+def version_number(version: str | None) -> str | None:
+    """The `MAJOR.MINOR.PATCH` in a version text, which says whether results
+    may differ (the commit and date after it don't)."""
+    m = _VERSION_NUMBER.search(version or "")
+    return m[1] if m else None

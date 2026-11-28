@@ -381,13 +381,7 @@ class Scheduler:
                     finished_at=time.time(),
                 )
                 continue
-            if plan.input_hash != job["input_hash"]:
-                self.db.update_job(
-                    job["id"],
-                    state="cancelled",
-                    message="inputs changed before submission",
-                    finished_at=time.time(),
-                )
+            if plan.input_hash != job["input_hash"] and not self._replan(job, plan):
                 continue
             if not self._nexus_ready(job, plan):
                 continue
@@ -429,6 +423,40 @@ class Scheduler:
                 room = group_room[1]
                 room[group] = room.get(group, group_room[2]) - 1
         return submitted
+
+    def _replan(self, job: dict, plan: Plan) -> bool:
+        """A queued job whose inputs changed before submission (new files, a
+        new xes version) goes ahead with them, as anyone queueing it with
+        current inputs meant, unless its approach changed (that waits for a
+        person) or another job already has them. Returns whether it goes."""
+        other = self.db.job_for_hash(plan.stage, plan.target, plan.input_hash)
+        if (
+            job["approach"] != plan.approach_name
+            or job["fingerprint"] != plan.fingerprint
+            or (other and other["id"] != job["id"] and other["state"] != "cancelled")
+        ):
+            self.db.update_job(
+                job["id"],
+                state="cancelled",
+                message="inputs changed before submission",
+                finished_at=time.time(),
+            )
+            return False
+        inputs = {**plan.inputs, "context": plan.context}
+        for key in ("cells", "partial_of", "calibrate"):
+            if key in (job.get("inputs") or {}):
+                inputs.setdefault(key, job["inputs"][key])
+        self.db.update_job(
+            job["id"],
+            input_hash=plan.input_hash,
+            inputs=json.dumps(inputs, default=str),
+            workdir=str(plan.workdir(self.config)),
+        )
+        job.update(input_hash=plan.input_hash, inputs=inputs)
+        logger.info(
+            "Job %s: inputs changed while queued; going with the new ones", job["id"]
+        )
+        return True
 
     def _queue_order(self, queued: list[dict]) -> list[dict]:
         """Oldest first, except that a characterise rerun (of a run that has

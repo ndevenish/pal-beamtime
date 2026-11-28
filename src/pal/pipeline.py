@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .binaries import program_version, version_number
 from .config import FROZEN, RUN_STAGES, Approach, Config, DatasetRule
 from .db import Database
 from .geometry import GeometryError, read_refined
@@ -901,13 +902,51 @@ def plan_xes(
         "xes": config.xes_command(),
         "nproc": None,
     }
+    version = xes_version(config)
     hash_inputs = {
         "calibration": file_identity(calibration),
         "files": sorted([f["path"], f["size"], int(f["mtime"])] for f in files),
+        **_version_input(version),
     }
     return Plan(
-        "xes", run_target(run), approach_name, approach_def, context, hash_inputs
+        "xes",
+        run_target(run),
+        approach_name,
+        approach_def,
+        context,
+        hash_inputs,
+        inputs={"xes_version": version},
     )
+
+
+# XES results made before pal tracked xes's version are taken to be from
+# this one, which therefore isn't part of the input hash: tracking it changed
+# no results. Any other version is, so bumping it makes them stale.
+XES_UNTRACKED_VERSION = "0.1.0"
+
+
+def xes_version(config: Config) -> str | None:
+    """What the configured xes says its version is (binaries.program_version)."""
+    return program_version(config.xes_command())
+
+
+def _version_input(version: str | None) -> dict[str, str]:
+    number = version_number(version)
+    if number is None or number == XES_UNTRACKED_VERSION:
+        return {}
+    return {"xes_version": number}
+
+
+def recorded_xes_version(job: dict) -> str | None:
+    """The xes version a job recorded: in its inputs, or (older jobs) the
+    xes_version.txt it wrote."""
+    version = (job.get("inputs") or {}).get("xes_version")
+    if version:
+        return version
+    try:
+        return (Path(job["workdir"]) / "xes_version.txt").read_text().strip() or None
+    except OSError:
+        return None
 
 
 @dataclass
@@ -1042,9 +1081,11 @@ def plan_xes_reduce(
         "xes": config.xes_command(),
         "nproc": None,
     }
+    version = xes_version(config)
     hash_inputs = {
         "xes": sorted([j["id"], j["input_hash"]] for j in jobs),
         "calibration": file_identity(calibration),
+        **_version_input(version),
     }
     return Plan(
         "xes_reduce",
@@ -1054,6 +1095,7 @@ def plan_xes_reduce(
         context,
         hash_inputs,
         inputs={
+            "xes_version": version,
             "xes_jobs": [j["id"] for j in jobs],
             **({"partial_of": len(status.members)} if not status.complete else {}),
         },
@@ -1227,6 +1269,11 @@ def target_state(config: Config, db: Database, stage: str, target: str) -> Targe
         or latest_job["approach"] != plan.approach_name
     ):
         why = f"approach changed ({latest_job['approach']} -> {plan.approach_name})"
+    elif stage in ("xes", "xes_reduce") and (
+        before := version_number(recorded_xes_version(latest_job))
+        or XES_UNTRACKED_VERSION
+    ) != (now := version_number(plan.inputs.get("xes_version")) or before):
+        why = f"xes version changed ({before} -> {now})"
     else:
         why = "inputs changed"
     return TargetState(stage, target, "stale", why, latest_job, plan)

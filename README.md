@@ -121,7 +121,11 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   spectra stale. A dataset whose runs span two calibrations isn't reduced
   (xes sums detector images, which only line up within one): split it by
   runs. `xes.program` is the binary; one under a cargo `target/` directory is
-  copied once per build, like quicken. The run page, the dataset card and the
+  copied once per build, like quicken. Its version number (`xes --version`,
+  e.g. `0.1.1` of `xes 0.1.1 (c109080 2026-11-28)`) is part of every XES
+  result's inputs: bump it in xes's `Cargo.toml` when outputs or results
+  change, and older results show as stale ("xes version changed") for the
+  Stale page to reprocess; rebuilding without a bump changes nothing. The run page, the dataset card and the
   job page plot the spectra (Kα and Kβ, energy below and wavelength above,
   reference lines marked; drag to zoom, double-click to reset, "Each crystal"
   overlays each analyser crystal, scaled). A reduce made with
