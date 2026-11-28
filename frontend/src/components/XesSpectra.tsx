@@ -77,9 +77,19 @@ function fmtCount(v: number | null): string {
   return v == null ? "—" : Math.abs(v) >= 1e4 ? v.toExponential(3) : v.toFixed(1);
 }
 
-function options(line: Line, width: number, c: Colors, crystals: boolean): uPlot.Options {
+/** `compact`: a small plot of the merged line alone, for the Datasets
+ * listing: no legend, cursor, wavelength axis or axis titles, and the
+ * reference lines labelled by name only. */
+function options(
+  line: Line,
+  width: number,
+  c: Colors,
+  crystals: boolean,
+  height = 320,
+  compact = false,
+): uPlot.Options {
   const m = line.merged;
-  const font = "12px system-ui, sans-serif";
+  const font = compact ? "10px system-ui, sans-serif" : "12px system-ui, sans-serif";
   const axis = {
     stroke: c.muted,
     font,
@@ -87,12 +97,36 @@ function options(line: Line, width: number, c: Colors, crystals: boolean): uPlot
     grid: { stroke: c.grid, width: 1 },
     ticks: { stroke: c.grid, width: 1 },
   };
+  const wavelengthAxis: uPlot.Axis = {
+    ...axis,
+    scale: "x",
+    side: 0,
+    label: "Wavelength (Å)",
+    grid: { show: false },
+    // Ticks at round wavelengths, placed on the energy scale
+    splits: (_u, _i, min, max) => {
+      const lo = HC_EV_A / max;
+      const hi = HC_EV_A / min;
+      const step = niceStep((hi - lo) / 6);
+      const out = [];
+      for (let w = Math.ceil(lo / step) * step; w <= hi; w += step) out.push(HC_EV_A / w);
+      return out;
+    },
+    values: (_u, splits) => {
+      if (splits.length < 2) return splits.map((e) => (HC_EV_A / e).toFixed(4));
+      const step = Math.abs(HC_EV_A / splits[0] - HC_EV_A / splits[1]);
+      const digits = Math.max(0, Math.ceil(-Math.log10(step) + 0.01));
+      return splits.map((e) => (HC_EV_A / e).toFixed(digits));
+    },
+  };
   return {
     width,
-    height: 320,
-    cursor: { drag: { x: true, y: false }, points: { size: 7 } },
+    height,
+    cursor: compact
+      ? { show: false, drag: { x: false, y: false } }
+      : { drag: { x: true, y: false }, points: { size: 7 } },
     scales: { x: { time: false } },
-    legend: { live: true },
+    legend: compact ? { show: false } : { live: true },
     series: [
       { label: "Energy", value: (_u, v) => fmtEnergy(v) },
       {
@@ -111,36 +145,20 @@ function options(line: Line, width: number, c: Colors, crystals: boolean): uPlot
           }))
         : []),
     ],
-    axes: [
-      {
-        ...axis,
-        label: "Energy (eV)",
-        values: (_u, splits) => splits.map((v) => v.toFixed(0)),
-      },
-      { ...axis, label: "Photons", size: 64, values: (_u, s) => s.map(fmtCount) },
-      {
-        ...axis,
-        scale: "x",
-        side: 0,
-        label: "Wavelength (Å)",
-        grid: { show: false },
-        // Ticks at round wavelengths, placed on the energy scale
-        splits: (_u, _i, min, max) => {
-          const lo = HC_EV_A / max;
-          const hi = HC_EV_A / min;
-          const step = niceStep((hi - lo) / 6);
-          const out = [];
-          for (let w = Math.ceil(lo / step) * step; w <= hi; w += step) out.push(HC_EV_A / w);
-          return out;
-        },
-        values: (_u, splits) => {
-          if (splits.length < 2) return splits.map((e) => (HC_EV_A / e).toFixed(4));
-          const step = Math.abs(HC_EV_A / splits[0] - HC_EV_A / splits[1]);
-          const digits = Math.max(0, Math.ceil(-Math.log10(step) + 0.01));
-          return splits.map((e) => (HC_EV_A / e).toFixed(digits));
-        },
-      },
-    ],
+    axes: compact
+      ? [
+          { ...axis, size: 24, values: (_u, splits) => splits.map((v) => v.toFixed(0)) },
+          { ...axis, size: 40, values: (_u, s) => s.map(fmtCount) },
+        ]
+      : [
+          {
+            ...axis,
+            label: "Energy (eV)",
+            values: (_u, splits) => splits.map((v) => v.toFixed(0)),
+          },
+          { ...axis, label: "Photons", size: 64, values: (_u, s) => s.map(fmtCount) },
+          wavelengthAxis,
+        ],
     hooks: {
       // Error band under the merged line, before the series are drawn
       drawAxes: [
@@ -183,7 +201,7 @@ function options(line: Line, width: number, c: Colors, crystals: boolean): uPlot
             .filter((r) => r.energy_ev >= min && r.energy_ev <= max)
             .sort((a, b) => a.energy_ev - b.energy_ev);
           ctx.save();
-          ctx.font = `${11 * px}px system-ui, sans-serif`;
+          ctx.font = `${(compact ? 10 : 11) * px}px system-ui, sans-serif`;
           const rowEnds: number[] = [];
           for (const r of shown) {
             const x = u.valToPos(r.energy_ev, "x", true);
@@ -196,18 +214,16 @@ function options(line: Line, width: number, c: Colors, crystals: boolean): uPlot
             ctx.stroke();
             ctx.setLineDash([]);
             // Two-line label; a lower row when it would overlap the last one
-            const texts = [
-              r.label,
-              `${r.energy_ev.toFixed(2)} eV`,
-              `${r.wavelength_a.toFixed(4)} Å`,
-            ];
+            const texts = compact
+              ? [r.label]
+              : [r.label, `${r.energy_ev.toFixed(2)} eV`, `${r.wavelength_a.toFixed(4)} Å`];
             const tw = Math.max(...texts.map((t) => ctx.measureText(t).width));
             const right = x + 4 * px + tw > left + w;
             const x0 = right ? x - 4 * px - tw : x + 4 * px;
             let row = rowEnds.findIndex((end) => end < Math.min(x0, x));
             if (row < 0) row = rowEnds.length;
             rowEnds[row] = Math.max(x0 + tw, x);
-            const y0 = top + (6 + row * 44) * px;
+            const y0 = top + (6 + row * (compact ? 14 : 44)) * px;
             ctx.fillStyle = c.ink;
             ctx.textBaseline = "top";
             texts.forEach((t, k) => {
@@ -222,7 +238,17 @@ function options(line: Line, width: number, c: Colors, crystals: boolean): uPlot
   };
 }
 
-function LinePlot({ line, crystals }: { line: Line; crystals: boolean }) {
+function LinePlot({
+  line,
+  crystals,
+  height = 320,
+  compact = false,
+}: {
+  line: Line;
+  crystals: boolean;
+  height?: number;
+  compact?: boolean;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const dark = useMediaQuery("(prefers-color-scheme: dark)");
   const data = useMemo(() => {
@@ -239,20 +265,27 @@ function LinePlot({ line, crystals }: { line: Line; crystals: boolean }) {
     const el = box.current;
     if (!el) return;
     const plot = new uPlot(
-      options(line, el.clientWidth || 600, dark ? COLORS.dark : COLORS.light, crystals),
+      options(
+        line,
+        el.clientWidth || 600,
+        dark ? COLORS.dark : COLORS.light,
+        crystals,
+        height,
+        compact,
+      ),
       data,
       el,
     );
     const observer = new ResizeObserver(() => {
       if (el.clientWidth && el.clientWidth !== plot.width)
-        plot.setSize({ width: el.clientWidth, height: 320 });
+        plot.setSize({ width: el.clientWidth, height });
     });
     observer.observe(el);
     return () => {
       observer.disconnect();
       plot.destroy();
     };
-  }, [line, data, dark, crystals]);
+  }, [line, data, dark, crystals, height, compact]);
 
   return (
     <Box
@@ -520,5 +553,45 @@ export function XesSpectra({ jobId }: { jobId: number }) {
         )
       }
     </Loaded>
+  );
+}
+
+/** A finished xes_reduce job's merged lines as small plots side by side,
+ * `height` pixels tall, with no controls: for the Datasets listing. */
+export function XesSpectraCompact({ jobId, height }: { jobId: number; height: number }) {
+  const query = useQuery({
+    queryKey: ["spectra", jobId, "merged"],
+    queryFn: () =>
+      call(
+        client.GET("/api/jobs/{job_id}/spectra", {
+          params: { path: { job_id: jobId }, query: { crystals: false } },
+        }),
+      ),
+    staleTime: Infinity,
+  });
+  const lines = query.data?.lines ?? [];
+  const title = 18;
+  return (
+    <Box
+      sx={{
+        display: "grid",
+        gridTemplateColumns: `repeat(${Math.max(lines.length, 1)}, minmax(0, 1fr))`,
+        gap: 1,
+        height,
+      }}
+    >
+      {query.isError ? (
+        <Muted>No spectra</Muted>
+      ) : (
+        lines.map((line) => (
+          <Box key={line.tag} sx={{ minWidth: 0 }}>
+            <Typography variant="body2" sx={{ height: title, lineHeight: `${title}px` }}>
+              {line.element} {GREEK[line.emission]}
+            </Typography>
+            <LinePlot line={line} crystals={false} height={height - title} compact />
+          </Box>
+        ))
+      )}
+    </Box>
   );
 }

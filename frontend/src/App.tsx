@@ -1,5 +1,6 @@
 import { Route, Routes } from "react-router";
 import Layout from "./components/Layout";
+import DatasetDetail from "./pages/DatasetDetail";
 import Datasets from "./pages/Datasets";
 import ImageViewer from "./pages/ImageViewer";
 import JobLog from "./pages/JobLog";
@@ -29,6 +30,7 @@ export default function App() {
         <Route path="runs/:run" element={<RunDetail />} />
         <Route path="pending" element={<Pending />} />
         <Route path="datasets" element={<Datasets />} />
+        <Route path="datasets/:name" element={<DatasetDetail />} />
         <Route path="stale" element={<Stale />} />
         <Route path="jobs" element={<Jobs />} />
         <Route path="xes" element={<XesCalibration />} />

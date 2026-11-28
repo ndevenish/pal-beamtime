@@ -67,7 +67,8 @@ function blank(page: Page): Values {
 }
 const RULE_FIELDS = ["sample", "chips", "runs", "tags"] as const;
 
-function valuesOf(row: Row): Values {
+// eslint-disable-next-line react-refresh/only-export-components
+export function valuesOf(row: Row): Values {
   const r = row.rule as Record<string, string | string[] | undefined>;
   const text = (v: string | string[] | undefined) => (Array.isArray(v) ? v.join(", ") : (v ?? ""));
   return {
@@ -116,13 +117,14 @@ export function DatasetForm({
   page: Page;
   original?: string;
   initial?: Values;
-  onSaved?: () => void;
+  /** Called with the dataset's name as saved */
+  onSaved?: (name: string) => void;
 }) {
   const [v, setV] = useState(initial ?? blank(page));
   const config = useConfigOverview();
   const edit = useConfigEdit(() => {
     if (!original) setV(blank(page));
-    onSaved?.();
+    onSaved?.(v.name.trim());
   });
   const set =
     (key: Exclude<keyof Values, "approaches" | "kind">) => (e: { target: { value: string } }) =>

@@ -268,6 +268,10 @@ def test_api(factory, clock):
         assert line["tag"] == "FeKa" and line["emission"] == "Ka"
         assert [r["label"] for r in line["reference"]] == ["Kα1", "Kα2"]
         assert line["crystals"][0]["name"] == "FeKa_y61"
+        # Merged lines only, for small plots
+        small = client.get(f"/api/jobs/{job_id}/spectra?crystals=false").json()
+        assert small["lines"][0]["crystals"] == [] and small["run_offsets"] == []
+        assert small["lines"][0]["merged"] == line["merged"]
 
         dataset = next(
             d for d in client.get("/api/datasets").json() if d["name"] == "cld_a"

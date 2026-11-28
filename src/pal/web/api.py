@@ -2174,15 +2174,17 @@ def build_router(engine: Engine) -> APIRouter:
         return Job.model_validate(job)
 
     @api.get("/jobs/{job_id}/spectra")
-    def job_spectra(job_id: int) -> XesSpectra:
-        """An xes or xes_reduce job's spectra, as far as they are written."""
+    def job_spectra(job_id: int, crystals: bool = True) -> XesSpectra:
+        """An xes or xes_reduce job's spectra, as far as they are written.
+        `crystals=false` leaves out each crystal's own spectrum and the
+        per-run offsets, for small plots of the merged lines alone."""
         job = engine.db.job(job_id)
         if job is None:
             raise HTTPException(404, f"No job {job_id}")
         if job["stage"] not in ("xes", "xes_reduce"):
             raise _invalid(f"Job {job_id} is a {job['stage']} job, with no spectra")
         label, lines = read_lines(Path(job["workdir"]))
-        offsets = read_run_offsets(Path(job["workdir"]))
+        offsets = read_run_offsets(Path(job["workdir"])) if crystals else []
         seen = {
             r["run"]: r["first_seen"] for r in (engine.db.runs() if offsets else [])
         }
@@ -2196,6 +2198,7 @@ def build_router(engine: Engine) -> APIRouter:
                 XesLineOut.model_validate(
                     {
                         **asdict(line),
+                        **({} if crystals else {"crystals": []}),
                         "reference": reference_lines(line.element, line.emission),
                     }
                 )

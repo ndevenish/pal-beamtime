@@ -1,541 +1,455 @@
-import ExpandLessIcon from "@mui/icons-material/ExpandLess";
-import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Collapse from "@mui/material/Collapse";
+import ButtonBase from "@mui/material/ButtonBase";
 import IconButton from "@mui/material/IconButton";
-import MuiLink from "@mui/material/Link";
+import Menu from "@mui/material/Menu";
+import MenuItem from "@mui/material/MenuItem";
 import Paper from "@mui/material/Paper";
 import Popover from "@mui/material/Popover";
-import Table from "@mui/material/Table";
-import TableBody from "@mui/material/TableBody";
-import TableCell from "@mui/material/TableCell";
-import TableHead from "@mui/material/TableHead";
-import TableRow from "@mui/material/TableRow";
+import ToggleButton from "@mui/material/ToggleButton";
+import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useState, type ReactNode } from "react";
 import { call, client, type Schemas } from "../api/client";
+import { ErrorAlert, Link, Loaded, Muted, PageTitle, StateChip } from "../components/common";
 import {
-  ErrorAlert,
-  Link,
-  Loaded,
-  LogLink,
-  Muted,
-  PageTitle,
-  StateChip,
-} from "../components/common";
+  AddDataset,
+  MergingTable,
+  ProductFiles,
+  ReduceChip,
+  type Dataset,
+} from "../components/datasetParts";
 import { DimplePreview } from "../components/DimplePreview";
-import { useNotify } from "../components/notify";
 import { useQueue } from "../components/useQueue";
-import { XesSpectra } from "../components/XesSpectra";
-import { fixed, fmtTime } from "../format";
-import { useWho } from "../who";
-import { DatasetForm } from "./config/ConfigDatasets";
-
-type Dataset = Schemas["DatasetOut"];
+import { XesSpectraCompact } from "../components/XesSpectra";
+import { fixed } from "../format";
+import { datasetKind, datasetPath, dimpleProduct, lastActivity, useReduceNow } from "./datasetInfo";
 
 type Product = Schemas["ProductRow"];
-type MergingRow = Schemas["MergingRow"];
+type Stage = "reduce" | "xes_reduce";
 
-type MergingSummary = NonNullable<Product["merging"]>;
+/** The dimple snapshot's side (DimplePreview), which sets the cards' height. */
+const PREVIEW = 200;
+// Card padding, above and below
+const PAD = 16;
+// Things in a card that are clickable themselves sit above the link that
+// covers the rest of it
+const above = { position: "relative", zIndex: 1 } as const;
+const SORT_KEY = "pal.datasets.sort";
+type Sort = "config" | "activity";
 
-/** Table 1 rows: label, and the value's text from one column. */
-const MERGING_ROWS: [string, (r: MergingRow) => string][] = [
-  ["High resolution limit (Å)", (r) => fixed(r.d_min, 2)],
-  ["Low resolution limit (Å)", (r) => fixed(r.d_max, 2)],
-  ["Completeness (%)", (r) => fixed(r.completeness, 1)],
-  ["Multiplicity", (r) => fixed(r.multiplicity, 1)],
-  ["I/σ", (r) => fixed(r.i_over_sigma_mean, 1)],
-  ["Rmerge", (r) => fixed(r.r_merge, 3)],
-  ["Rmeas", (r) => fixed(r.r_meas, 3)],
-  ["Rpim", (r) => fixed(r.r_pim, 3)],
-  ["Rsplit", (r) => fixed(r.r_split, 3)],
-  ["CC½", (r) => fixed(r.cc_one_half, 3)],
-  ["CCanom", (r) => fixed(r.cc_anom, 3)],
-  ["Observations", (r) => (r.n_obs ?? "").toString()],
-  ["Unique reflections", (r) => (r.n_uniq ?? "").toString()],
-];
-
-/** dials.merge's statistics as its Table 1: overall, low and high bins. */
-function MergingTable({ m }: { m: MergingSummary }) {
-  const columns: [string, MergingRow][] = [
-    ["Overall", m.overall],
-    ["Low", m.low],
-    ["High", m.high],
-  ];
-  return (
-    <Table size="small" sx={{ width: "auto" }}>
-      <TableHead>
-        <TableRow>
-          <TableCell />
-          {columns.map(([name]) => (
-            <TableCell key={name} align="right">
-              {name}
-            </TableCell>
-          ))}
-        </TableRow>
-      </TableHead>
-      <TableBody>
-        {MERGING_ROWS.map(([label, value]) => (
-          <TableRow key={label}>
-            <TableCell component="th" scope="row">
-              {label}
-            </TableCell>
-            {columns.map(([name, r]) => (
-              <TableCell key={name} align="right">
-                {value(r)}
-              </TableCell>
-            ))}
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
-  );
-}
-
-/** Links to a product's MTZs (downloads) and merge reports (new tabs). */
-function ProductFiles({ jobId, p }: { jobId: number; p: Product }) {
-  const href = (name: string) =>
-    `/api/jobs/${jobId}/products/${encodeURIComponent(p.label)}/files/${name}`;
-  const links: [Schemas["ProductRow"]["files"][number], string, boolean][] = [
-    ["merged.mtz", "MTZ", true],
-    ["merged_full.mtz", "full MTZ", true],
-    ["dials.merge.html", "report", false],
-    ["dials.merge_full.html", "full report", false],
-  ];
-  return (
-    <Box sx={{ display: "flex", gap: 1.5, flexWrap: "wrap" }}>
-      {links
-        .filter(([name]) => p.files.includes(name))
-        .map(([name, text, download]) => (
-          <MuiLink
-            key={name}
-            href={href(name)}
-            title={name}
-            {...(download ? { download: true } : { target: "_blank", rel: "noreferrer" })}
-          >
-            {text}
-          </MuiLink>
-        ))}
-    </Box>
-  );
-}
-
-const PRODUCT_COLUMNS = 10;
-
-function ProductRows({ jobId, p }: { jobId: number; p: Product }) {
-  const [open, setOpen] = useState(false);
-  const st = p.stats;
-  const ds = p.downstream;
-  const dstats = ds.latest_job?.stats ?? {};
-  return (
-    <>
-      <TableRow sx={{ "& > td": { borderBottom: open ? "unset" : undefined } }}>
-        <TableCell padding="checkbox">
-          {p.merging && (
-            <IconButton
-              size="small"
-              aria-label={open ? "Hide merging statistics" : "Show merging statistics"}
-              onClick={() => setOpen(!open)}
-            >
-              {open ? <ExpandLessIcon fontSize="small" /> : <ExpandMoreIcon fontSize="small" />}
-            </IconButton>
-          )}
-        </TableCell>
-        <TableCell>{p.label}</TableCell>
-        <TableCell align="right">{fixed(st.d_min, 2)}</TableCell>
-        <TableCell align="right">{fixed(st.completeness, 1)}</TableCell>
-        <TableCell align="right">{fixed(st.multiplicity, 1)}</TableCell>
-        <TableCell align="right">{fixed(st.cc_one_half, 3)}</TableCell>
-        <TableCell>
-          <ProductFiles jobId={jobId} p={p} />
-        </TableCell>
-        <TableCell>
-          <StateChip state={ds.status} /> <Muted>{ds.detail}</Muted>
-          {ds.latest_job && (
-            <>
-              {" "}
-              <LogLink jobId={ds.latest_job.id} />
-            </>
-          )}
-        </TableCell>
-        <TableCell align="right">{String(dstats.r_work ?? "")}</TableCell>
-        <TableCell align="right">{String(dstats.r_free ?? "")}</TableCell>
-      </TableRow>
-      <TableRow>
-        <TableCell colSpan={PRODUCT_COLUMNS} sx={{ py: 0, ...(open ? {} : { border: 0 }) }}>
-          <Collapse in={open && !!p.merging} unmountOnExit>
-            <Box sx={{ py: 1 }}>{p.merging && <MergingTable m={p.merging} />}</Box>
-          </Collapse>
-        </TableCell>
-      </TableRow>
-    </>
-  );
-}
-
-function Products({ d, jobId }: { d: Dataset; jobId: number }) {
-  return (
-    <Box sx={{ overflowX: "auto" }}>
-      <Table>
-        <TableHead>
-          <TableRow>
-            <TableCell padding="checkbox" />
-            <TableCell>Product</TableCell>
-            <TableCell align="right">d_min</TableCell>
-            <TableCell align="right">Completeness</TableCell>
-            <TableCell align="right">Multiplicity</TableCell>
-            <TableCell align="right">CC½</TableCell>
-            <TableCell>Files</TableCell>
-            <TableCell>Downstream</TableCell>
-            <TableCell align="right">R-work</TableCell>
-            <TableCell align="right">R-free</TableCell>
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {d.products.map((p) => (
-            <ProductRows key={p.label} jobId={jobId} p={p} />
-          ))}
-        </TableBody>
-      </Table>
-    </Box>
-  );
-}
-
-/** Member runs whose result is stale, which the dataset waits for: the
- * scheduler runs a stage once by itself, so a person queues these. */
-function StaleWaiting({ stage, targets }: { stage: "integrate" | "xes"; targets: string[] }) {
-  const { queue, error, dialog } = useQueue();
-  if (!targets.length) return null;
-  const n = targets.length;
-  const what =
-    stage === "integrate" ? `integration${n === 1 ? "" : "s"}` : `XES result${n === 1 ? "" : "s"}`;
-  return (
-    <>
-      <StateChip
-        state="stale"
-        label={`waiting for ${n} stale ${what}`}
-        title={`Not run by themselves: reprocess them here or on the Stale page.\n${targets.join(", ")}`}
-      />
-      <Button variant="outlined" onClick={() => queue({ kind: "reprocess", stage, targets })}>
-        Reprocess {n} stale {what}
-      </Button>
-      <ErrorAlert error={error} />
-      {dialog}
-    </>
-  );
-}
-
-/** The reduce target's status, said plainly: "unresolvable" is mostly
- * runs still being integrated, which is waiting, not an error. */
-function ReduceChip({ d }: { d: Dataset }) {
-  const { status } = d.reduce;
-  if (status !== "unresolvable") {
-    return <StateChip state={status} label={`reduce: ${status}`} />;
+function storedSort(): Sort {
+  try {
+    return localStorage.getItem(SORT_KEY) === "activity" ? "activity" : "config";
+  } catch {
+    return "config";
   }
-  return d.members.length && !d.complete ? (
-    <StateChip state="" label="reduce: waiting" />
-  ) : (
-    <StateChip state="unresolvable" label="reduce: can't run" />
-  );
 }
 
-function AddDataset() {
+/** One product's headline numbers; clicking shows its Table 1. */
+function ProductStats({ jobId, p, dense = false }: { jobId: number; p: Product; dense?: boolean }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const page = useQuery({
-    queryKey: ["config", "datasets"],
-    queryFn: () => call(client.GET("/api/config/datasets")),
-    enabled: anchor !== null,
-  });
+  const st = p.stats;
+  const ds = p.downstream.latest_job?.stats ?? {};
+  const numbers = [
+    st.d_min != null && `${fixed(st.d_min, 2)} Å`,
+    st.completeness != null && `${fixed(st.completeness, 1)}%`,
+    st.multiplicity != null && `×${fixed(st.multiplicity, 1)}`,
+    st.cc_one_half != null && `CC½ ${fixed(st.cc_one_half, 3)}`,
+  ].filter(Boolean);
+  const refined =
+    ds.r_free != null ? `R-work ${String(ds.r_work ?? "—")} · R-free ${String(ds.r_free)}` : null;
   return (
-    <>
-      <Button variant="contained" onClick={(e) => setAnchor(e.currentTarget)}>
-        Add
-      </Button>
+    <Box sx={above}>
+      <ButtonBase
+        onClick={(e) => setAnchor(e.currentTarget)}
+        disabled={!p.merging}
+        title={p.merging ? "Show the merging statistics" : undefined}
+        sx={{
+          display: "block",
+          textAlign: "left",
+          borderRadius: 1,
+          px: 0.5,
+          "&:hover": { bgcolor: "action.selected" },
+        }}
+      >
+        <Typography variant="body2" component="span" sx={{ fontWeight: 600 }}>
+          {p.label}
+        </Typography>{" "}
+        <Typography variant="body2" component="span">
+          {numbers.join(" · ") || "no statistics"}
+        </Typography>
+        {refined && !dense && (
+          <Typography variant="body2" color="text.secondary">
+            {refined}
+          </Typography>
+        )}
+      </ButtonBase>
+      {!dense && (
+        <Box sx={{ px: 0.5, fontSize: 14 }}>
+          <ProductFiles jobId={jobId} p={p} />
+        </Box>
+      )}
       <Popover
         open={anchor !== null}
         anchorEl={anchor}
         onClose={() => setAnchor(null)}
-        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-        transformOrigin={{ vertical: "top", horizontal: "right" }}
+        anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
       >
-        <Box sx={{ p: 2, width: "min(720px, calc(100vw - 32px))" }}>
-          <Typography variant="h2" sx={{ mb: 1 }}>
-            Add a dataset
+        <Box sx={{ p: 2 }}>
+          <Typography variant="h3" sx={{ mb: 1 }}>
+            {p.label}
           </Typography>
-          <Loaded query={page}>
-            {(p) => <DatasetForm page={p} onSaved={() => setAnchor(null)} />}
-          </Loaded>
+          {p.merging && <MergingTable m={p.merging} />}
         </Box>
       </Popover>
-    </>
-  );
-}
-
-/** The dataset's summed XES: its state, what it waits for, and the spectra
- * of the newest finished xes_reduce job. */
-function XesSection({ d, onReduce }: { d: Dataset; onReduce: () => void }) {
-  const { queue, error, dialog } = useQueue();
-  const x = d.xes;
-  if (!x) return null;
-  const missing = Object.entries(x.missing);
-  const { status } = x.state;
-  const target = `dataset:${d.name}`;
-  const withSpectra = x.members.length - missing.length;
-  return (
-    <Box sx={{ mt: 2 }}>
-      <ErrorAlert error={error} />
-      <Box sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
-        <Typography variant="h3">XES</Typography>
-        {status === "unresolvable" && x.members.length && !x.complete ? (
-          <StateChip state="" label="xes reduce: waiting" />
-        ) : (
-          <StateChip state={status} label={`xes reduce: ${status}`} />
-        )}
-        <Muted>
-          {x.members.length} runs with Jungfrau data
-          {missing.length > 0 && ` · ${missing.length} without current spectra`}
-          {status !== "unresolvable" && x.state.detail && ` · ${x.state.detail}`}
-          {status === "unresolvable" && x.complete && ` · ${x.state.detail}`}
-        </Muted>
-        <StaleWaiting stage="xes" targets={x.stale} />
-        <Box sx={{ flexGrow: 1 }} />
-        {x.complete
-          ? status !== "unresolvable" && (
-              <Button
-                variant="outlined"
-                onClick={() =>
-                  queue({
-                    kind: "resubmit",
-                    stage: "xes_reduce",
-                    targets: [target],
-                    force: status === "current",
-                  })
-                }
-              >
-                {status === "current" ? "Rerun XES reduce" : "XES reduce now"}
-              </Button>
-            )
-          : withSpectra > 0 && (
-              <Tooltip title="Sum the runs with spectra so far. The whole dataset is still reduced once every run has them.">
-                <Button variant="outlined" onClick={onReduce}>
-                  XES reduce now ({withSpectra} of {x.members.length} runs)
-                </Button>
-              </Tooltip>
-            )}
-      </Box>
-      {missing.length > 0 && (
-        <details>
-          <summary>Runs without current spectra</summary>
-          <Box component="ul" sx={{ mt: 0.5 }}>
-            {missing.map(([run, why]) => (
-              <li key={run}>
-                <Link to={`/runs/${run}`}>{run}</Link>: {why}
-              </li>
-            ))}
-          </Box>
-        </details>
-      )}
-      {x.latest_done && (
-        <Box sx={{ mt: 1 }}>
-          <XesSpectra jobId={x.latest_done.id} />
-        </Box>
-      )}
-      {x.jobs.length > 0 && (
-        <details style={{ marginTop: 12 }}>
-          <summary>Recent XES reduce jobs</summary>
-          <Table>
-            <TableBody>
-              {x.jobs.map((j) => {
-                const runs = j.inputs.xes_jobs;
-                return (
-                  <TableRow key={j.id}>
-                    <TableCell>{j.id}</TableCell>
-                    <TableCell>
-                      <StateChip state={j.state} />
-                    </TableCell>
-                    <TableCell>{j.approach}</TableCell>
-                    <TableCell>
-                      {Array.isArray(runs) ? `${runs.length} runs` : ""}
-                      {typeof j.inputs.partial_of === "number" &&
-                        ` (early, of ${j.inputs.partial_of})`}
-                    </TableCell>
-                    <TableCell>{fmtTime(j.created_at)}</TableCell>
-                    <TableCell>
-                      <Muted>{j.message ?? ""}</Muted>
-                    </TableCell>
-                    <TableCell>
-                      <LogLink jobId={j.id} />
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </details>
-      )}
-      {dialog}
     </Box>
   );
 }
 
-/** The product whose dimple result the card shows: `all` if it has one. */
-function dimpleProduct(d: Dataset): { label: string; jobId: number } | null {
-  const done = d.products.filter((p) => p.downstream.latest_job?.state === "done");
-  const p = done.find((p) => p.label === "all") ?? done[0];
-  return p ? { label: p.label, jobId: p.downstream.latest_job!.id } : null;
+/** The latest reduce's products, as headline numbers (diffraction only). */
+function StatsSummary({ d }: { d: Dataset }) {
+  const job = d.latest_done;
+  if (!job || !d.products.length)
+    return <Muted>No merged data yet{d.reduce.detail ? `: ${d.reduce.detail}` : ""}.</Muted>;
+  return (
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 1, overflow: "auto" }}>
+      {d.products.map((p) => (
+        <ProductStats key={p.label} jobId={job.id} p={p} />
+      ))}
+    </Box>
+  );
 }
 
-function DatasetCard({
-  d,
-  onReduce,
-}: {
-  d: Dataset;
-  onReduce: (stage: "reduce" | "xes_reduce") => void;
-}) {
-  const { queue, dialog } = useQueue();
-  const missing = Object.entries(d.missing);
-  const integrated = d.members.length - missing.length;
-  const partialOf = d.latest_done?.inputs.partial_of;
+/** The dimple snapshot, or a placeholder of the same size saying why there
+ * isn't one. */
+function DimpleSlot({ d }: { d: Dataset }) {
   const dimple = dimpleProduct(d);
-  // An XES-only dataset has no Rayonix reduce (config.DatasetRule.kind)
-  const diffraction = d.rule.kind !== "xes";
-  return (
-    <Paper
-      variant="outlined"
-      sx={{ p: 2, mb: 2, display: "flex", gap: 2, alignItems: "flex-start" }}
-    >
-      <Box sx={{ flexGrow: 1, minWidth: 0 }}>
-        <Box sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
-          <Typography variant="h2">{d.name}</Typography>
-          {!diffraction && <StateChip state="" label="XES only" />}
-          {diffraction && d.rule.kind === "diffraction" && (
-            <StateChip state="" label="diffraction only" />
-          )}
-          {diffraction && (
-            <>
-              {d.complete ? (
-                <StateChip state="complete" />
-              ) : d.members.length ? (
-                <StateChip state="incomplete" />
-              ) : (
-                <StateChip state="" label="no runs" />
-              )}
-              <ReduceChip d={d} />
-              <Muted>{d.reduce.detail}</Muted>
-              <StaleWaiting stage="integrate" targets={d.stale} />
-              <Box sx={{ flexGrow: 1 }} />
-              {d.complete ? (
-                d.reduce.status === "current" ? (
-                  <Button
-                    variant="outlined"
-                    onClick={() =>
-                      queue({
-                        kind: "resubmit",
-                        stage: "reduce",
-                        targets: [`dataset:${d.name}`],
-                        force: true,
-                      })
-                    }
-                  >
-                    Rerun reduce
-                  </Button>
-                ) : (
-                  <Button variant="outlined" onClick={() => onReduce("reduce")}>
-                    Reduce now
-                  </Button>
-                )
-              ) : (
-                integrated > 0 && (
-                  <Tooltip title="Reduce the runs integrated so far. The whole dataset is still reduced once every run is.">
-                    <Button variant="outlined" onClick={() => onReduce("reduce")}>
-                      Reduce now ({integrated} of {d.members.length} runs)
-                    </Button>
-                  </Tooltip>
-                )
-              )}
-            </>
-          )}
-        </Box>
-        <Typography color="text.secondary" sx={{ my: 1 }}>
-          Rule:{" "}
-          {Object.entries(d.rule)
-            .filter(([k]) => k !== "kind")
-            .map(([k, v]) => `${k} ${Array.isArray(v) ? v.join(", ") : v}`)
-            .join(" · ")}{" "}
-          · {d.members.length} runs
-          {diffraction && missing.length > 0 && ` · ${missing.length} not complete`}
-        </Typography>
-        {diffraction && missing.length > 0 && (
-          <details>
-            <summary>Incomplete runs</summary>
-            <Box component="ul" sx={{ mt: 0.5 }}>
-              {missing.map(([run, why]) => (
-                <li key={run}>
-                  <Link to={`/runs/${run}`}>{run}</Link>: {why}
-                </li>
-              ))}
-            </Box>
-          </details>
-        )}
-        {diffraction && d.latest_done && d.products.length > 0 && (
-          <>
-            <Typography variant="h3" sx={{ mt: 2, mb: 1 }}>
-              Products of job {d.latest_done.id}{" "}
-              <Muted>
-                ({d.latest_done.approach}, {fmtTime(d.latest_done.finished_at)}
-                {typeof partialOf === "number" &&
-                  `, early: ${(d.latest_done.inputs.integrate_jobs as unknown[]).length} of ${partialOf} runs`}
-                )
-              </Muted>
-            </Typography>
-            <Products d={d} jobId={d.latest_done.id} />
-          </>
-        )}
-        {diffraction && d.reduce_jobs.length > 0 && (
-          <details style={{ marginTop: 12 }}>
-            <summary>Recent reduce jobs</summary>
-            <Table>
-              <TableBody>
-                {d.reduce_jobs.map((j) => {
-                  const runs = j.inputs.integrate_jobs;
-                  return (
-                    <TableRow key={j.id}>
-                      <TableCell>{j.id}</TableCell>
-                      <TableCell>
-                        <StateChip state={j.state} />
-                      </TableCell>
-                      <TableCell>{j.approach}</TableCell>
-                      <TableCell>
-                        {Array.isArray(runs) ? `${runs.length} runs` : ""}
-                        {typeof j.inputs.partial_of === "number" &&
-                          ` (early, of ${j.inputs.partial_of})`}
-                      </TableCell>
-                      <TableCell>{fmtTime(j.created_at)}</TableCell>
-                      <TableCell>
-                        <Muted>{j.message ?? ""}</Muted>
-                      </TableCell>
-                      <TableCell>
-                        <LogLink jobId={j.id} />
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </details>
-        )}
-        <XesSection d={d} onReduce={() => onReduce("xes_reduce")} />
-      </Box>
-      {dimple && (
+  if (dimple)
+    return (
+      <Box sx={{ ...above, flexShrink: 0 }}>
         <DimplePreview
           key={dimple.jobId}
           jobId={dimple.jobId}
           title={dimple.label === "all" ? d.name : `${d.name} ${dimple.label}`}
         />
+      </Box>
+    );
+  const product = d.products.find((p) => p.label === "all") ?? d.products[0];
+  const why = product
+    ? `dimple: ${product.downstream.status}${product.downstream.detail ? ` (${product.downstream.detail})` : ""}`
+    : d.latest_done
+      ? "no products"
+      : "not reduced yet";
+  return (
+    <Box
+      sx={{
+        width: PREVIEW,
+        height: PREVIEW,
+        flexShrink: 0,
+        borderRadius: 1,
+        bgcolor: "action.hover",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        textAlign: "center",
+        p: 2,
+      }}
+    >
+      <Muted>{why}</Muted>
+    </Box>
+  );
+}
+
+/** The summed XES as small plots, or why there aren't any yet. */
+function XesSlot({ d }: { d: Dataset }) {
+  const x = d.xes;
+  if (x?.latest_done)
+    return (
+      <Box sx={{ flexGrow: 1, minWidth: 0, pointerEvents: "none" }}>
+        <XesSpectraCompact jobId={x.latest_done.id} height={PREVIEW} />
+      </Box>
+    );
+  return (
+    <Box
+      sx={{
+        flexGrow: 1,
+        height: PREVIEW,
+        borderRadius: 1,
+        bgcolor: "action.hover",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        p: 2,
+      }}
+    >
+      <Muted>No XES spectra yet{x?.state.detail ? `: ${x.state.detail}` : ""}</Muted>
+    </Box>
+  );
+}
+
+/** A few pills: runs, each reduce's state, dimple, and anything waiting on a
+ * person. */
+function Pills({ d }: { d: Dataset }) {
+  const kind = datasetKind(d);
+  const x = d.xes;
+  const pills: ReactNode[] = [];
+  if (kind !== "xes") {
+    const missing = Object.keys(d.missing).length;
+    const n = d.members.length;
+    pills.push(
+      !n ? (
+        <StateChip key="runs" state="" label="no runs" />
+      ) : missing ? (
+        <StateChip key="runs" state="incomplete" label={`${n - missing} of ${n} runs integrated`} />
+      ) : (
+        <StateChip key="runs" state="complete" label={`${n} runs`} />
+      ),
+      <ReduceChip key="reduce" d={d} />,
+    );
+    const product = d.products.find((p) => p.label === "all") ?? d.products[0];
+    if (product) {
+      const ds = product.downstream;
+      const rfree = ds.latest_job?.state === "done" ? ds.latest_job.stats?.r_free : undefined;
+      pills.push(
+        <StateChip
+          key="dimple"
+          state={ds.status}
+          label={rfree != null ? `dimple: R-free ${String(rfree)}` : `dimple: ${ds.status}`}
+          title={ds.detail || undefined}
+        />,
+      );
+    }
+  }
+  if (x && kind !== "diffraction") {
+    const missing = Object.keys(x.missing).length;
+    const n = x.members.length;
+    if (kind === "xes")
+      pills.push(
+        !n ? (
+          <StateChip key="xruns" state="" label="no runs" />
+        ) : missing ? (
+          <StateChip
+            key="xruns"
+            state="incomplete"
+            label={`${n - missing} of ${n} runs with spectra`}
+          />
+        ) : (
+          <StateChip key="xruns" state="complete" label={`${n} runs`} />
+        ),
+      );
+    const { status, detail } = x.state;
+    pills.push(
+      status === "unresolvable" && n && !x.complete ? (
+        <StateChip key="xes" state="" label="XES reduce: waiting" />
+      ) : status === "unresolvable" && n ? (
+        <StateChip key="xes" state="unresolvable" label="XES reduce: can't run" title={detail} />
+      ) : (
+        <StateChip
+          key="xes"
+          state={status}
+          label={`XES reduce: ${status}`}
+          title={detail || undefined}
+        />
+      ),
+    );
+  }
+  const stale =
+    (kind !== "xes" ? d.stale.length : 0) + (kind !== "diffraction" ? (x?.stale.length ?? 0) : 0);
+  if (stale)
+    pills.push(
+      <StateChip
+        key="stale"
+        state="stale"
+        label={`${stale} stale result${stale === 1 ? "" : "s"} to reprocess`}
+      />,
+    );
+  return <Box sx={{ display: "flex", gap: 0.5, flexWrap: "wrap" }}>{pills}</Box>;
+}
+
+type Action = { label: string; run: () => void; tip?: string; needed: boolean };
+
+/** The card's buttons: what the dataset needs first, the rest in a menu. */
+function Actions({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => void }) {
+  const { queue, error, dialog } = useQueue();
+  const [menu, setMenu] = useState<HTMLElement | null>(null);
+  const kind = datasetKind(d);
+  const target = `dataset:${d.name}`;
+  const actions: Action[] = [];
+  if (kind !== "xes") {
+    const n = d.members.length;
+    const integrated = n - Object.keys(d.missing).length;
+    if (d.complete && d.reduce.status === "current")
+      actions.push({
+        label: "Rerun reduce",
+        needed: false,
+        run: () => queue({ kind: "resubmit", stage: "reduce", targets: [target], force: true }),
+      });
+    else if (d.complete)
+      actions.push({ label: "Reduce now", needed: true, run: () => onReduce("reduce") });
+    else if (integrated > 0)
+      actions.push({
+        label: `Reduce now (${integrated} of ${n})`,
+        needed: false,
+        tip: "Reduce the runs integrated so far. The whole dataset is still reduced once every run is.",
+        run: () => onReduce("reduce"),
+      });
+    if (d.stale.length)
+      actions.push({
+        label: `Reprocess ${d.stale.length} stale integration${d.stale.length === 1 ? "" : "s"}`,
+        needed: true,
+        run: () => queue({ kind: "reprocess", stage: "integrate", targets: d.stale }),
+      });
+  }
+  const x = d.xes;
+  if (x && kind !== "diffraction") {
+    const { status } = x.state;
+    const n = x.members.length;
+    const withSpectra = n - Object.keys(x.missing).length;
+    if (x.complete && status !== "unresolvable")
+      actions.push({
+        label: status === "current" ? "Rerun XES reduce" : "XES reduce now",
+        needed: status !== "current",
+        run: () =>
+          queue({
+            kind: "resubmit",
+            stage: "xes_reduce",
+            targets: [target],
+            force: status === "current",
+          }),
+      });
+    else if (!x.complete && withSpectra > 0)
+      actions.push({
+        label: `XES reduce now (${withSpectra} of ${n})`,
+        needed: false,
+        tip: "Sum the runs with spectra so far. The whole dataset is still reduced once every run has them.",
+        run: () => onReduce("xes_reduce"),
+      });
+    if (x.stale.length)
+      actions.push({
+        label: `Reprocess ${x.stale.length} stale XES result${x.stale.length === 1 ? "" : "s"}`,
+        needed: true,
+        run: () => queue({ kind: "reprocess", stage: "xes", targets: x.stale }),
+      });
+  }
+  // What the dataset waits for first; reruns last
+  actions.sort((a, b) => Number(b.needed) - Number(a.needed));
+  const shown = actions.slice(0, 2);
+  const rest = actions.slice(2);
+  return (
+    <Box sx={{ ...above, display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center" }}>
+      {shown.map((a) => {
+        const button = (
+          <Button
+            key={a.label}
+            size="small"
+            variant={a.needed ? "contained" : "outlined"}
+            onClick={a.run}
+          >
+            {a.label}
+          </Button>
+        );
+        return a.tip ? (
+          <Tooltip key={a.label} title={a.tip}>
+            {button}
+          </Tooltip>
+        ) : (
+          button
+        );
+      })}
+      {rest.length > 0 && (
+        <>
+          <IconButton
+            size="small"
+            aria-label="More actions"
+            onClick={(e) => setMenu(e.currentTarget)}
+          >
+            <MoreHorizIcon fontSize="small" />
+          </IconButton>
+          <Menu anchorEl={menu} open={menu !== null} onClose={() => setMenu(null)}>
+            {rest.map((a) => (
+              <MenuItem
+                key={a.label}
+                onClick={() => {
+                  setMenu(null);
+                  a.run();
+                }}
+              >
+                {a.label}
+              </MenuItem>
+            ))}
+          </Menu>
+        </>
       )}
+      <ErrorAlert error={error} />
       {dialog}
+    </Box>
+  );
+}
+
+/** One dataset in the listing: a fixed-height card that opens the dataset's
+ * page; its plots, snapshot, links and buttons work on their own. */
+function DatasetTile({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => void }) {
+  const kind = datasetKind(d);
+  const all = d.products.find((p) => p.label === "all") ?? d.products[0];
+  return (
+    <Paper
+      variant="outlined"
+      sx={{
+        position: "relative",
+        mb: 2,
+        p: `${PAD}px`,
+        display: "grid",
+        gridTemplateColumns: { xs: "1fr", lg: "1fr 2fr" },
+        gap: 2,
+        height: { lg: PREVIEW + 2 * PAD },
+        transition: "background-color 120ms",
+        "&:hover": { bgcolor: "action.hover" },
+      }}
+    >
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0, minHeight: 0 }}>
+        <Typography variant="h2" sx={{ m: 0 }}>
+          <Link
+            to={datasetPath(d.name)}
+            sx={{
+              color: "inherit",
+              textDecoration: "none",
+              // The link covers the whole card
+              "&::after": { content: '""', position: "absolute", inset: 0 },
+            }}
+          >
+            {d.name}
+          </Link>
+          {kind !== "both" && <Muted> · {kind === "xes" ? "XES only" : "diffraction only"}</Muted>}
+        </Typography>
+        <Pills d={d} />
+        {kind === "both" && d.latest_done && all && (
+          <ProductStats jobId={d.latest_done.id} p={all} dense />
+        )}
+        <Box sx={{ mt: "auto" }}>
+          <Actions d={d} onReduce={onReduce} />
+        </Box>
+      </Box>
+      <Box
+        sx={{
+          display: "flex",
+          gap: 2,
+          minWidth: 0,
+          flexWrap: { xs: "wrap", lg: "nowrap" },
+          justifyContent: "flex-end",
+        }}
+      >
+        {kind === "diffraction" && (
+          <Box sx={{ flexGrow: 1, minWidth: 0, maxHeight: PREVIEW, display: "flex" }}>
+            <StatsSummary d={d} />
+          </Box>
+        )}
+        {kind !== "diffraction" && <XesSlot d={d} />}
+        {kind !== "xes" && <DimpleSlot d={d} />}
+      </Box>
     </Paper>
   );
 }
@@ -545,42 +459,47 @@ export default function Datasets() {
     queryKey: ["datasets"],
     queryFn: () => call(client.GET("/api/datasets")),
   });
-  const { who } = useWho();
-  const notify = useNotify();
-  const queryClient = useQueryClient();
-  const reduce = useMutation({
-    mutationFn: ({ name, stage }: { name: string; stage: "reduce" | "xes_reduce" }) =>
-      call(
-        client.POST("/api/datasets/{name}/reduce", {
-          params: { path: { name } },
-          body: { who, stage },
-        }),
-      ),
-    onSuccess: (r) => {
-      notify(
-        Object.entries(r.outcome)
-          .map(([t, o]) => `${t}: ${o}`)
-          .join("; ") || "Nothing to do",
-      );
-      queryClient.invalidateQueries();
-    },
-  });
+  const reduce = useReduceNow();
+  const [sort, setSort] = useState<Sort>(storedSort);
+  const changeSort = (value: Sort | null) => {
+    if (!value) return;
+    setSort(value);
+    try {
+      localStorage.setItem(SORT_KEY, value);
+    } catch {
+      // A remembered order is only a convenience
+    }
+  };
   return (
     <>
-      <Box sx={{ display: "flex", gap: 2, alignItems: "flex-start" }}>
+      <Box sx={{ display: "flex", gap: 2, alignItems: "flex-start", flexWrap: "wrap" }}>
         <Box sx={{ flexGrow: 1 }}>
-          <PageTitle sub="A dataset is reduced automatically once every confirmed run it contains has a current integrate result. Datasets are defined in the config.">
+          <PageTitle sub="A dataset is reduced automatically once every confirmed run it contains has a current result. Click a dataset for everything about it. Datasets are defined in the config.">
             Datasets
           </PageTitle>
         </Box>
+        <ToggleButtonGroup
+          size="small"
+          exclusive
+          value={sort}
+          onChange={(_e, v: Sort | null) => changeSort(v)}
+          aria-label="Order"
+        >
+          <ToggleButton value="config">Config order</ToggleButton>
+          <ToggleButton value="activity">Recent activity</ToggleButton>
+        </ToggleButtonGroup>
         <AddDataset />
       </Box>
       <ErrorAlert error={reduce.error} />
       <Loaded query={datasets}>
-        {(list) =>
-          list.length ? (
-            list.map((d) => (
-              <DatasetCard
+        {(list) => {
+          const shown =
+            sort === "activity"
+              ? [...list].sort((a, b) => lastActivity(b) - lastActivity(a))
+              : list;
+          return shown.length ? (
+            shown.map((d) => (
+              <DatasetTile
                 key={d.name}
                 d={d}
                 onReduce={(stage) => reduce.mutate({ name: d.name, stage })}
@@ -590,8 +509,8 @@ export default function Datasets() {
             <Typography color="text.secondary">
               No datasets defined yet: use Add, or <Link to="/config/datasets">the config</Link>.
             </Typography>
-          )
-        }
+          );
+        }}
       </Loaded>
     </>
   );

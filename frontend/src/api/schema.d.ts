@@ -689,6 +689,8 @@ export interface paths {
     /**
      * Job Spectra
      * @description An xes or xes_reduce job's spectra, as far as they are written.
+     *     `crystals=false` leaves out each crystal's own spectrum and the
+     *     per-run offsets, for small plots of the merged lines alone.
      */
     get: operations["job_spectra_api_jobs__job_id__spectra_get"];
     put?: never;
@@ -4046,7 +4048,9 @@ export interface operations {
   };
   job_spectra_api_jobs__job_id__spectra_get: {
     parameters: {
-      query?: never;
+      query?: {
+        crystals?: boolean;
+      };
       header?: never;
       path: {
         job_id: number;
