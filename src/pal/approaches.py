@@ -142,6 +142,13 @@ mkdir -p {{ group.dir }}
 {%- endif %}
 """
 
+# REDUCE_DEFAULT under another DIALS, as INTEGRATE_MODULE does for integrate.
+REDUCE_MODULE = (
+    r"""
+module load {{ params.module }}"""
+    + REDUCE_DEFAULT
+)
+
 DIMPLE_DEFAULT = r"""
 dimple "{{ mtz }}" "{{ sample.pdb }}" out {{ params.get("extra_args", []) | join(" ") }}
 """
@@ -404,6 +411,11 @@ BUILTIN_APPROACHES: dict[str, dict[str, dict]] = {
         "default-v1": {
             "note": "xia2.ssx_reduce of all the runs.",
             "script": REDUCE_DEFAULT,
+        },
+        "experimental-v1": {
+            "note": "default-v1 under `module load dials/experimental`.",
+            "script": REDUCE_MODULE,
+            "params": {"module": "dials/experimental"},
         },
         "split-odd-even-v1": {
             "note": "default-v1, plus separate reduces of the odd and even images.",
