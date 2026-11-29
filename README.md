@@ -218,7 +218,7 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
 - **Automatic vs manual.** Integrate runs automatically once, when a run is
   first confirmed. Reduce runs automatically when every confirmed run in a
   dataset has a current integrate result (and again when new runs complete).
-  Downstream runs automatically on each current product. Anything made stale
+  Downstream runs automatically on each product of the newest finished reduce, even an out-of-date one. Anything made stale
   by a changed approach or changed metadata waits for a person on the Stale
   page (or `pal reprocess STAGE --yes`), and is submitted at most
   `backend.max_in_flight` jobs at a time. Queued xes, XES reduce and reduce

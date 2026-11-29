@@ -894,21 +894,14 @@ def product_dir(approach: Approach, label: str) -> str:
 
 
 def reduce_result(config: Config, db: Database, name: str) -> dict | None:
-    """The reduce result that drives the dataset's downstream, if any. An
-    early reduce of an incomplete dataset drives it (Downstream runs for any
-    finished reduce) until the full reduce supersedes it; a full reduce drives
-    it only while it is current, else downstream waits for that reduce."""
+    """The reduce result that drives the dataset's downstream: its newest done
+    reduce, the one the Datasets page shows, whether it is partial, complete,
+    or out of date (the dataset has grown or changed since). Downstream runs
+    on it, and again on the next one when a newer reduce finishes."""
     if not config.datasets[name].uses("reduce"):
         return None
-    jobs = _jobs(db, "reduce", dataset_target(name), states=("done",))
-    if jobs and "partial_of" in (jobs[0]["inputs"] or {}):
-        return jobs[0]
-    try:
-        plan = plan_reduce(config, db, name)
-    except Unresolvable:
-        return None
-    job = _job_for_hash(db, "reduce", plan.target, plan.input_hash)
-    return job if job and job["state"] == "done" else None
+    jobs = _jobs(db, "reduce", dataset_target(name), states=("done",), limit=1)
+    return jobs[0] if jobs else None
 
 
 def plan_downstream(config: Config, db: Database, dataset: str, label: str) -> Plan:

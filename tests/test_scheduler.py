@@ -4,7 +4,7 @@ import sqlite3
 from conftest import FakeBackend
 
 from pal.db import STARTED_FILE, Database
-from pal.pipeline import dataset_status, target_state
+from pal.pipeline import dataset_status, reduce_result, target_state
 from pal.scheduler import Scheduler
 from pal.watcher import Watcher
 
@@ -148,6 +148,12 @@ def test_downstream_runs_for_an_early_reduce(factory, db, clock):
     assert (
         target_state(config, db, "downstream", "product:cld_a/all").status == "current"
     )
+
+    # The dataset changes so the full reduce is out of date, but it is still
+    # the newest reduce shown, so it keeps driving downstream
+    db.set_mark([1], "bad", "test")
+    assert target_state(config, db, "reduce", "dataset:cld_a").status != "current"
+    assert reduce_result(config, db, "cld_a")["id"] == full["id"]
 
 
 def test_new_member_triggers_rereduce(factory, db, clock):
