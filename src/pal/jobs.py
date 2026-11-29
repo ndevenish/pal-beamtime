@@ -17,6 +17,7 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from textwrap import fill
 from typing import Any, Protocol
 
 from jinja2 import Environment, StrictUndefined
@@ -123,6 +124,12 @@ def prepare_workdir(
         if db is not None:
             db.move_workdir(str(workdir), str(attempt), but=job_id)
     workdir.mkdir(parents=True)
+    if plan.stage == "downstream":
+        sample = plan.context["sample"]
+        if sequence := sample.get("sequence"):
+            (workdir / "sample.fasta").write_text(
+                f">{sample['key']}\n{fill(sequence, width=70)}\n"
+            )
     (workdir / JOB_SCRIPT).write_text(render_script(config, plan))
     script = workdir / "run.sh"
     script.write_text(render_wrapper(plan))

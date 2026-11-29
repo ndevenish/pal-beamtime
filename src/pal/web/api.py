@@ -777,6 +777,7 @@ class DimpleResult(Model):
     blobs: list[DimpleBlob] = Field(
         description="find-blobs' unmodelled density, best first"
     )
+    sequence: str | None
     files: list[DimpleFile] = Field(description="the DimpleFiles that exist")
 
 
@@ -1018,6 +1019,7 @@ class SampleSummary(Model):
     pdb: str | None
     mtz: str | None
     pdb_code: str | None
+    sequence: str | None
 
 
 class DetectorOut(Model):
@@ -1129,6 +1131,7 @@ class SampleBody(Model):
     pdb: str = ""
     mtz: str = ""
     pdb_code: str = ""
+    sequence: str = ""
 
 
 class DeleteBody(Model):
@@ -2609,7 +2612,13 @@ def build_router(engine: Engine) -> APIRouter:
         job, out = _dimple_job(job_id)
         log = out / "dimple.log"
         text = log.read_text(errors="replace") if log.is_file() else ""
+        sample = ((job["inputs"] or {}).get("context") or {}).get("sample") or {}
+        configured_sample = engine.config.samples.get(sample.get("key", ""))
+        sequence = sample.get("sequence") or (
+            configured_sample.sequence if configured_sample else None
+        )
         return DimpleResult(
+            sequence=sequence,
             job_id=job_id,
             target=job["target"],
             state=job["state"],
@@ -2857,6 +2866,7 @@ def _config_routes(
                     pdb=str(s.pdb) if s.pdb else None,
                     mtz=str(s.mtz) if s.mtz else None,
                     pdb_code=s.pdb_code,
+                    sequence=s.sequence,
                 )
                 for key, s in cfg.samples.items()
             ],
@@ -2934,6 +2944,7 @@ def _config_routes(
                     pdb=str(s.pdb) if s.pdb else None,
                     mtz=str(s.mtz) if s.mtz else None,
                     pdb_code=s.pdb_code,
+                    sequence=s.sequence,
                     usage=SampleUsage(**sample_usage(cfg, engine.db, key)),
                     problems=problems,
                 )
@@ -2955,6 +2966,8 @@ def _config_routes(
             f: getattr(body, f).strip() or None
             for f in ("name", "space_group", "unit_cell", "pdb", "mtz", "pdb_code")
         }
+        if "sequence" in body.model_fields_set:
+            values["sequence"] = body.sequence
         try:
             edit = set_sample(key, values, original)
         except EditError as e:

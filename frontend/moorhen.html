@@ -19,9 +19,16 @@
       }
 
       #status,
-      #blob-controls {
+      #blob-controls,
+      #sequence {
         margin: 0;
         padding: 6px 12px;
+      }
+      #sequence code {
+        display: block;
+        max-height: 6em;
+        overflow: auto;
+        overflow-wrap: anywhere;
       }
     </style>
   </head>
@@ -31,6 +38,10 @@
       Centre view
       <select id="blobs"></select>
     </label>
+    <details id="sequence" hidden>
+      <summary>Target sequence</summary>
+      <code></code>
+    </details>
     <script type="module" src="/src/molview/moorhen.ts"></script>
   </body>
 </html>

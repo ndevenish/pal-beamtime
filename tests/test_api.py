@@ -5,6 +5,7 @@ import os
 import pickle
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from conftest import FakeBackend
@@ -168,8 +169,13 @@ def test_annotate_errors(app_client):
     assert client.post("/api/annotate", json={"runs": "1"}).status_code == 400
 
 
-def test_full_cycle(app_client):
+@pytest.mark.parametrize("sequence", [None, "ACDEFGHIKLMNPQRSTVWY"])
+def test_full_cycle(app_client, factory, sequence):
     client, engine = app_client
+    if sequence:
+        factory.data["samples"]["cld"]["sequence"] = sequence
+        factory.write()
+        engine.maybe_reload(force=True)
     client.post("/api/annotate", json={"runs": "1-2", "sample": "cld", "tags": ["A"]})
     client.post("/api/confirm", json={"runs": [1, 2]})
     for _ in range(5):
@@ -193,6 +199,12 @@ def test_full_cycle(app_client):
     dimple = client.get(f"/api/jobs/{dimple_id}/dimple").json()
     assert dimple["blobs"][0] == {"xyz": [-36.4, -49.77, -14.29], "score": 58.82}
     assert dimple["files"] == ["final.pdb"]
+    assert dimple["sequence"] == sequence
+    fasta = Path(downstream["latest_job"]["workdir"]) / "sample.fasta"
+    if sequence:
+        assert fasta.read_text() == f">cld\n{sequence}\n"
+    else:
+        assert not fasta.exists()
     pdb = client.get(f"/api/jobs/{dimple_id}/dimple/final.pdb")
     assert pdb.status_code == 200 and pdb.text == "END\n"
     assert client.get(f"/api/jobs/{dimple_id}/dimple/final.mtz").status_code == 404
@@ -319,6 +331,7 @@ def test_add_sample_preview_and_commit(app_client):
         "name": "Lysozyme",
         "space_group": "P43212",
         "unit_cell": "79.1 79.1 38.0 90 90 90",
+        "sequence": ">lyso\nACDE fg\nhikl",
     }
     preview = client.post("/api/config/samples/preview", json=body).json()
     assert preview["message"] == "Add sample lyso"
@@ -336,7 +349,9 @@ def test_add_sample_preview_and_commit(app_client):
         },
     )
     assert r.status_code == 200 and r.json()["new_hash"] == _base(engine)
-    assert "lyso" in engine.config.samples
+    assert engine.config.samples["lyso"].sequence == "ACDEFGHIKL"
+    rows = client.get("/api/config/samples").json()["rows"]
+    assert next(row["sequence"] for row in rows if row["key"] == "lyso") == "ACDEFGHIKL"
     history = client.get("/api/config/history").json()
     assert history[0]["who"] == "alice" and history[0]["message"] == "Add sample lyso"
 

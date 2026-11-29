@@ -230,6 +230,10 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   Click it to open Moorhen with the refined model and both density maps.
   Use **Centre view** to move between blobs. Moorhen works over HTTPS or
   localhost (including the SSH tunnel). Other HTTP addresses open GemmiMol.
+  The optional **Sequence** in Config → Samples accepts one protein sequence
+  as letters or FASTA. Moorhen displays it as the target sequence. Downstream
+  jobs keep a copy in `sample.fasta` in the work directory. The standard
+  Dimple command takes its search model from the reference PDB.
 - **Series repeats.** A reduce approach with `series_repeat: N` splits the data
   with `dials.split_still_data` and reduces each group as well as the whole;
   each group is a product with its own downstream jobs. Built in:

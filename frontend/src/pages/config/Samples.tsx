@@ -18,7 +18,16 @@ import { FormGrid } from "../../components/FormGrid";
 import { compressRuns } from "../../format";
 
 type Row = Schemas["SampleRow"];
-const BLANK = { key: "", name: "", space_group: "", unit_cell: "", pdb: "", mtz: "", pdb_code: "" };
+const BLANK = {
+  key: "",
+  name: "",
+  space_group: "",
+  unit_cell: "",
+  pdb: "",
+  mtz: "",
+  pdb_code: "",
+  sequence: "",
+};
 type Values = typeof BLANK;
 
 function valuesOf(row: Row): Values {
@@ -30,6 +39,7 @@ function valuesOf(row: Row): Values {
     pdb: row.pdb ?? "",
     mtz: row.mtz ?? "",
     pdb_code: row.pdb_code ?? "",
+    sequence: row.sequence ?? "",
   };
 }
 
@@ -93,6 +103,11 @@ function SampleForm({
         })}
         {field("mtz", "Reference MTZ")}
         {field("pdb_code", "PDB code")}
+        {field("sequence", "Sequence", {
+          multiline: true,
+          minRows: 2,
+          helperText: "One protein sequence in one-letter codes or FASTA.",
+        })}
         <Box>
           <CheckButton checking={edit.checking} />
         </Box>
@@ -151,6 +166,18 @@ function SampleRows({ row, baseHash }: { row: Row; baseHash: string }) {
           </Muted>
         </TableCell>
         <TableCell>
+          {row.sequence && (
+            <Typography
+              variant="body2"
+              title={row.sequence}
+              noWrap
+              sx={{ fontFamily: "monospace", maxWidth: "20ch" }}
+            >
+              {row.sequence}
+            </Typography>
+          )}
+        </TableCell>
+        <TableCell>
           {row.usage.runs.length > 0 && `runs ${compressRuns(row.usage.runs)}`}
           {row.usage.runs.length > 0 && row.usage.datasets.length > 0 && "; "}
           {row.usage.datasets.length > 0 && `datasets ${row.usage.datasets.join(", ")}`}
@@ -166,7 +193,7 @@ function SampleRows({ row, baseHash }: { row: Row; baseHash: string }) {
         </TableCell>
       </TableRow>
       <TableRow>
-        <TableCell colSpan={7} sx={{ py: 0, borderBottom: open ? undefined : "none" }}>
+        <TableCell colSpan={8} sx={{ py: 0, borderBottom: open ? undefined : "none" }}>
           <Collapse in={open} unmountOnExit>
             <Box sx={{ py: 2 }}>
               <SampleForm
@@ -205,6 +232,7 @@ export default function Samples() {
                   <TableCell>Space group</TableCell>
                   <TableCell>Unit cell</TableCell>
                   <TableCell>Reference</TableCell>
+                  <TableCell>Sequence</TableCell>
                   <TableCell>Used by</TableCell>
                   <TableCell />
                 </TableRow>
@@ -215,7 +243,7 @@ export default function Samples() {
                 ))}
                 {!p.rows.length && (
                   <TableRow>
-                    <TableCell colSpan={7}>
+                    <TableCell colSpan={8}>
                       <Muted>No samples yet.</Muted>
                     </TableCell>
                   </TableRow>

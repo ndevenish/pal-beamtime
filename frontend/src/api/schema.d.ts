@@ -1899,6 +1899,8 @@ export interface components {
       files: ("final.pdb" | "final.mtz")[];
       /** Job Id */
       job_id: number;
+      /** Sequence */
+      sequence: string | null;
       /** State */
       state: string;
       /** Target */
@@ -2771,6 +2773,11 @@ export interface components {
        */
       pdb_code?: string;
       /**
+       * Sequence
+       * @default
+       */
+      sequence?: string;
+      /**
        * Space Group
        * @default
        */
@@ -2806,6 +2813,8 @@ export interface components {
       pdb_code: string | null;
       /** Problems */
       problems: string[];
+      /** Sequence */
+      sequence: string | null;
       /** Space Group */
       space_group: string;
       /** Unit Cell */
@@ -2824,6 +2833,8 @@ export interface components {
       pdb: string | null;
       /** Pdb Code */
       pdb_code: string | null;
+      /** Sequence */
+      sequence: string | null;
       /** Space Group */
       space_group: string;
       /** Unit Cell */

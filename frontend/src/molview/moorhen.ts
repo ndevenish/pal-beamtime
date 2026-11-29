@@ -34,6 +34,13 @@ async function main() {
     });
     void viewer.getMoorhenInstance().then(resolve, reject);
   });
+  if (result.sequence) {
+    // The same target sequence state Moorhen uses for MrParse alignments.
+    instance.dispatch({ type: "mrParse/setTargetSequence", payload: result.sequence });
+    const sequence = document.querySelector<HTMLDetailsElement>("#sequence")!;
+    sequence.querySelector("code")!.textContent = result.sequence;
+    sequence.hidden = false;
+  }
   const [model] = await instance.files.loadFiles(`${location.origin}${base}/final.pdb`);
   if (!model) throw new Error("Moorhen could not load final.pdb");
   const maps = await instance.files.loadMtz(new URL(`${base}/final.mtz`, location.origin), [

@@ -869,6 +869,10 @@ def plan_downstream(config: Config, db: Database, dataset: str, label: str) -> P
     if product is None:
         raise Unresolvable([f"reduce result has no product {label!r}"])
     sample = ((reduce_job["inputs"] or {}).get("context") or {}).get("sample") or {}
+    configured_sample = config.samples.get(sample.get("key", ""))
+    sequence = configured_sample.sequence if configured_sample else None
+    if sequence:
+        sample = {**sample, "sequence": sequence}
     approach_name, approach = config.approach("downstream")
     if approach.requires_pdb and not sample.get("pdb"):
         raise Unresolvable([f"sample {sample.get('key')!r} has no pdb"])
@@ -884,6 +888,8 @@ def plan_downstream(config: Config, db: Database, dataset: str, label: str) -> P
         "mtz": file_identity(product["path"]),
         "pdb": file_identity(sample.get("pdb")),
     }
+    if sequence:
+        hash_inputs["sequence"] = sequence
     return Plan(
         "downstream",
         product_target(dataset, label),

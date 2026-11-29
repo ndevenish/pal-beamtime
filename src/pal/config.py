@@ -284,6 +284,19 @@ class FeaturesConfig(Strict):
     file_number_base: int = 0
 
 
+def sample_sequence(value: str | None) -> str | None:
+    """Accept a single protein sequence as letters or a FASTA record."""
+    if not value or not value.strip():
+        return None
+    lines = value.strip().splitlines()
+    if lines[0].startswith(">"):
+        lines = lines[1:]
+    sequence = "".join("".join(lines).split())
+    if not re.fullmatch(r"[A-Za-z]+", sequence):
+        raise ValueError("Sequence needs one protein sequence in one-letter codes")
+    return sequence.upper()
+
+
 class Sample(Strict):
     name: str
     space_group: str
@@ -291,6 +304,12 @@ class Sample(Strict):
     pdb: Path | None = None
     mtz: Path | None = None
     pdb_code: str | None = None
+    sequence: str | None = None
+
+    @field_validator("sequence")
+    @classmethod
+    def _sequence(cls, value: str | None) -> str | None:
+        return sample_sequence(value)
 
     @field_validator("unit_cell")
     @classmethod

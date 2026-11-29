@@ -29,7 +29,7 @@ from typing import Any
 
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
-from ruamel.yaml.scalarstring import LiteralScalarString
+from ruamel.yaml.scalarstring import DoubleQuotedScalarString, LiteralScalarString
 
 from .approaches import BUILTIN_CURRENT
 from .config import (
@@ -39,6 +39,7 @@ from .config import (
     STAGES,
     Config,
     config_from_text,
+    sample_sequence,
 )
 from .crystal import check_symmetry, space_group_name
 from .db import Database
@@ -55,7 +56,15 @@ from .ranges import RangeMap, RunRange, parse_run_list
 logger = logging.getLogger(__name__)
 
 KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]*$")
-SAMPLE_FIELDS = ("name", "space_group", "unit_cell", "pdb", "mtz", "pdb_code")
+SAMPLE_FIELDS = (
+    "name",
+    "space_group",
+    "unit_cell",
+    "pdb",
+    "mtz",
+    "pdb_code",
+    "sequence",
+)
 DATASET_FIELDS = ("note", "sample", "chips", "runs", "tags", "kind", "approaches")
 DATASET_RULE_FIELDS = ("sample", "chips", "runs", "tags")
 APPROACH_FIELDS = (
@@ -213,6 +222,15 @@ def set_sample(key: str, values: dict[str, Any], original: str | None = None) ->
         "space_group": space_group_name(values["space_group"]),
         "unit_cell": cell,
     }
+
+    if "sequence" in values:
+        try:
+            sequence = sample_sequence(values["sequence"])
+            values["sequence"] = (
+                DoubleQuotedScalarString(sequence) if sequence else None
+            )
+        except ValueError as e:
+            raise EditError(str(e)) from e
 
     def edit(doc: CommentedMap) -> None:
         samples = _section(doc, "samples")
