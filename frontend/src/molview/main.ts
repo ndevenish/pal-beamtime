@@ -12,6 +12,7 @@
 import { load_maps_from_mtz, Viewer } from "gemmimol/gemmimol.js";
 import Gemmi from "gemmimol/vendor/wasm/gemmi.js";
 import type { components } from "../api/schema";
+import { limitDictionaryFetches } from "./dictionaryFetch";
 
 type Dimple = components["schemas"]["DimpleResult"];
 type Num3 = [number, number, number];
@@ -71,6 +72,7 @@ function sendSnapshot(viewer: Viewer) {
 }
 
 async function main() {
+  limitDictionaryFetches();
   if (snapshot) document.body.classList.add("snapshot");
   const r = await fetch(`/api/jobs/${job}/dimple`);
   if (!r.ok) throw new Error(`No dimple result for job ${job} (${r.status})`);

@@ -1,11 +1,13 @@
 import type { MoorhenInstance, MoorhenWebComponent } from "moorhen/web-component";
 import type { components } from "../api/schema";
+import { limitDictionaryFetches } from "./dictionaryFetch";
 
 const status = document.querySelector<HTMLParagraphElement>("#status")!;
 const controls = document.querySelector<HTMLLabelElement>("#blob-controls")!;
 const select = document.querySelector<HTMLSelectElement>("#blobs")!;
 
 async function main() {
+  limitDictionaryFetches();
   const params = new URLSearchParams(location.search);
   const job = Number(params.get("job"));
   const base = `/api/jobs/${job}/dimple`;
