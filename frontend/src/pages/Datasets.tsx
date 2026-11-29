@@ -312,17 +312,12 @@ function Actions({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => void
     const withSpectra = n - Object.keys(x.missing).length;
     // Nothing to offer while a reduce over these runs is already active
     const idle = x.reduce_running == null;
-    if (idle && x.complete && status !== "unresolvable")
+    // A current result needs nothing (a new xes version makes it stale)
+    if (idle && x.complete && status !== "unresolvable" && status !== "current")
       actions.push({
-        label: status === "current" ? "Rerun XES reduce" : "XES reduce now",
-        needed: status !== "current",
-        run: () =>
-          queue({
-            kind: "resubmit",
-            stage: "xes_reduce",
-            targets: [target],
-            force: status === "current",
-          }),
+        label: "XES reduce now",
+        needed: true,
+        run: () => queue({ kind: "resubmit", stage: "xes_reduce", targets: [target] }),
       });
     else if (idle && !x.complete && withSpectra > 0)
       actions.push({

@@ -333,19 +333,16 @@ export function XesSection({ d, onReduce }: { d: Dataset; onReduce: () => void }
         {x.reduce_running != null
           ? null
           : x.complete
-            ? status !== "unresolvable" && (
+            ? // A current result needs nothing (a new xes version makes it stale)
+              status !== "unresolvable" &&
+              status !== "current" && (
                 <Button
                   variant="outlined"
                   onClick={() =>
-                    queue({
-                      kind: "resubmit",
-                      stage: "xes_reduce",
-                      targets: [target],
-                      force: status === "current",
-                    })
+                    queue({ kind: "resubmit", stage: "xes_reduce", targets: [target] })
                   }
                 >
-                  {status === "current" ? "Rerun XES reduce" : "XES reduce now"}
+                  XES reduce now
                 </Button>
               )
             : withSpectra > 0 && (
