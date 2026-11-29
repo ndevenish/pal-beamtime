@@ -7,7 +7,7 @@ import { useNotify } from "./notify";
 /**
  * Queue jobs (`resubmit`: with current inputs, and with `force` even if done
  * with them; `reprocess`: only the stale ones), and toast which were launched
- * with a link to the active jobs page.
+ * with links to their logs.
  */
 export function useQueue() {
   const { who } = useWho();
@@ -37,8 +37,8 @@ export function useQueue() {
           : client.POST("/api/reprocess", { body: { stage, targets: targets ?? null, who } }),
       ),
     onSuccess: (r) => {
-      const { message, link } = launchToast(r);
-      notify(message, link ? "success" : "info", link);
+      const toast = launchToast(Object.entries(r.outcome));
+      notify(toast?.message ?? "Nothing to do.", toast ? "success" : "info", toast?.link);
       queryClient.invalidateQueries();
     },
   });

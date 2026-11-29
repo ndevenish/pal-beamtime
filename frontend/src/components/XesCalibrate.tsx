@@ -13,6 +13,7 @@ import { useNavigate } from "react-router";
 import { call, client } from "../api/client";
 import { useWho } from "../who";
 import { ErrorAlert } from "./common";
+import { launchToast } from "./jobLaunch";
 import { useNotify } from "./notify";
 
 /** Whether a run's tags mark it as a reference foil for XES calibration. */
@@ -47,7 +48,7 @@ export function CalibrateButton({
         }),
       ),
     onSuccess: (r) => {
-      notify(r.outcome);
+      notify(launchToast([[`run:${runText}`, r.outcome]])?.message ?? r.outcome);
       queryClient.invalidateQueries();
       if (r.job_id != null) {
         setOpen(false);

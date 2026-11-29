@@ -49,8 +49,8 @@ export function useReduceNow() {
         }),
       ),
     onSuccess: (r) => {
-      const { message, link } = launchToast(r);
-      notify(message, link ? "success" : "info", link);
+      const toast = launchToast(Object.entries(r.outcome));
+      notify(toast?.message ?? "Nothing to do.", toast ? "success" : "info", toast?.link);
       queryClient.invalidateQueries();
     },
   });

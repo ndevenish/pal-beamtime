@@ -8,13 +8,13 @@ import { Link as RouterLink } from "react-router";
  * `link` adds an action (e.g. "Active jobs") to the snackbar. */
 
 export type NotifyLink = { to: string; label: string };
-type Notify = (message: string, severity?: AlertColor, link?: NotifyLink) => void;
+type Notify = (message: ReactNode, severity?: AlertColor, link?: NotifyLink) => void;
 
 const NotifyContext = createContext<Notify>(() => {});
 
 export function NotifyProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<{
-    message: string;
+    message: ReactNode;
     severity: AlertColor;
     link?: NotifyLink;
     key: number;
@@ -31,18 +31,6 @@ export function NotifyProvider({ children }: { children: ReactNode }) {
         autoHideDuration={5000}
         onClose={() => setState(undefined)}
         anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
-        action={
-          state?.link ? (
-            <MuiLink
-              component={RouterLink}
-              to={state.link.to}
-              onClick={() => setState(undefined)}
-              sx={{ mr: 0.5, fontSize: 14 }}
-            >
-              {state.link.label}
-            </MuiLink>
-          ) : undefined
-        }
       >
         <Alert
           severity={state?.severity ?? "success"}
@@ -50,6 +38,19 @@ export function NotifyProvider({ children }: { children: ReactNode }) {
           onClose={() => setState(undefined)}
         >
           {state?.message}
+          {state?.link && (
+            <>
+              {" "}
+              <MuiLink
+                component={RouterLink}
+                to={state.link.to}
+                onClick={() => setState(undefined)}
+                color="inherit"
+              >
+                {state.link.label}
+              </MuiLink>
+            </>
+          )}
         </Alert>
       </Snackbar>
     </NotifyContext.Provider>

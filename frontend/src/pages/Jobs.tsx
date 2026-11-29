@@ -31,6 +31,7 @@ import {
   TargetLink,
   DatasetLinks,
 } from "../components/common";
+import { launchToast } from "../components/jobLaunch";
 import { useNotify } from "../components/notify";
 import { fmtTime, plural } from "../format";
 import { useWho } from "../who";
@@ -91,7 +92,7 @@ export default function Jobs() {
   // the old job is cleared unless its target couldn't be queued
   const retry = useMutation({
     mutationFn: async (ids: number[]) => {
-      const outcomes: string[] = [];
+      const outcomes: [string, string][] = [];
       for (const id of ids) {
         const r = await call(
           client.POST("/api/jobs/{job_id}/retry", {
@@ -99,24 +100,29 @@ export default function Jobs() {
             body: { who },
           }),
         );
-        outcomes.push(...Object.values(r.outcome));
+        outcomes.push(...Object.entries(r.outcome));
       }
       return outcomes;
     },
     onSuccess: (outcomes) => {
       setSelected(new Set());
-      const queued = outcomes.filter((o) => o.startsWith("queued")).length;
-      const notQueued = outcomes.filter((o) => o.startsWith("not queued"));
-      const already = outcomes.length - queued - notQueued.length;
+      const toast = launchToast(outcomes);
+      const results = outcomes.map(([, result]) => result);
+      const queued = results.filter((o) => o.startsWith("queued")).length;
+      const notQueued = results.filter((o) => o.startsWith("not queued"));
+      const already = results.length - queued - notQueued.length;
+      const remaining = [
+        already && `${already} already queued or done`,
+        notQueued.length === 1 && notQueued[0],
+        notQueued.length > 1 && `${notQueued.length} not queued, e.g. ${notQueued[0]}`,
+      ].filter(Boolean);
       notify(
-        [
-          `Retried ${plural(queued, "job")}`,
-          already && `${already} already queued or done`,
-          notQueued.length === 1 && notQueued[0],
-          notQueued.length > 1 && `${notQueued.length} not queued, e.g. ${notQueued[0]}`,
-        ]
-          .filter(Boolean)
-          .join("; "),
+        <>
+          {toast?.message ?? `Retried ${plural(queued, "job")}`}
+          {remaining.length > 0 && `; ${remaining.join("; ")}`}
+        </>,
+        "success",
+        toast?.link,
       );
       queryClient.invalidateQueries();
     },

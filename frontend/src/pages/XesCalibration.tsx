@@ -25,6 +25,7 @@ import {
 } from "../components/common";
 import { CheckButton, useConfigEdit } from "../components/configEdit";
 import { CalibrateButton } from "../components/XesCalibrate";
+import { launchToast } from "../components/jobLaunch";
 import { useNotify } from "../components/notify";
 import { fmtTime } from "../format";
 import { useWho } from "../who";
@@ -229,7 +230,7 @@ function FindAgain({ run, element }: { run: number; element: string }) {
         }),
       ),
     onSuccess: (r) => {
-      notify(r.outcome);
+      notify(launchToast([[`run:${run}`, r.outcome]])?.message ?? r.outcome);
       queryClient.invalidateQueries();
       if (r.job_id != null) setParams({ job: String(r.job_id) });
     },
