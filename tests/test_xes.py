@@ -411,6 +411,16 @@ def test_api(factory, clock):
         small = client.get(f"/api/jobs/{job_id}/spectra?crystals=false").json()
         assert small["lines"][0]["crystals"] == [] and small["run_offsets"] == []
         assert small["lines"][0]["merged"] == line["merged"]
+        # The merged line's CSV can be downloaded, and nothing else
+        (listed,) = [f for f in spectra["files"] if f["name"].endswith("_FeKa.csv")]
+        download = client.get(f"/api/jobs/{job_id}/spectra/{listed['name']}")
+        assert download.status_code == 200
+        assert download.headers["content-type"].startswith("text/csv")
+        assert "attachment" in download.headers["content-disposition"]
+        assert len(download.content) == listed["size"]
+        assert download.text.startswith("energy_ev,wavelength_a,")
+        for name in ("xes.log", "..%2Fjob.sh", "run_x_FeKa_y61.csv"):
+            assert client.get(f"/api/jobs/{job_id}/spectra/{name}").status_code == 404
 
         dataset = next(
             d for d in client.get("/api/datasets").json() if d["name"] == "cld_a"

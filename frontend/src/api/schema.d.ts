@@ -771,6 +771,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/jobs/{job_id}/spectra/{name}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Job Spectra File
+     * @description One of the CSVs listed in a job's spectra `files`, as a download.
+     */
+    get: operations["job_spectra_file_api_jobs__job_id__spectra__name__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/mark": {
     parameters: {
       query?: never;
@@ -3054,6 +3074,16 @@ export interface components {
       stale: string[];
       state: components["schemas"]["TargetStateOut"];
     };
+    /** XesFile */
+    XesFile: {
+      /** Name */
+      name: string;
+      /**
+       * Size
+       * @description bytes
+       */
+      size: number;
+    };
     /** XesFramePeak */
     XesFramePeak: {
       /**
@@ -3234,6 +3264,11 @@ export interface components {
     };
     /** XesSpectra */
     XesSpectra: {
+      /**
+       * Files
+       * @description the CSVs that can be downloaded from /jobs/{id}/spectra/{name}
+       */
+      files: components["schemas"]["XesFile"][];
       /** Job Id */
       job_id: number;
       /** Label */
@@ -4465,6 +4500,38 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["XesSpectra"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  job_spectra_file_api_jobs__job_id__spectra__name__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: number;
+        name: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "text/csv": unknown;
         };
       };
       /** @description Validation Error */

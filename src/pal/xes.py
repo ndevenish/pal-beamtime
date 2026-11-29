@@ -123,6 +123,23 @@ def _read(path: Path, header: list[str]) -> Spectrum | None:
     return out
 
 
+def spectra_files(workdir: Path) -> list[Path]:
+    """The CSVs of a job's results worth downloading: each merged line
+    (`run_<label>_FeKa.csv`), the per-run offsets and the per-frame record.
+    The per-crystal and per-calibration files are left out."""
+    spectra = workdir / SPECTRA_DIR
+    if not spectra.is_dir():
+        return []
+    return sorted(
+        path
+        for path in spectra.glob("run_*.csv")
+        if path.is_file()
+        and (
+            _MERGED.match(path.stem) or path.stem.endswith(("_run_offsets", "_frames"))
+        )
+    )
+
+
 def read_lines(
     workdir: Path, calibration_names: tuple[str, ...] = ()
 ) -> tuple[str | None, list[Line]]:

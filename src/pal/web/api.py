@@ -123,6 +123,7 @@ from ..xes import (
     reference_lines,
     row_offset,
     row_shift,
+    spectra_files,
 )
 
 if TYPE_CHECKING:
@@ -459,6 +460,11 @@ class XesRunOffset(Model):
     frames: int
 
 
+class XesFile(Model):
+    name: str
+    size: int = Field(description="bytes")
+
+
 class XesSpectra(Model):
     job_id: int
     stage: str
@@ -470,6 +476,10 @@ class XesSpectra(Model):
         default_factory=list,
         description="xes_reduce with --align-runs: each run's y offset before the "
         "runs were added, in the order given; empty otherwise",
+    )
+    files: list[XesFile] = Field(
+        default_factory=list,
+        description="the CSVs that can be downloaded from /jobs/{id}/spectra/{name}",
     )
 
 
@@ -2416,7 +2426,31 @@ def build_router(engine: Engine) -> APIRouter:
                 )
                 for o in offsets
             ],
+            files=[
+                XesFile(name=p.name, size=p.stat().st_size)
+                for p in spectra_files(Path(job["workdir"]))
+            ],
         )
+
+    @api.get(
+        "/jobs/{job_id}/spectra/{name}",
+        response_class=Response,
+        responses={200: {"content": {"text/csv": {}}}},
+    )
+    def job_spectra_file(job_id: int, name: str) -> Response:
+        """One of the CSVs listed in a job's spectra `files`, as a download."""
+        job = engine.db.job(job_id)
+        if job is None:
+            raise HTTPException(404, f"No job {job_id}")
+        if job["stage"] not in ("xes", "xes_reduce"):
+            raise _invalid(f"Job {job_id} is a {job['stage']} job, with no spectra")
+        # Only names from the listing, so nothing outside spectra/ is reachable
+        path = next(
+            (p for p in spectra_files(Path(job["workdir"])) if p.name == name), None
+        )
+        if path is None:
+            raise HTTPException(404, f"No {name} for job {job_id}")
+        return FileResponse(path, media_type="text/csv", filename=path.name)
 
     @api.get("/jobs/{job_id}/frames")
     def job_frames(job_id: int) -> XesFrames | None:

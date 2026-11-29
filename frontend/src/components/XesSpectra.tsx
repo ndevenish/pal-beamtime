@@ -1,5 +1,6 @@
 import Box from "@mui/material/Box";
 import FormControlLabel from "@mui/material/FormControlLabel";
+import Link from "@mui/material/Link";
 import Switch from "@mui/material/Switch";
 import Typography from "@mui/material/Typography";
 import useMediaQuery from "@mui/material/useMediaQuery";
@@ -780,6 +781,24 @@ export function XesSpectra({ jobId }: { jobId: number }) {
               </Box>
             )}
             <XesFrames jobId={s.job_id} />
+            {(s.files ?? []).length > 0 && (
+              <Box
+                sx={{ mt: 2, display: "flex", gap: 2, flexWrap: "wrap", alignItems: "baseline" }}
+              >
+                <Typography variant="h3">Download</Typography>
+                {s.files.map((f) => (
+                  <Link
+                    key={f.name}
+                    href={`/api/jobs/${s.job_id}/spectra/${encodeURIComponent(f.name)}`}
+                    download={f.name}
+                    variant="body2"
+                    title={`${(f.size / 1024).toFixed(1)} kB`}
+                  >
+                    {f.name}
+                  </Link>
+                ))}
+              </Box>
+            )}
           </>
         ) : (
           <Muted>Job {s.job_id} has no spectra.</Muted>
