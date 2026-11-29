@@ -44,6 +44,7 @@ const BLANK: Values = {
   tags: "",
   note: "",
   kind: "both",
+  // A new dataset follows the current approaches; pick one to pin it
   approaches: {},
 };
 
@@ -60,14 +61,6 @@ export function usesStage(kind: Kind, stage: string): boolean {
   return kind !== "xes";
 }
 
-/** A new dataset uses the approaches that are current now, so a later
- * change of a current approach leaves it as it is. */
-function blank(page: Page): Values {
-  return {
-    ...BLANK,
-    approaches: Object.fromEntries(page.stages.map((s) => [s.stage, s.current])),
-  };
-}
 const RULE_FIELDS = ["sample", "chips", "runs", "tags"] as const;
 
 // eslint-disable-next-line react-refresh/only-export-components
@@ -124,10 +117,10 @@ export function DatasetForm({
   /** Called with the dataset's name as saved */
   onSaved?: (name: string) => void;
 }) {
-  const [v, setV] = useState(initial ?? blank(page));
+  const [v, setV] = useState(initial ?? BLANK);
   const config = useConfigOverview();
   const edit = useConfigEdit(() => {
-    if (!original) setV(blank(page));
+    if (!original) setV(BLANK);
     onSaved?.(v.name.trim());
   });
   const set =
