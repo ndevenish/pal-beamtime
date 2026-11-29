@@ -3,6 +3,9 @@ repos:
     rev: v6.0.0
     hooks:
       - id: check-added-large-files
+        # GTP.html is a self-contained, vendored page (inlined Three.js):
+        # large on purpose.
+        exclude: ^frontend/GTP.html$
       - id: check-merge-conflict
       - id: check-toml
       - id: check-yaml
