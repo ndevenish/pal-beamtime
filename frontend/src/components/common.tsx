@@ -81,6 +81,21 @@ export function TargetLink({ target }: { target: string }) {
   );
 }
 
+/** Dataset names, each linked to its page; a dash if there are none. */
+export function DatasetLinks({ names }: { names: string[] | undefined }) {
+  if (!names?.length) return <Muted>—</Muted>;
+  return (
+    <>
+      {names.map((name, i) => (
+        <span key={name}>
+          {i > 0 && ", "}
+          <Link to={`/datasets/${encodeURIComponent(name)}`}>{name}</Link>
+        </span>
+      ))}
+    </>
+  );
+}
+
 const COLOURS: Record<string, ChipProps["color"]> = {
   done: "success",
   current: "success",

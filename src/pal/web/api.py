@@ -89,6 +89,7 @@ from ..pipeline import (
     Suggestion,
     TargetState,
     Unresolvable,
+    dataset_approach,
     dataset_status,
     dataset_target,
     jungfrau_files,
@@ -102,6 +103,7 @@ from ..pipeline import (
     plan_xes_reduce,
     product_target,
     run_approaches,
+    run_demands,
     stage_target,
     suggest_sample,
     target_state,
@@ -193,6 +195,12 @@ class Job(Row):
     suspect: bool = Field(
         default=False,
         description="running with no log output for over an hour: probably stuck",
+    )
+    demanded_by: list[str] = Field(
+        default_factory=list,
+        description="the datasets that want this job: for a reduce, its dataset; "
+        "for an integrate or xes job, those that need its run with its approach "
+        "now (none: no dataset matches the run, so it's the current approach)",
     )
 
     @model_validator(mode="before")
@@ -381,6 +389,11 @@ class ApproachState(Model):
 
     approach: str
     state: TargetStateOut
+    demanded_by: list[str] = Field(
+        default_factory=list,
+        description="the datasets that need the run with this approach "
+        "(none: no dataset matches, so it is the current approach)",
+    )
 
 
 class XesRun(Model):
@@ -610,8 +623,20 @@ class ApplyCalibrationBody(Model):
     end: int | None = None
 
 
+class RunDataset(Model):
+    name: str
+    integrate: str | None = Field(
+        description="the integrate approach it needs the run with; null for an "
+        "XES-only dataset"
+    )
+
+
 class RunDetail(Model):
     run: Run
+    datasets: list[RunDataset] = Field(
+        description="the datasets the run matches (whether or not it is "
+        "confirmed or marked)"
+    )
     integrate: TargetStateOut = Field(
         description="its integration with the first of `integrations`' approaches"
     )
@@ -1256,6 +1281,32 @@ def _job(row: dict | None) -> Job | None:
     return Job.model_validate(row) if row else None
 
 
+def _jobs_out(cfg: Any, db: Database, rows: list[dict]) -> list[Job]:
+    """Jobs with the datasets that want each."""
+    runs: dict[int, dict | None] = {}
+    demands: dict[tuple[int, str], dict[str, list[str]]] = {}
+
+    def wanted(job: dict) -> list[str]:
+        stage, target = job["stage"], job["target"]
+        if stage in ("reduce", "xes_reduce"):
+            return [target.removeprefix("dataset:")]
+        if stage == "downstream":
+            return [target.removeprefix("product:").rpartition("/")[0]]
+        if stage not in ("integrate", "xes") or not target.startswith("run:"):
+            return []
+        run = int(target.partition(":")[2])
+        if run not in runs:
+            runs[run] = db.run(run)
+        row = runs[run]
+        if row is None:
+            return []
+        if (run, stage) not in demands:
+            demands[run, stage] = run_demands(cfg, row, stage)
+        return demands[run, stage].get(job["approach"], [])
+
+    return [Job.model_validate({**j, "demanded_by": wanted(j)}) for j in rows]
+
+
 def _screen(job: dict | None) -> ScreenSummary | None:
     if job is None:
         return None
@@ -1311,11 +1362,15 @@ def _xes_run(cfg: Any, db: Database, run: int) -> XesRun | None:
         problems: list[str] = []
     except Unresolvable as e:
         problems = e.problems
+    wanted = run_demands(cfg, row, "xes")
     return XesRun(
         state=_state(states[0][1]),
-        approaches=[ApproachState(approach=a, state=_state(s)) for a, s in states],
+        approaches=[
+            ApproachState(approach=a, state=_state(s), demanded_by=wanted.get(a, []))
+            for a, s in states
+        ],
         problems=problems,
-        jobs=[Job.model_validate(j) for j in jobs],
+        jobs=_jobs_out(cfg, db, jobs),
         latest_done=_job(next((j for j in jobs if j["state"] == "done"), None)),
         calibrations=[
             Job.model_validate(j)
@@ -1807,20 +1862,34 @@ def build_router(engine: Engine) -> APIRouter:
             can_characterise = True
         except Unresolvable:
             can_characterise = False
+        ann = {k: row.get(k) for k in ("sample", "chip", "tags")}
+        wanted = run_demands(cfg, row, "integrate")
         return RunDetail(
             run=Run.model_validate({**row, "tags": row.get("tags") or []}),
+            datasets=[
+                RunDataset(
+                    name=name,
+                    integrate=dataset_approach(cfg, rule, "integrate")
+                    if rule.uses("integrate")
+                    else None,
+                )
+                for name, rule in cfg.datasets.items()
+                if rule.matches(run, ann)
+            ],
             integrate=_state(state),
             integrations=[
-                ApproachState(approach=a, state=_state(s)) for a, s in states
+                ApproachState(
+                    approach=a, state=_state(s), demanded_by=wanted.get(a, [])
+                )
+                for a, s in states
             ],
             plan=_plan_summary(plan, str(cfg.visit.root)) if plan else None,
             context=plan.context if plan else None,
             problems=problems,
             files=[FileInfo.model_validate(f) for f in engine.db.files(run)],
-            jobs=[
-                Job.model_validate(j)
-                for j in engine.db.jobs(stage="integrate", target=f"run:{run}")
-            ],
+            jobs=_jobs_out(
+                cfg, engine.db, engine.db.jobs(stage="integrate", target=f"run:{run}")
+            ),
             characterise_enabled=cfg.characterise.enabled,
             characterise_jobs=[Job.model_validate(j) for j in char_jobs],
             suggestion=_suggestion(
@@ -2362,15 +2431,16 @@ def build_router(engine: Engine) -> APIRouter:
             if "active" in names:
                 names = [n for n in names if n != "active"] + list(ACTIVE_STATES)
             states = tuple(names)
-        return [
-            Job.model_validate(j)
-            for j in engine.db.jobs(
+        return _jobs_out(
+            engine.config,
+            engine.db,
+            engine.db.jobs(
                 states=states,
                 stage=stage,
                 limit=limit,
                 cleared=None if include_cleared else False,
-            )
-        ]
+            ),
+        )
 
     @api.post("/jobs/clear")
     def clear_jobs(body: ClearJobsBody, request: Request) -> Changed:
@@ -2392,7 +2462,7 @@ def build_router(engine: Engine) -> APIRouter:
         job = engine.db.job(job_id)
         if job is None:
             raise HTTPException(404, f"No job {job_id}")
-        return Job.model_validate(job)
+        return _jobs_out(engine.config, engine.db, [job])[0]
 
     @api.get("/jobs/{job_id}/spectra")
     def job_spectra(job_id: int, crystals: bool = True) -> XesSpectra:

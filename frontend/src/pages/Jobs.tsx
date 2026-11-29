@@ -29,6 +29,7 @@ import {
   JobStateChip,
   SUSPECT_ROW_SX,
   TargetLink,
+  DatasetLinks,
 } from "../components/common";
 import { useNotify } from "../components/notify";
 import { fmtTime, plural } from "../format";
@@ -192,6 +193,13 @@ export default function Jobs() {
       render: (row) => <JobStateChip job={row} />,
     },
     { field: "approach", headerName: "Approach", minWidth: 100 },
+    {
+      field: "demanded_by",
+      headerName: "Wanted by",
+      minWidth: 120,
+      sortable: false,
+      render: (row) => <DatasetLinks names={row.demanded_by} />,
+    },
     { field: "requested_by", headerName: "By", minWidth: 60 },
     {
       field: "created_at",

@@ -1374,6 +1374,11 @@ export interface components {
     ApproachState: {
       /** Approach */
       approach: string;
+      /**
+       * Demanded By
+       * @description the datasets that need the run with this approach (none: no dataset matches, so it is the current approach)
+       */
+      demanded_by: string[];
       state: components["schemas"]["TargetStateOut"];
     };
     /** ApproachSummary */
@@ -2022,6 +2027,11 @@ export interface components {
       cleared_by: string | null;
       /** Created At */
       created_at: number;
+      /**
+       * Demanded By
+       * @description the datasets that want this job: for a reduce, its dataset; for an integrate or xes job, those that need its run with its approach now (none: no dataset matches the run, so it's the current approach)
+       */
+      demanded_by: string[];
       /** Exit Code */
       exit_code: number | null;
       /** Fingerprint */
@@ -2491,6 +2501,16 @@ export interface components {
        */
       tags: string[];
     };
+    /** RunDataset */
+    RunDataset: {
+      /**
+       * Integrate
+       * @description the integrate approach it needs the run with; null for an XES-only dataset
+       */
+      integrate: string | null;
+      /** Name */
+      name: string;
+    };
     /** RunDetail */
     RunDetail: {
       /** Can Characterise */
@@ -2503,6 +2523,11 @@ export interface components {
       context: {
         [key: string]: unknown;
       } | null;
+      /**
+       * Datasets
+       * @description the datasets the run matches (whether or not it is confirmed or marked)
+       */
+      datasets: components["schemas"]["RunDataset"][];
       /** Files */
       files: components["schemas"]["FileInfo"][];
       /**

@@ -10,10 +10,12 @@ from pal.pipeline import (
     all_targets,
     dataset_status,
     run_approaches,
+    run_demands,
     target_state,
     xes_dataset_status,
 )
 from pal.watcher import Watcher
+from pal.web.api import _jobs_out
 
 
 def _v2(factory, current="default-v1"):
@@ -61,6 +63,43 @@ def test_pinned_dataset_integrates_side_by_side(factory, db, clock):
     assert {j["approach"] for j in b.integrate_jobs.values()} == {"v2"}
     for name in ("cld_a", "cld_a_v2"):
         assert target_state(config, db, "reduce", f"dataset:{name}").status == "current"
+
+
+def test_jobs_say_which_datasets_want_them(factory, db, clock):
+    updates = {
+        "approaches": _v2(factory),
+        "datasets": _datasets(
+            factory,
+            cld_a_v2={
+                "sample": "cld",
+                "tags": ["A"],
+                "approaches": {"integrate": "v2"},
+            },
+        ),
+    }
+    config, scheduler, backend = setup(factory, db, clock, [1], updates=updates)
+    db.annotate([1], {"sample": "cld", "tags": ["A"]})
+    db.confirm([1], "test")
+    run_until_idle(scheduler)
+
+    row = db.run(1)
+    assert row is not None
+    assert run_demands(config, row, "integrate") == {
+        "default-v1": ["cld_a"],
+        "v2": ["cld_a_v2"],
+    }
+    jobs = _jobs_out(config, db, db.jobs())
+    wanted = {(j.stage, j.target, j.approach): j.demanded_by for j in jobs}
+    assert wanted["integrate", "run:1", "default-v1"] == ["cld_a"]
+    assert wanted["integrate", "run:1", "v2"] == ["cld_a_v2"]
+    assert wanted["reduce", "dataset:cld_a", "default-v1"] == ["cld_a"]
+    # With the pin gone, v2 is wanted by nobody and default-v1 by both
+    config.datasets["cld_a_v2"].approaches.pop("integrate")
+    wanted = {
+        j.approach: j.demanded_by
+        for j in _jobs_out(config, db, db.jobs(stage="integrate", target="run:1"))
+    }
+    assert wanted == {"default-v1": ["cld_a", "cld_a_v2"], "v2": []}
 
 
 def test_pin_added_later_waits_and_leaves_others_current(factory, db, clock):

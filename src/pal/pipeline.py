@@ -141,17 +141,26 @@ def dataset_approach(config: Config, rule: DatasetRule, stage: str) -> str:
     return rule.approaches.get(stage) or config.approaches[stage].current
 
 
+def run_demands(
+    config: Config, row: dict[str, Any], stage: str
+) -> dict[str, list[str]]:
+    """Each approach of a per-run stage that datasets need for a run, with the
+    names of the datasets that need it (those it matches that use the stage,
+    by their pin or else the current approach)."""
+    ann = {k: row.get(k) for k in ("sample", "chip", "tags")}
+    demands: dict[str, list[str]] = {}
+    for name, rule in config.datasets.items():
+        if rule.uses(stage) and rule.matches(row["run"], ann):
+            demands.setdefault(dataset_approach(config, rule, stage), []).append(name)
+    return demands
+
+
 def run_approaches(config: Config, row: dict[str, Any], stage: str) -> list[str]:
     """The approaches of a per-run stage a run is needed with: that of every
     dataset it matches (the current one first), or the current one if it
     matches none."""
-    ann = {k: row.get(k) for k in ("sample", "chip", "tags")}
     current = config.approaches[stage].current
-    needed = {
-        dataset_approach(config, rule, stage)
-        for rule in config.datasets.values()
-        if rule.uses(stage) and rule.matches(row["run"], ann)
-    } or {current}
+    needed = set(run_demands(config, row, stage)) or {current}
     return sorted(needed, key=lambda a: (a != current, a))
 
 

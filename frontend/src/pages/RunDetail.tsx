@@ -17,6 +17,7 @@ import {
   Mono,
   Muted,
   PageTitle,
+  DatasetLinks,
   SectionTitle,
   StateChip,
 } from "../components/common";
@@ -92,10 +93,27 @@ export default function RunDetail() {
                         label={`integrate ${i.approach}: ${i.state.status}`}
                       />
                       <Muted>{i.state.detail}</Muted>
+                      <Muted>
+                        wanted by <DatasetLinks names={i.demanded_by} />
+                      </Muted>
                     </Box>
                   ))}
                 </Box>
               )}
+              <Typography sx={{ mb: 1 }}>
+                Datasets:{" "}
+                {d.datasets.length ? (
+                  d.datasets.map((ds, i) => (
+                    <span key={ds.name}>
+                      {i > 0 && ", "}
+                      <Link to={`/datasets/${encodeURIComponent(ds.name)}`}>{ds.name}</Link>
+                      {ds.integrate && <Muted> ({ds.integrate})</Muted>}
+                    </span>
+                  ))
+                ) : (
+                  <Muted>none match this run</Muted>
+                )}
+              </Typography>
               <Typography sx={{ mb: 1 }}>
                 Sample <b>{r.sample ?? "—"}</b> · chip <b>{r.chip ?? "—"}</b> · tags{" "}
                 <TagChips tags={r.tags} />
