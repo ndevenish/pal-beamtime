@@ -865,7 +865,6 @@ export default function Runs() {
               </MenuItem>
             ))}
           </Menu>
-          {rerun.dialog}
           <Tooltip title="Send back to Pending: no new jobs until confirmed again, and out of its datasets. Results are kept.">
             <span>
               <Button variant="outlined" disabled={!runsText} onClick={() => unconfirm.mutate()}>

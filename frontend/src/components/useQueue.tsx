@@ -1,27 +1,18 @@
-import Table from "@mui/material/Table";
-import TableBody from "@mui/material/TableBody";
-import TableCell from "@mui/material/TableCell";
-import TableRow from "@mui/material/TableRow";
-import Typography from "@mui/material/Typography";
-import Dialog from "@mui/material/Dialog";
-import DialogActions from "@mui/material/DialogActions";
-import DialogContent from "@mui/material/DialogContent";
-import DialogTitle from "@mui/material/DialogTitle";
-import Button from "@mui/material/Button";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { call, client, type Outcome } from "../api/client";
+import { call, client } from "../api/client";
 import { useWho } from "../who";
-import { Link, TargetLink } from "./common";
+import { launchToast } from "./jobLaunch";
+import { useNotify } from "./notify";
 
 /**
  * Queue jobs (`resubmit`: with current inputs, and with `force` even if done
- * with them; `reprocess`: only the stale ones) and show what happened to each target in a dialog.
+ * with them; `reprocess`: only the stale ones), and toast which were launched
+ * with a link to the active jobs page.
  */
 export function useQueue() {
   const { who } = useWho();
   const queryClient = useQueryClient();
-  const [outcome, setOutcome] = useState<Outcome>();
+  const notify = useNotify();
   const mutation = useMutation({
     mutationFn: ({
       kind,
@@ -46,38 +37,10 @@ export function useQueue() {
           : client.POST("/api/reprocess", { body: { stage, targets: targets ?? null, who } }),
       ),
     onSuccess: (r) => {
-      setOutcome(r);
+      const { message, link } = launchToast(r);
+      notify(message, link ? "success" : "info", link);
       queryClient.invalidateQueries();
     },
   });
-  const dialog = (
-    <Dialog open={!!outcome} onClose={() => setOutcome(undefined)} maxWidth="md">
-      <DialogTitle>Queued {outcome?.stage} jobs</DialogTitle>
-      <DialogContent>
-        {outcome && Object.keys(outcome.outcome).length ? (
-          <Table>
-            <TableBody>
-              {Object.entries(outcome.outcome).map(([target, result]) => (
-                <TableRow key={target}>
-                  <TableCell>
-                    <TargetLink target={target} />
-                  </TableCell>
-                  <TableCell>{result}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        ) : (
-          <Typography color="text.secondary">Nothing to do.</Typography>
-        )}
-      </DialogContent>
-      <DialogActions>
-        <Link to="/jobs?state=active" onClick={() => setOutcome(undefined)} sx={{ mr: 2 }}>
-          Active jobs
-        </Link>
-        <Button onClick={() => setOutcome(undefined)}>Close</Button>
-      </DialogActions>
-    </Dialog>
-  );
-  return { queue: mutation.mutate, pending: mutation.isPending, error: mutation.error, dialog };
+  return { queue: mutation.mutate, pending: mutation.isPending, error: mutation.error };
 }

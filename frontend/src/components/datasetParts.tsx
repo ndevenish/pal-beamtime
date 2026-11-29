@@ -235,7 +235,7 @@ export function StaleWaiting({
   stage: "integrate" | "xes";
   targets: string[];
 }) {
-  const { queue, error, dialog } = useQueue();
+  const { queue, error } = useQueue();
   if (!targets.length) return null;
   const n = targets.length;
   const what =
@@ -251,7 +251,6 @@ export function StaleWaiting({
         Reprocess {n} stale {what}
       </Button>
       <ErrorAlert error={error} />
-      {dialog}
     </>
   );
 }
@@ -305,7 +304,7 @@ export function AddDataset() {
 /** The dataset's summed XES: its state, what it waits for, and the spectra
  * of the newest finished xes_reduce job. */
 export function XesSection({ d, onReduce }: { d: Dataset; onReduce: () => void }) {
-  const { queue, error, dialog } = useQueue();
+  const { queue, error } = useQueue();
   const x = d.xes;
   if (!x) return null;
   const missing = Object.entries(x.missing);
@@ -413,7 +412,6 @@ export function XesSection({ d, onReduce }: { d: Dataset; onReduce: () => void }
           </Table>
         </details>
       )}
-      {dialog}
     </Box>
   );
 }
@@ -429,7 +427,7 @@ export function DatasetCard({
   /** On the dataset's own page: its title is the page's */
   onPage?: boolean;
 }) {
-  const { queue, dialog } = useQueue();
+  const { queue } = useQueue();
   const missing = Object.entries(d.missing);
   const integrated = d.members.length - missing.length;
   const partialOf = d.latest_done?.inputs.partial_of;
@@ -571,7 +569,6 @@ export function DatasetCard({
           title={dimple.label === "all" ? d.name : `${d.name} ${dimple.label}`}
         />
       )}
-      {dialog}
     </Paper>
   );
 }

@@ -36,7 +36,7 @@ export default function RunDetail() {
     queryKey: ["run", run],
     queryFn: () => call(client.GET("/api/runs/{run}", { params: { path: { run } } })),
   });
-  const { queue, error, dialog } = useQueue();
+  const { queue, error } = useQueue();
   const { who } = useWho();
   const queryClient = useQueryClient();
   const assign = useMutation({
@@ -354,7 +354,6 @@ export default function RunDetail() {
                 )}
               </TableBody>
             </Table>
-            {dialog}
           </>
         );
       }}
