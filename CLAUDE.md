@@ -4,6 +4,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 pal-beamtime tracks and processes serial crystallography runs at PAL-XFEL: it watches the raw data directory, decides when a run has fully arrived, waits for a person to confirm its metadata, then runs integrate → reduce → downstream jobs (HTCondor in production). README.md describes the behaviour in user terms; docs/plan.md holds the design rationale and docs/deploy.md the on-site procedure.
 
+## Git workflow
+
+- Make changes in a separate Git worktree so the main checkout's dev server does not reload during development.
+- Commit each completed subtask and task.
+- Merge the main branch into the task worktree before integrating the finished work.
+
 ## Commands
 
 ```sh
