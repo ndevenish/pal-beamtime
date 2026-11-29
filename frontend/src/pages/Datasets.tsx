@@ -278,7 +278,7 @@ type Action = { label: string; run: () => void; tip?: string; needed: boolean; b
 
 /** The card's buttons: what the dataset needs first, the rest in a menu. */
 function Actions({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => void }) {
-  const { queue, error, dialog } = useQueue();
+  const { queue, error } = useQueue();
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const kind = datasetKind(d);
   const target = `dataset:${d.name}`;
@@ -391,7 +391,6 @@ function Actions({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => void
         </>
       )}
       <ErrorAlert error={error} />
-      {dialog}
     </Box>
   );
 }

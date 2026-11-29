@@ -1,6 +1,7 @@
 /** Helpers shared by the Datasets listing and the dataset page. */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { call, client, type Schemas } from "../api/client";
+import { launchToast } from "../components/jobLaunch";
 import { useNotify } from "../components/notify";
 import { useWho } from "../who";
 
@@ -48,11 +49,8 @@ export function useReduceNow() {
         }),
       ),
     onSuccess: (r) => {
-      notify(
-        Object.entries(r.outcome)
-          .map(([t, o]) => `${t}: ${o}`)
-          .join("; ") || "Nothing to do",
-      );
+      const { message, link } = launchToast(r);
+      notify(message, link ? "success" : "info", link);
       queryClient.invalidateQueries();
     },
   });

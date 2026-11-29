@@ -146,7 +146,7 @@ export default function Stale() {
     queryFn: () => call(client.GET("/api/stale")),
     refetchInterval: 15000,
   });
-  const { queue, pending, error, dialog } = useQueue();
+  const { queue, pending, error } = useQueue();
   return (
     <Loaded query={stale}>
       {(s) => (
@@ -189,7 +189,6 @@ export default function Stale() {
               />
             ))}
           </Box>
-          {dialog}
         </>
       )}
     </Loaded>

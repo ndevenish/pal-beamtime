@@ -20,6 +20,7 @@ import {
   StateChip,
 } from "../components/common";
 import { GroupToggle, useOpenGroups } from "../components/GroupToggle";
+import { ACTIVE_JOBS } from "../components/jobLaunch";
 import { useNotify } from "../components/notify";
 import { SuggestionChip } from "../components/Suggestion";
 import { plural } from "../format";
@@ -74,6 +75,7 @@ export default function Pending() {
         `Confirmed ${plural(r.confirmed.length, "run")}` +
           (r.refused.length ? `; ${r.refused.length} refused (metadata missing)` : ""),
         r.refused.length ? "warning" : "success",
+        r.confirmed.length ? ACTIVE_JOBS : undefined,
       );
       queryClient.invalidateQueries();
     },
