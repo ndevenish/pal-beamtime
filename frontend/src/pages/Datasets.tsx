@@ -15,7 +15,15 @@ import Typography from "@mui/material/Typography";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { call, client, type Schemas } from "../api/client";
-import { ErrorAlert, Link, Loaded, Muted, PageTitle, StateChip } from "../components/common";
+import {
+  ErrorAlert,
+  JobText,
+  Link,
+  Loaded,
+  Muted,
+  PageTitle,
+  StateChip,
+} from "../components/common";
 import {
   AddDataset,
   MergingTable,
@@ -355,7 +363,7 @@ function Actions({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => void
             {a.label}
           </Button>
         );
-        const tip = a.blocked ? `Nothing to do: ${a.blocked}` : a.tip;
+        const tip = a.blocked ? <JobText text={`Nothing to do: ${a.blocked}`} /> : a.tip;
         return tip ? (
           <Tooltip key={a.label} title={tip}>
             {/* A span, so a disabled button still shows why */}

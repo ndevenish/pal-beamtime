@@ -12,7 +12,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router";
 import { call, client } from "../api/client";
 import { useWho } from "../who";
-import { ErrorAlert } from "./common";
+import { ErrorAlert, JobText } from "./common";
 import { launchToast } from "./jobLaunch";
 import { useNotify } from "./notify";
 
@@ -48,7 +48,7 @@ export function CalibrateButton({
         }),
       ),
     onSuccess: (r) => {
-      notify(launchToast([[`run:${runText}`, r.outcome]])?.message ?? r.outcome);
+      notify(launchToast([[`run:${runText}`, r.outcome]])?.message ?? <JobText text={r.outcome} />);
       queryClient.invalidateQueries();
       if (r.job_id != null) {
         setOpen(false);

@@ -12,7 +12,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { call, client, type Preview, type Schemas } from "../api/client";
 import { useWho } from "../who";
-import { ErrorAlert, Muted } from "./common";
+import { ErrorAlert, JobText, Muted } from "./common";
 import { useNotify } from "./notify";
 
 const STAGES = ["integrate", "reduce", "downstream", "xes", "xes_reduce"];
@@ -84,7 +84,7 @@ export function ImpactView({
           <Box component="ul" sx={{ m: 0, pl: 2 }}>
             {impact.blocked.slice(0, 20).map((c) => (
               <li key={c.target}>
-                {c.target}: {c.detail}
+                {c.target}: <JobText text={c.detail} />
               </li>
             ))}
             {impact.blocked.length > 20 && <li>… and {impact.blocked.length - 20} more</li>}
@@ -131,7 +131,7 @@ export function ImpactView({
                     {rerun.slice(0, 200).map((c) => (
                       <li key={c.target}>
                         {c.target}: {c.after}
-                        {c.detail && ` (${c.detail})`}
+                        {c.detail && <JobText text={` (${c.detail})`} />}
                       </li>
                     ))}
                   </Box>
@@ -229,7 +229,9 @@ function PreviewDialog({
   });
   return (
     <Dialog open onClose={onClose} maxWidth="lg" fullWidth>
-      <DialogTitle>Check before saving: {preview.message}</DialogTitle>
+      <DialogTitle>
+        Check before saving: <JobText text={preview.message} />
+      </DialogTitle>
       <DialogContent dividers>
         {preview.unchanged ? (
           <Typography>This makes no change to the file.</Typography>

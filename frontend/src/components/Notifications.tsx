@@ -15,6 +15,7 @@ import { useState } from "react";
 import { Link as RouterLink } from "react-router";
 import { call, client, type Schemas } from "../api/client";
 import { ago } from "../format";
+import { JobIdLink, JobText } from "./common";
 
 type Notification = Schemas["Notification"];
 
@@ -149,16 +150,18 @@ function Item({
       onClose={onDismiss}
       sx={{ mb: 1, opacity: muted ? 0.7 : 1 }}
     >
-      <AlertTitle>{n.title}</AlertTitle>
-      <Typography variant="body2">{n.text}</Typography>
+      <AlertTitle>
+        <JobText text={n.title} onFollow={onFollow} />
+      </AlertTitle>
+      <Typography variant="body2">
+        <JobText text={n.text} onFollow={onFollow} />
+      </Typography>
       <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
         {ago(n.time)}
         {n.job_id != null && (
           <>
-            {" · "}
-            <Link component={RouterLink} to={`/jobs/${n.job_id}/log`} onClick={onFollow}>
-              job {n.job_id} log
-            </Link>
+            {" · job "}
+            <JobIdLink jobId={n.job_id} onClick={onFollow} />
           </>
         )}
         {n.link && (

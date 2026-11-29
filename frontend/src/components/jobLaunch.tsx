@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from "react";
-import { Link } from "./common";
+import { JobIdLink } from "./common";
 import type { NotifyLink } from "./notify";
 
 /** The active jobs page, as a snackbar action. */
@@ -25,10 +25,7 @@ export function launchToast(outcomes: [target: string, result: string][]):
         {jobs.map(({ target, id }, i) => (
           <Fragment key={id}>
             {i > 0 && ", "}
-            {target} as{" "}
-            <Link to={`/jobs/${id}/log`} color="inherit">
-              {id}
-            </Link>
+            {target} as <JobIdLink jobId={id} color="inherit" />
           </Fragment>
         ))}
       </>

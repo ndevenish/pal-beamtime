@@ -6,7 +6,7 @@ import { SeriesViewer, type ViewerState } from "diffrant";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { call, client } from "../api/client";
-import { Link } from "../components/common";
+import { JobIdLink, Link } from "../components/common";
 
 const STORAGE_KEY = "pal-image-viewer";
 
@@ -123,12 +123,18 @@ export default function ImageViewer() {
         )}
         {m?.mask && <span title={m.mask}>mask {m.mask.split("/").pop()}</span>}
         {lattices.length > 0 && (
-          <span title={`From integrate job ${indexed.data?.job_id}`}>
+          <span>
             {lattices
               .map(
                 (l) => `${l.unit_cell.map((x) => x.toFixed(1)).join(" ")} ${l.space_group ?? ""}`,
               )
               .join("; ")}
+            {indexed.data?.job_id != null && (
+              <>
+                {" "}
+                · job <JobIdLink jobId={indexed.data.job_id} sx={{ color: "#8cf" }} />
+              </>
+            )}
           </span>
         )}
         {series.data && (

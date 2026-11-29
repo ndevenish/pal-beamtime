@@ -5,7 +5,7 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import { useQuery } from "@tanstack/react-query";
 import { call, client } from "../../api/client";
-import { Loaded, Muted, PageTitle } from "../../components/common";
+import { JobText, Loaded, Muted, PageTitle } from "../../components/common";
 import { Diff } from "../../components/configEdit";
 import { fmtTime } from "../../format";
 
@@ -42,7 +42,9 @@ export default function History() {
                 <TableRow key={e.id}>
                   <TableCell sx={{ whiteSpace: "nowrap" }}>{fmtTime(e.at)}</TableCell>
                   <TableCell>{e.who}</TableCell>
-                  <TableCell>{e.message}</TableCell>
+                  <TableCell>
+                    <JobText text={e.message} />
+                  </TableCell>
                   <TableCell sx={{ width: "50%" }}>
                     <details>
                       <summary>

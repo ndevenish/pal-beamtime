@@ -5,7 +5,15 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 import { useConfigOverview } from "../../api/queries";
-import { Link, Loaded, Muted, PageTitle, SectionTitle, StateChip } from "../../components/common";
+import {
+  JobText,
+  Link,
+  Loaded,
+  Muted,
+  PageTitle,
+  SectionTitle,
+  StateChip,
+} from "../../components/common";
 import { fmtTime } from "../../format";
 
 export default function Overview() {
@@ -141,7 +149,9 @@ export default function Overview() {
                           <Muted>{fmtTime(e.at)}</Muted>
                         </TableCell>
                         <TableCell>{e.who}</TableCell>
-                        <TableCell>{e.message}</TableCell>
+                        <TableCell>
+                          <JobText text={e.message} />
+                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>

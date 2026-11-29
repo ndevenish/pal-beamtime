@@ -17,7 +17,17 @@ import Typography from "@mui/material/Typography";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { call, client, type Schemas } from "../api/client";
-import { CancelJobButton, ErrorAlert, Link, Loaded, LogLink, Muted, StateChip } from "./common";
+import {
+  CancelJobButton,
+  ErrorAlert,
+  JobIdLink,
+  JobText,
+  Link,
+  Loaded,
+  LogLink,
+  Muted,
+  StateChip,
+} from "./common";
 import { DimplePreview } from "./DimplePreview";
 import { dimpleProduct } from "../pages/datasetInfo";
 import { useQueue } from "./useQueue";
@@ -347,9 +357,11 @@ export function XesSection({ d, onReduce }: { d: Dataset; onReduce: () => void }
             : withSpectra > 0 && (
                 <Tooltip
                   title={
-                    x.reduce_now_blocked
-                      ? `Nothing to do: ${x.reduce_now_blocked}`
-                      : "Sum the runs with spectra so far, replacing an active XES reduce over fewer. The whole dataset is still reduced once every run has them."
+                    x.reduce_now_blocked ? (
+                      <JobText text={`Nothing to do: ${x.reduce_now_blocked}`} />
+                    ) : (
+                      "Sum the runs with spectra so far, replacing an active XES reduce over fewer. The whole dataset is still reduced once every run has them."
+                    )
                   }
                 >
                   {/* A span, so a disabled button still shows why */}
@@ -367,7 +379,7 @@ export function XesSection({ d, onReduce }: { d: Dataset; onReduce: () => void }
           <Box component="ul" sx={{ mt: 0.5 }}>
             {missing.map(([run, why]) => (
               <li key={run}>
-                <Link to={`/runs/${run}`}>{run}</Link>: {why}
+                <Link to={`/runs/${run}`}>{run}</Link>: <JobText text={why} />
               </li>
             ))}
           </Box>
@@ -387,7 +399,9 @@ export function XesSection({ d, onReduce }: { d: Dataset; onReduce: () => void }
                 const runs = j.inputs.xes_jobs;
                 return (
                   <TableRow key={j.id}>
-                    <TableCell>{j.id}</TableCell>
+                    <TableCell>
+                      <JobIdLink jobId={j.id} />
+                    </TableCell>
                     <TableCell>
                       <StateChip state={j.state} />
                     </TableCell>
@@ -515,7 +529,7 @@ export function DatasetCard({
         {diffraction && d.latest_done && d.products.length > 0 && (
           <>
             <Typography variant="h3" sx={{ mt: 2, mb: 1 }}>
-              Products of job {d.latest_done.id}{" "}
+              Products of job <JobIdLink jobId={d.latest_done.id} />{" "}
               <Muted>
                 ({d.latest_done.approach}, {fmtTime(d.latest_done.finished_at)}
                 {typeof partialOf === "number" &&
@@ -535,7 +549,9 @@ export function DatasetCard({
                   const runs = j.inputs.integrate_jobs;
                   return (
                     <TableRow key={j.id}>
-                      <TableCell>{j.id}</TableCell>
+                      <TableCell>
+                        <JobIdLink jobId={j.id} />
+                      </TableCell>
                       <TableCell>
                         <StateChip state={j.state} />
                       </TableCell>

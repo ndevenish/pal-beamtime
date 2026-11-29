@@ -12,6 +12,7 @@ import { Link as RouterLink, useParams } from "react-router";
 import { call, client } from "../api/client";
 import {
   ErrorAlert,
+  JobIdLink,
   Link,
   Loaded,
   Mono,
@@ -218,12 +219,12 @@ export default function RunDetail() {
                   >
                     <CalibrateButton run={r.run} />
                     {d.xes.calibrations.map((c) => (
-                      <Link key={c.id} to={`/xes?job=${c.id}`}>
-                        <StateChip
-                          state={c.state}
-                          label={`calibration (job ${c.id}): ${c.state}`}
-                        />
-                      </Link>
+                      <span key={c.id}>
+                        <Link to={`/xes?job=${c.id}`}>
+                          <StateChip state={c.state} label={`calibration: ${c.state}`} />
+                        </Link>{" "}
+                        (job <JobIdLink jobId={c.id} />)
+                      </span>
                     ))}
                   </Box>
                 )}

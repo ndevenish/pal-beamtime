@@ -11,7 +11,7 @@ import Typography from "@mui/material/Typography";
 import { alpha, type SxProps, type Theme } from "@mui/material/styles";
 import { useMutation, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { Link as RouterLink } from "react-router";
+import { Link as RouterLink, useMatch } from "react-router";
 import { call, client, errorMessages, type Job } from "../api/client";
 import { ago } from "../format";
 import { useNotify } from "./notify";
@@ -20,6 +20,28 @@ import { usePageTitle } from "../title";
 /** An in-app link styled like MUI's. */
 export function Link({ to, ...props }: { to: string } & Omit<MuiLinkProps, "href">) {
   return <MuiLink component={RouterLink} to={to} {...props} />;
+}
+
+export function JobIdLink({
+  jobId,
+  ...props
+}: { jobId: number | string } & Omit<MuiLinkProps, "href" | "children">) {
+  const current = useMatch("/jobs/:id/log");
+  if (current?.params.id === String(jobId)) return <>{jobId}</>;
+  return (
+    <Link to={`/jobs/${jobId}/log`} {...props}>
+      {jobId}
+    </Link>
+  );
+}
+
+/** Link explicit job references in status text supplied by the server. */
+export function JobText({ text, onFollow }: { text: string | null; onFollow?: () => void }) {
+  if (text === null) return null;
+  const parts = text.split(/(\bjob\s+)(\d+\b(?!\.\d))/gi);
+  return parts.map((part, i) =>
+    i % 3 === 2 ? <JobIdLink key={i} jobId={part} onClick={onFollow} color="inherit" /> : part,
+  );
 }
 
 /** States a job can be cancelled in. */
@@ -34,10 +56,21 @@ export function CancelJobButton({ jobId, state }: { jobId: number; state: string
     mutationFn: () =>
       call(client.POST("/api/jobs/{job_id}/cancel", { params: { path: { job_id: jobId } } })),
     onSuccess: () => {
-      notify(`Job ${jobId} cancelled`);
+      notify(
+        <>
+          Job <JobIdLink jobId={jobId} color="inherit" /> cancelled
+        </>,
+      );
       return queryClient.invalidateQueries();
     },
-    onError: (e) => notify(`Couldn't cancel job ${jobId}: ${errorMessages(e).join("; ")}`, "error"),
+    onError: (e) =>
+      notify(
+        <>
+          Couldn&apos;t cancel job <JobIdLink jobId={jobId} color="inherit" />:{" "}
+          {errorMessages(e).join("; ")}
+        </>,
+        "error",
+      ),
   });
   if (!ACTIVE_JOB_STATES.includes(state)) return null;
   return (

@@ -8,6 +8,7 @@ import Typography from "@mui/material/Typography";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { MolviewMessage } from "../molview/main";
+import { JobIdLink } from "./common";
 
 /** The preview's side, in CSS pixels. */
 const SIZE = 200;
@@ -120,7 +121,7 @@ export function DimplePreview({ jobId, title }: { jobId: number; title: string }
       >
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, px: 1.5, py: 0.5 }}>
           <Typography variant="body2" sx={{ flexGrow: 1 }}>
-            {title} · dimple job {jobId}
+            {title} · dimple job <JobIdLink jobId={jobId} onClick={() => setAnchor(null)} />
             {window.crossOriginIsolated ? "" : " · H for help"}
           </Typography>
           <IconButton

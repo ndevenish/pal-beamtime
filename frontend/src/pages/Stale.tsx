@@ -13,6 +13,8 @@ import { useState } from "react";
 import { call, client, type TargetState } from "../api/client";
 import {
   ErrorAlert,
+  JobIdLink,
+  JobText,
   Link,
   Loaded,
   Muted,
@@ -72,9 +74,15 @@ function StageTable({
           <TargetLink target={s.target} />
         )}
       </TableCell>
-      <TableCell>{s.detail}</TableCell>
       <TableCell>
-        {s.latest_job && `${s.latest_job.id} · ${s.latest_job.approach} · ${s.latest_job.state}`}
+        <JobText text={s.detail} />
+      </TableCell>
+      <TableCell>
+        {s.latest_job && (
+          <>
+            <JobIdLink jobId={s.latest_job.id} /> · {s.latest_job.approach} · {s.latest_job.state}
+          </>
+        )}
       </TableCell>
     </TableRow>
   );
@@ -129,7 +137,11 @@ function StageTable({
                       {groupLabel(group)} <Muted>({plural(members.length, "run")})</Muted>
                     </TableCell>
                     <TableCell>
-                      {reasons.length === 1 ? reasons[0] : <Muted>various</Muted>}
+                      {reasons.length === 1 ? (
+                        <JobText text={reasons[0]} />
+                      ) : (
+                        <Muted>various</Muted>
+                      )}
                     </TableCell>
                     <TableCell />
                   </TableRow>,

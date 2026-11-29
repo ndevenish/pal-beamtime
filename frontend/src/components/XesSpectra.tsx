@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 import { call, client, type Schemas } from "../api/client";
-import { Loaded, Muted } from "./common";
+import { JobIdLink, Loaded, Muted } from "./common";
 
 type Line = Schemas["XesLineOut"];
 type RunOffset = Schemas["XesRunOffset"];
@@ -769,7 +769,7 @@ export function XesSpectra({ jobId }: { jobId: number }) {
           <>
             <Box sx={{ display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
               <Muted>
-                Job {s.job_id}
+                Job <JobIdLink jobId={s.job_id} />
                 {s.label && ` · ${s.label}`} · {statsLine(s.stats)} · drag to zoom, double-click to
                 reset
               </Muted>
@@ -830,7 +830,9 @@ export function XesSpectra({ jobId }: { jobId: number }) {
             <XesFrames jobId={s.job_id} files={s.files} />
           </>
         ) : (
-          <Muted>Job {s.job_id} has no spectra.</Muted>
+          <Muted>
+            Job <JobIdLink jobId={s.job_id} /> has no spectra.
+          </Muted>
         )
       }
     </Loaded>

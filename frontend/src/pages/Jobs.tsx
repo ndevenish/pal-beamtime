@@ -23,6 +23,8 @@ import { DataTable, type Column, type Selection } from "../components/DataTable"
 import {
   ACTIVE_JOB_STATES,
   ErrorAlert,
+  JobIdLink,
+  JobText,
   LogLink,
   Muted,
   PageTitle,
@@ -119,7 +121,7 @@ export default function Jobs() {
       notify(
         <>
           {toast?.message ?? `Retried ${plural(queued, "job")}`}
-          {remaining.length > 0 && `; ${remaining.join("; ")}`}
+          {remaining.length > 0 && <JobText text={`; ${remaining.join("; ")}`} />}
         </>,
         "success",
         toast?.link,
@@ -184,6 +186,7 @@ export default function Jobs() {
       minWidth: 70,
       type: "number",
       align: "left",
+      render: (row) => <JobIdLink jobId={row.id} />,
     },
     { field: "stage", headerName: "Stage", minWidth: 100 },
     {

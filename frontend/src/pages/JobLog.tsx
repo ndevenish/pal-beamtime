@@ -12,6 +12,8 @@ import {
   ACTIVE_JOB_STATES,
   DatasetLinks,
   ErrorAlert,
+  JobIdLink,
+  JobText,
   JobStateChip,
   Link,
   Muted,
@@ -216,7 +218,7 @@ function UpstreamJobs({ stage, ids }: { stage: string; ids: number[] }) {
     return (
       <Box>
         <Muted>{stage} job </Muted>
-        <Link to={`/jobs/${ids[0]}/log`}>Job {ids[0]}</Link>
+        <JobIdLink jobId={ids[0]} />
       </Box>
     );
   return (
@@ -226,9 +228,9 @@ function UpstreamJobs({ stage, ids }: { stage: string; ids: number[] }) {
       </Box>
       <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.25, mt: 0.5 }}>
         {ids.map((id) => (
-          <Link key={id} to={`/jobs/${id}/log`}>
-            Job {id}
-          </Link>
+          <span key={id}>
+            Job <JobIdLink jobId={id} />
+          </span>
         ))}
       </Box>
     </Box>
@@ -305,7 +307,11 @@ const JobDetails = memo(function JobDetails({
             ),
         )}
       </Box>
-      {job.message && <Box sx={{ mt: 0.75 }}>{job.message}</Box>}
+      {job.message && (
+        <Box sx={{ mt: 0.75 }}>
+          <JobText text={job.message} />
+        </Box>
+      )}
       <Box sx={{ mt: 0.75, display: "grid", gap: 0.5 }}>
         {job.target.startsWith("run:") && job.demanded_by.length > 0 && (
           <Box>

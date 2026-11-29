@@ -15,6 +15,8 @@ import { useSearchParams } from "react-router";
 import { call, client, type Job, type Schemas } from "../api/client";
 import {
   ErrorAlert,
+  JobIdLink,
+  JobText,
   Link,
   Loaded,
   LogLink,
@@ -230,7 +232,7 @@ function FindAgain({ run, element }: { run: number; element: string }) {
         }),
       ),
     onSuccess: (r) => {
-      notify(launchToast([[`run:${run}`, r.outcome]])?.message ?? r.outcome);
+      notify(launchToast([[`run:${run}`, r.outcome]])?.message ?? <JobText text={r.outcome} />);
       queryClient.invalidateQueries();
       if (r.job_id != null) setParams({ job: String(r.job_id) });
     },
@@ -260,7 +262,7 @@ function Calibration({ jobId, baseHash }: { jobId: number; baseHash: string }) {
               </Typography>
               <StateChip state={d.job.state} />
               <Muted>
-                job {d.job.id} · {fmtTime(d.job.created_at)}
+                job <JobIdLink jobId={d.job.id} /> · {fmtTime(d.job.created_at)}
                 {d.job.requested_by && ` by ${d.job.requested_by}`} ·{" "}
                 {d.find_rois
                   ? `crystals found afresh (${d.element})`
@@ -378,10 +380,16 @@ export default function XesCalibration() {
                       <TableCell>
                         {t.job_id != null && (
                           <>
-                            <Link to={`/xes?job=${t.job_id}`}>job {t.job_id}</Link> ·{" "}
+                            job <JobIdLink jobId={t.job_id} /> ·{" "}
                           </>
                         )}
-                        <code>{t.path}</code>
+                        {t.job_id == null ? (
+                          <code>{t.path}</code>
+                        ) : (
+                          <Link to={`/xes?job=${t.job_id}`}>
+                            <code>{t.path}</code>
+                          </Link>
+                        )}
                         {!t.exists && (
                           <Typography component="span" color="error" sx={{ fontSize: "inherit" }}>
                             {" "}
@@ -428,7 +436,9 @@ export default function XesCalibration() {
                         onClick={() => setParams({ job: String(j.id) })}
                         sx={{ cursor: "pointer" }}
                       >
-                        <TableCell>{j.id}</TableCell>
+                        <TableCell>
+                          <JobIdLink jobId={j.id} onClick={(e) => e.stopPropagation()} />
+                        </TableCell>
                         <TableCell>{runOf(j)}</TableCell>
                         <TableCell>
                           <StateChip state={j.state} />
