@@ -18,6 +18,7 @@ import hashlib
 import json
 import re
 import shutil
+import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import asdict
@@ -67,6 +68,7 @@ from ..crystal import check_symmetry
 from ..db import ACTIVE_STATES, Database
 from ..fold import fold_groups
 from ..images import (
+from ..geometry import GeometryError, read_refined
     TRUSTED_MAX,
     ImageError,
     apply_mask,
@@ -624,6 +626,10 @@ class ApplyCalibrationBody(Model):
 
 
 class RunDataset(Model):
+class ApplyGeometryBody(ApplyCalibrationBody):
+    pass
+
+
     name: str
     integrate: str | None = Field(
         description="the integrate approach it needs the run with; null for an "
@@ -632,6 +638,22 @@ class RunDataset(Model):
 
 
 class RunDetail(Model):
+class GeometryValues(Model):
+    distance: float
+    beam_centre_fast: float
+    beam_centre_slow: float
+    tilt_deg: float
+
+
+class JobGeometry(Model):
+    base_hash: str
+    run: int
+    current_path: str | None
+    current: GeometryValues | None
+    refined_path: str
+    refined: GeometryValues
+
+
     run: Run
     datasets: list[RunDataset] = Field(
         description="the datasets the run matches (whether or not it is "
@@ -3154,6 +3176,120 @@ def _config_routes(
         text, hash_ = engine.editor.read()
         try:
             doc = load_doc(text)
+    def refined_geometry_job(job_id: int) -> tuple[int, Path | None]:
+        job = engine.db.job(job_id)
+        if job is None or job["stage"] != "integrate":
+            raise HTTPException(404, f"No integrate job {job_id}")
+        run = int(job["target"].partition(":")[2])
+        workdir = Path(job["workdir"]).resolve()
+        source = workdir / "geometry_refinement" / "refined.expt"
+        if not source.is_file():
+            try:
+                with (workdir / LOG_FILE).open(errors="replace") as log:
+                    for line in log:
+                        _, marker, name = line.partition(
+                            "Refined reference geometry saved to "
+                        )
+                        if marker:
+                            candidate = (workdir / name.strip().strip("\"'")).resolve()
+                            if (
+                                candidate.is_relative_to(workdir)
+                                and candidate.suffix == ".expt"
+                                and candidate.is_file()
+                            ):
+                                source = candidate
+            except OSError:
+                pass
+        source = source.resolve()
+        return run, source if source.is_relative_to(
+            workdir
+        ) and source.is_file() else None
+
+    def geometry_values(path: Path) -> GeometryValues:
+        geometry = read_refined(path)
+        return GeometryValues(
+            distance=geometry.distance,
+            beam_centre_fast=geometry.beam_centre[0],
+            beam_centre_slow=geometry.beam_centre[1],
+            tilt_deg=geometry.tilt_deg,
+        )
+
+    @api.get("/jobs/{job_id}/geometry")
+    def job_geometry(job_id: int) -> JobGeometry | None:
+        run, source = refined_geometry_job(job_id)
+        if source is None:
+            return None
+        try:
+            refined = geometry_values(source)
+        except GeometryError as e:
+            raise _invalid(str(e)) from e
+        path = engine.config.geometry_for(run)
+        try:
+            current = geometry_values(path) if path else None
+        except GeometryError:
+            current = None
+        return JobGeometry(
+            base_hash=base_hash(),
+            run=run,
+            current_path=str(path) if path else None,
+            current=current,
+            refined_path=str(source),
+            refined=refined,
+        )
+
+    @api.post("/geometry/jobs/{job_id}/apply/preview")
+    def geometry_apply_preview(job_id: int, body: ApplyGeometryBody) -> Preview:
+        run, source = refined_geometry_job(job_id)
+        if source is None:
+            raise _invalid(f"Job {job_id} has no refined geometry")
+        if body.start < 0 or (body.end is not None and body.end < body.start):
+            raise _invalid("Enter a valid run range")
+        if body.base_hash != base_hash():
+            raise HTTPException(409, ["The config changed. Reload and try again."])
+        try:
+            read_refined(source)
+        except GeometryError as e:
+            raise _invalid(str(e)) from e
+        data = source.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()[:16]
+        copy = (
+            engine.config.visit.proc_path()
+            / "geometry"
+            / f"geometry_run{run:07d}_job{job_id}_{digest}.expt"
+        )
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        if not copy.is_file() or copy.read_bytes() != data:
+            with tempfile.NamedTemporaryFile(
+                dir=copy.parent, delete=False
+            ) as temporary:
+                staged = Path(temporary.name)
+                try:
+                    temporary.write(data)
+                    temporary.close()
+                    staged.chmod(0o644)
+                    staged.replace(copy)
+                finally:
+                    staged.unlink(missing_ok=True)
+        current = [
+            (k, str(v)) for k, v in range_table(engine.config, "geometry").items()
+        ]
+        try:
+            edit = set_range_table(
+                "geometry", split_ranges(current, body.start, body.end, str(copy))
+            )
+        except EditError as e:
+            raise _invalid(e.problems) from e
+        span = (
+            f"{body.start}-{body.end}"
+            if body.end is not None
+            else f"{body.start} onwards"
+        )
+        return preview(
+            edit,
+            f"Use refined geometry from run {run} (job {job_id}) for runs {span}",
+            body.base_hash,
+        )
+
             in_file = {
                 stage: set(
                     ((doc.get("approaches") or {}).get(stage) or {}).get("available")

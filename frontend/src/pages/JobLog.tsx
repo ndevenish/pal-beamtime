@@ -16,6 +16,7 @@ import {
   TargetLink,
 } from "../components/common";
 import { XesSpectra } from "../components/XesSpectra";
+import { RefinedGeometry } from "../components/RefinedGeometry";
 
 // Keep the page responsive on a huge log: only the end is kept
 const MAX_CHARS = 2_000_000;
@@ -257,6 +258,9 @@ export default function JobLog() {
           plain text (whole log)
         </MuiLink>
       </Box>
+      {j?.stage === "integrate" && shown && !ACTIVE_JOB_STATES.includes(shown) && (
+        <RefinedGeometry jobId={jobId} />
+      )}
       {j && (j.stage === "xes" || j.stage === "xes_reduce") && shown === "done" && (
         <Box component="details" open sx={{ mb: 1.5 }}>
           <Box component="summary" sx={{ cursor: "pointer", mb: 1 }}>

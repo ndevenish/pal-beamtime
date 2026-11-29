@@ -21,6 +21,7 @@ class DetectorGeometry:
     beam_centre: tuple[float, float]  # fast, slow, pixels
     distance: float  # mm
     shape: tuple[int, int] | None = None  # slow, fast, if known
+    tilt_deg: float = 0.0  # angle between the beam and the panel normal
 
 
 def _vec(values: list[float]) -> np.ndarray:
@@ -57,6 +58,9 @@ def _parse_refined(path: Path) -> DetectorGeometry:
         beam_centre=(float(hit @ fast) / pixel[0], float(hit @ slow) / pixel[1]),
         distance=abs(float(origin @ normal)),
         shape=(size_s, size_f),
+        tilt_deg=float(
+            np.degrees(np.arccos(np.clip(abs(along) / np.linalg.norm(normal), 0, 1)))
+        ),
     )
 
 

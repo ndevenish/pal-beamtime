@@ -521,6 +521,23 @@ export interface paths {
     head?: never;
     patch?: never;
     trace?: never;
+  "/api/geometry/jobs/{job_id}/apply/preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Geometry Apply Preview */
+    post: operations["geometry_apply_preview_api_geometry_jobs__job_id__apply_preview_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   };
   "/api/jobs/cancel": {
     parameters: {
@@ -673,6 +690,23 @@ export interface paths {
      * @description The whole log, or its last `lines` lines.
      */
     get: operations["job_log_api_jobs__job_id__log_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/jobs/{job_id}/geometry": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Job Geometry */
+    get: operations["job_geometry_api_jobs__job_id__geometry_get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -1301,6 +1335,15 @@ export interface components {
        */
       make_current?: boolean;
       /** Name */
+    /** ApplyGeometryBody */
+    ApplyGeometryBody: {
+      /** Base Hash */
+      base_hash: string;
+      /** End */
+      end?: number | null;
+      /** Start */
+      start: number;
+    };
       name: string;
       /**
        * Note
@@ -1895,6 +1938,17 @@ export interface components {
       beam_center_source: string;
       /** Beam Energy Kev */
       beam_energy_kev: number | null;
+    /** GeometryValues */
+    GeometryValues: {
+      /** Beam Centre Fast */
+      beam_centre_fast: number;
+      /** Beam Centre Slow */
+      beam_centre_slow: number;
+      /** Distance */
+      distance: number;
+      /** Tilt Deg */
+      tilt_deg: number;
+    };
       /** Distance Source */
       distance_source: string;
       /**
@@ -2101,6 +2155,19 @@ export interface components {
       at: number;
       /** Field */
       field: string;
+    /** JobGeometry */
+    JobGeometry: {
+      /** Base Hash */
+      base_hash: string;
+      current: components["schemas"]["GeometryValues"] | null;
+      /** Current Path */
+      current_path: string | null;
+      refined: components["schemas"]["GeometryValues"];
+      /** Refined Path */
+      refined_path: string;
+      /** Run */
+      run: number;
+    };
       /** New */
       new: string | null;
       /** Old */
@@ -4189,6 +4256,41 @@ export interface operations {
   clear_jobs_api_jobs_clear_post: {
     parameters: {
       query?: never;
+  geometry_apply_preview_api_geometry_jobs__job_id__apply_preview_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ApplyGeometryBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Preview"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
       header?: never;
       path?: never;
       cookie?: never;
@@ -4445,6 +4547,37 @@ export interface operations {
     parameters: {
       query?: never;
       header?: never;
+  job_geometry_api_jobs__job_id__geometry_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["JobGeometry"] | null;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
       path: {
         job_id: number;
         label: string;
