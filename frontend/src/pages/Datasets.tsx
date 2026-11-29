@@ -399,6 +399,9 @@ function Actions({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => void
 /** One dataset in the listing: a fixed-height card that opens the dataset's
  * page; its plots, snapshot, links and buttons work on their own. */
 function DatasetTile({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => void }) {
+  const runs = d.members.length;
+  // Beside the name: the member runs' samples and how many runs
+  const summary = [...d.samples, `${runs} run${runs === 1 ? "" : "s"}`].join(", ");
   const kind = datasetKind(d);
   const all = d.products.find((p) => p.label === "all") ?? d.products[0];
   return (
@@ -428,7 +431,10 @@ function DatasetTile({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => 
             }}
           >
             {d.name}
-          </Link>
+          </Link>{" "}
+          <Box component="span" sx={{ fontWeight: "normal" }}>
+            ({summary})
+          </Box>
           {kind !== "both" && <Muted> · {kind === "xes" ? "XES only" : "diffraction only"}</Muted>}
         </Typography>
         <Pills d={d} />

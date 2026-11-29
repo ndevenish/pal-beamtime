@@ -1712,6 +1712,11 @@ export interface components {
         [key: string]: unknown;
       };
       /**
+       * Samples
+       * @description the samples of the member runs
+       */
+      samples: string[];
+      /**
        * Stale
        * @description handles of the missing runs' results that are stale: they wait for a person to reprocess them (POST /api/reprocess)
        */

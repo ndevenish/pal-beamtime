@@ -761,6 +761,7 @@ class DatasetOut(Model):
     name: str
     rule: dict[str, Any]
     members: list[int]
+    samples: list[str] = Field(description="the samples of the member runs")
     complete: bool
     missing: dict[int, str]
     stale: list[str] = Field(
@@ -2106,6 +2107,7 @@ def build_router(engine: Engine) -> APIRouter:
 
     def _datasets() -> list[DatasetOut]:
         cfg, db = engine.config, engine.db
+        anns = db.annotations()
         out = []
         for name in cfg.datasets:
             status = dataset_status(cfg, db, name)
@@ -2141,6 +2143,13 @@ def build_router(engine: Engine) -> APIRouter:
                     name=name,
                     rule=status.rule.model_dump(exclude_none=True),
                     members=status.members,
+                    samples=sorted(
+                        {
+                            sample
+                            for run in status.members
+                            if (sample := anns.get(run, {}).get("sample"))
+                        }
+                    ),
                     complete=status.complete,
                     missing=status.missing,
                     stale=status.stale,
