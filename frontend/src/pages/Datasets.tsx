@@ -39,11 +39,13 @@ const PAD = 16;
 // covers the rest of it
 const above = { position: "relative", zIndex: 1 } as const;
 const SORT_KEY = "pal.datasets.sort";
-type Sort = "config" | "activity";
+const SORTS = ["config", "activity", "images"] as const;
+type Sort = (typeof SORTS)[number];
 
 function storedSort(): Sort {
   try {
-    return localStorage.getItem(SORT_KEY) === "activity" ? "activity" : "config";
+    const v = localStorage.getItem(SORT_KEY) as Sort | null;
+    return SORTS.includes(v as Sort) ? (v as Sort) : "config";
   } catch {
     return "config";
   }
@@ -512,6 +514,7 @@ export default function Datasets() {
         >
           <ToggleButton value="config">Newest first</ToggleButton>
           <ToggleButton value="activity">Recent activity</ToggleButton>
+          <ToggleButton value="images">Most images</ToggleButton>
         </ToggleButtonGroup>
         <AddDataset />
       </Box>
@@ -522,7 +525,9 @@ export default function Datasets() {
           const shown =
             sort === "activity"
               ? [...list].sort((a, b) => lastActivity(b) - lastActivity(a))
-              : [...list].reverse();
+              : sort === "images"
+                ? [...list].sort((a, b) => b.n_images - a.n_images)
+                : [...list].reverse();
           return shown.length ? (
             shown.map((d) => (
               <DatasetTile
