@@ -39,12 +39,24 @@ def test_frontend_served(factory, tmp_path):
         (dist / "assets").mkdir(parents=True)
         (dist / "index.html").write_text("<div id=root></div>")
         (dist / "assets" / "app-123.js").write_text("console.log(1)")
+        (dist / "moorhen.html").write_text("<title>Moorhen</title>")
+        wasm = dist / "MoorhenAssets" / "wasm"
+        wasm.mkdir(parents=True)
+        (wasm / "CootWorker.js").write_text("onmessage = () => {}")
         (tmp_path / "secret").write_text("no")
         for route in ["/", "/runs/12", "/config/samples"]:
             r = client.get(route)
             assert r.status_code == 200 and "root" in r.text, route
         r = client.get("/assets/app-123.js")
         assert "immutable" in r.headers["cache-control"]
+        for route in [
+            "/datasets",
+            "/moorhen.html",
+            "/MoorhenAssets/wasm/CootWorker.js",
+        ]:
+            r = client.get(route)
+            assert r.headers["cross-origin-opener-policy"] == "same-origin", route
+            assert r.headers["cross-origin-embedder-policy"] == "require-corp", route
         assert "root" in client.get("/..%2Fsecret").text
         assert client.get("/api/nope").status_code == 404
         assert client.get("/dcserver/nope").status_code == 404

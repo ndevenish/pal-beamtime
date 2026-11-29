@@ -77,7 +77,8 @@ export function DimplePreview({ jobId, title }: { jobId: number; title: string }
     retry: false,
     meta: { live: false },
   });
-  const viewer = `/molview.html?job=${jobId}`;
+  // Moorhen's threaded WebAssembly requires a cross-origin isolated page.
+  const viewer = `/${window.crossOriginIsolated ? "moorhen" : "molview"}.html?job=${jobId}`;
   return (
     <>
       <ButtonBase
@@ -119,7 +120,8 @@ export function DimplePreview({ jobId, title }: { jobId: number; title: string }
       >
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, px: 1.5, py: 0.5 }}>
           <Typography variant="body2" sx={{ flexGrow: 1 }}>
-            {title} · dimple job {jobId} · H for help
+            {title} · dimple job {jobId}
+            {window.crossOriginIsolated ? "" : " · H for help"}
           </Typography>
           <IconButton
             size="small"

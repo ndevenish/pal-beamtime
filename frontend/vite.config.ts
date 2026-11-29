@@ -52,6 +52,8 @@ function gemmiWasm(): Plugin {
 // The build goes inside the Python package, where `pal serve` finds it.
 export default defineConfig({
   plugins: [react(), buildId(), gemmiWasm()],
+  // Moorhen resolves its worker, WASM and styles by URL at runtime.
+  publicDir: resolve(import.meta.dirname, "node_modules/moorhen/public"),
   // diffrant is the lib/diffrant submodule, compiled from source (its
   // components import their own CSS), so its dist/ never needs rebuilding.
   resolve: {
@@ -71,6 +73,7 @@ export default defineConfig({
       input: {
         main: resolve(import.meta.dirname, "index.html"),
         molview: resolve(import.meta.dirname, "molview.html"),
+        moorhen: resolve(import.meta.dirname, "moorhen.html"),
       },
     },
   },
@@ -79,6 +82,11 @@ export default defineConfig({
     // passes pages and hot reload through from here: open pal, not Vite.
     // Bind IPv4 explicitly: Node resolves "localhost" to ::1 on some hosts,
     // which pal can't reach. pal's --vite-url defaults to this address.
+    // The top-level page, preview iframe and Coot worker all need isolation.
+    headers: {
+      "Cross-Origin-Opener-Policy": "same-origin",
+      "Cross-Origin-Embedder-Policy": "require-corp",
+    },
     host: "127.0.0.1",
     port: 5173,
     strictPort: true,

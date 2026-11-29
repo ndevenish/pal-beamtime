@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PAL structure · Moorhen</title>
+    <style>
+      body {
+        display: flex;
+        flex-direction: column;
+        height: 100dvh;
+        margin: 0;
+        overflow: hidden;
+        background: #161616;
+        color: #eee;
+        font:
+          14px system-ui,
+          sans-serif;
+      }
+
+      #status,
+      #blob-controls {
+        margin: 0;
+        padding: 6px 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <p id="status" role="status">Loading structure and maps…</p>
+    <label id="blob-controls" hidden>
+      Centre view
+      <select id="blobs"></select>
+    </label>
+    <script type="module" src="/src/molview/moorhen.ts"></script>
+  </body>
+</html>

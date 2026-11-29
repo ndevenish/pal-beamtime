@@ -32,6 +32,12 @@ logger = logging.getLogger(__name__)
 HERE = Path(__file__).parent
 # Built by `npm run build` in frontend/
 FRONTEND_DIST = HERE / "dist"
+# Moorhen's Coot worker shares memory with its WebAssembly threads. The
+# top-level page, the preview iframe and the worker all need isolation.
+FRONTEND_ISOLATION_HEADERS = {
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Embedder-Policy": "require-corp",
+}
 # Paths that are never the frontend's client-side routes
 SERVER_PREFIXES = ("api/", "dcserver/", "expeye/", "docs", "openapi.json")
 
@@ -319,7 +325,11 @@ def create_app(
                     if path.startswith("assets/")
                     else "no-cache"
                 )
-                return FileResponse(file, headers={"Cache-Control": cache})
-        return FileResponse(index, headers={"Cache-Control": "no-cache"})
+                return FileResponse(
+                    file, headers={**FRONTEND_ISOLATION_HEADERS, "Cache-Control": cache}
+                )
+        return FileResponse(
+            index, headers={**FRONTEND_ISOLATION_HEADERS, "Cache-Control": "no-cache"}
+        )
 
     return app

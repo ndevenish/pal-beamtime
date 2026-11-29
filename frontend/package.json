@@ -20,6 +20,7 @@
     "@tanstack/react-query": "^5.108.4",
     "diffrant": "file:lib/diffrant",
     "gemmimol": "^0.8.8",
+    "moorhen": "1.1.6",
     "openapi-fetch": "^0.17.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
