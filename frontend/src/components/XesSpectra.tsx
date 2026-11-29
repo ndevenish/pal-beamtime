@@ -672,7 +672,42 @@ function FramesPlot({ f }: { f: FrameSeries }) {
 }
 
 /** A job's per-frame intensity in the crystal areas, if its xes kept one. */
-function XesFrames({ jobId }: { jobId: number }) {
+type XesFile = Schemas["XesFile"];
+
+/** A plot's title, followed by a link to download the job's CSV that ends
+ * with `suffix` (named `label`) if the job wrote one. */
+function PlotTitle({
+  title,
+  jobId,
+  files,
+  suffix,
+  label,
+}: {
+  title: string;
+  jobId: number;
+  files: XesFile[] | undefined;
+  suffix: string;
+  label: string;
+}) {
+  const file = (files ?? []).find((f) => f.name.endsWith(suffix));
+  return (
+    <Box sx={{ display: "flex", alignItems: "baseline", gap: 1.5, flexWrap: "wrap", mb: 0.5 }}>
+      <Typography variant="h3">{title}</Typography>
+      {file && (
+        <Link
+          href={`/api/jobs/${jobId}/spectra/${encodeURIComponent(file.name)}`}
+          download={file.name}
+          variant="body2"
+          title={`${file.name} · ${(file.size / 1024).toFixed(1)} kB`}
+        >
+          {label}
+        </Link>
+      )}
+    </Box>
+  );
+}
+
+function XesFrames({ jobId, files }: { jobId: number; files: XesFile[] | undefined }) {
   const query = useQuery({
     queryKey: ["frames", jobId],
     queryFn: () =>
@@ -684,9 +719,13 @@ function XesFrames({ jobId }: { jobId: number }) {
   const nEx = f.excluded.length;
   return (
     <Box sx={{ mt: 2 }}>
-      <Typography variant="h3" sx={{ mb: 0.5 }}>
-        Intensity per frame
-      </Typography>
+      <PlotTitle
+        title="Intensity per frame"
+        jobId={jobId}
+        files={files}
+        suffix="_frames.csv"
+        label="XES frames csv data"
+      />
       <Muted>
         Energy in the crystal areas (each crystal&apos;s columns, its rows ± 40) in each of{" "}
         {f.frames.toLocaleString()} frames
@@ -757,18 +796,26 @@ export function XesSpectra({ jobId }: { jobId: number }) {
             >
               {s.lines.map((line) => (
                 <Box key={line.tag} sx={{ minWidth: 0 }}>
-                  <Typography variant="h3" sx={{ mb: 0.5 }}>
-                    {line.element} {GREEK[line.emission]}
-                  </Typography>
+                  <PlotTitle
+                    title={`${line.element} ${GREEK[line.emission]}`}
+                    jobId={s.job_id}
+                    files={s.files}
+                    suffix={`_${line.tag}.csv`}
+                    label={`XES ${line.tag} csv data`}
+                  />
                   <LinePlot line={line} crystals={crystals} />
                 </Box>
               ))}
             </Box>
             {(s.run_offsets ?? []).length > 0 && (
               <Box sx={{ mt: 2 }}>
-                <Typography variant="h3" sx={{ mb: 0.5 }}>
-                  Per-run alignment
-                </Typography>
+                <PlotTitle
+                  title="Per-run alignment"
+                  jobId={s.job_id}
+                  files={s.files}
+                  suffix="_run_offsets.csv"
+                  label="XES run offsets csv data"
+                />
                 <Muted>
                   Each run&apos;s own y offset, found before the runs were added, and its signal in
                   the crystals used to find it. Runs far from the rest, or with little signal, are
@@ -780,25 +827,7 @@ export function XesSpectra({ jobId }: { jobId: number }) {
                 />
               </Box>
             )}
-            <XesFrames jobId={s.job_id} />
-            {(s.files ?? []).length > 0 && (
-              <Box
-                sx={{ mt: 2, display: "flex", gap: 2, flexWrap: "wrap", alignItems: "baseline" }}
-              >
-                <Typography variant="h3">Download</Typography>
-                {s.files.map((f) => (
-                  <Link
-                    key={f.name}
-                    href={`/api/jobs/${s.job_id}/spectra/${encodeURIComponent(f.name)}`}
-                    download={f.name}
-                    variant="body2"
-                    title={`${(f.size / 1024).toFixed(1)} kB`}
-                  >
-                    {f.name}
-                  </Link>
-                ))}
-              </Box>
-            )}
+            <XesFrames jobId={s.job_id} files={s.files} />
           </>
         ) : (
           <Muted>Job {s.job_id} has no spectra.</Muted>
