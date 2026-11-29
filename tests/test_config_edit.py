@@ -12,6 +12,7 @@ from pal.config_edit import (
     delete_entry,
     dump_doc,
     load_doc,
+    move_datasets,
     set_approach,
     set_current_approach,
     set_dataset,
@@ -319,3 +320,30 @@ def test_adding_the_first_approach_of_a_stage_keeps_the_current_one(factory):
     config = config_from_text(dump_doc(doc), factory.path)
     assert config.approaches["integrate"].current == "default-v1"
     assert "tuned-v2" in config.approaches["integrate"].available
+
+
+def test_moving_the_datasets_of_an_approach(factory):
+    doc = load_doc(factory.path.read_text())
+    set_approach("integrate", "v2", {"extends": "default-v1", "params": {"x": 1}})(doc)
+    set_approach("integrate", "v3", {"extends": "default-v1", "params": {"x": 2}})(doc)
+    doc["datasets"]["a"] = {"sample": "cld", "approaches": {"integrate": "v2"}}
+    doc["datasets"]["b"] = {"sample": "cld", "integrate_approach": "v2"}
+    doc["datasets"]["c"] = {"sample": "cld", "approaches": {"integrate": "v3"}}
+    moved = load_doc(dump_doc(doc))
+    move_datasets("integrate", "v2", "v3")(moved)
+    config = config_from_text(dump_doc(moved), factory.path)
+    assert [config.datasets[n].approaches["integrate"] for n in "abc"] == ["v3"] * 3
+    # Nothing else changed in the file
+    assert {
+        n: config.datasets[n].approaches for n in config.datasets if n not in "abc"
+    } == {
+        n: config_from_text(dump_doc(doc), factory.path).datasets[n].approaches
+        for n in config.datasets
+        if n not in "abc"
+    }
+    with pytest.raises(EditError, match="No dataset uses"):
+        move_datasets("integrate", "v2", "v3")(moved)
+    with pytest.raises(EditError, match="already use"):
+        move_datasets("integrate", "v2", "v2")
+    with pytest.raises(EditError, match="can't be chosen"):
+        move_datasets("characterise", "v2", "v3")

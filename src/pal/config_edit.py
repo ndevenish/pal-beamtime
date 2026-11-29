@@ -513,6 +513,31 @@ def set_approach(
     return edit
 
 
+def move_datasets(stage: str, source: str, target: str) -> Edit:
+    """Make every dataset that picks `source` for `stage` pick `target`."""
+    if stage not in DATASET_STAGES:
+        raise EditError(f"Approaches can't be chosen for {stage}")
+    if source == target:
+        raise EditError(f"The datasets already use {source!r}")
+    legacy = [key for key, s in LEGACY_APPROACH_KEYS if s == stage]
+
+    def edit(doc: CommentedMap) -> None:
+        moved = 0
+        for entry in (doc.get("datasets") or {}).values():
+            approaches = entry.get("approaches")
+            if approaches and approaches.get(stage) == source:
+                approaches[stage] = target
+                moved += 1
+            for key in legacy:
+                if entry.get(key) == source:
+                    entry[key] = target
+                    moved += 1
+        if not moved:
+            raise EditError(f"No dataset uses {stage} approach {source!r}")
+
+    return edit
+
+
 def delete_approach(stage: str, name: str) -> Edit:
     def edit(doc: CommentedMap) -> None:
         stage_map = (doc.get("approaches") or {}).get(stage) or {}

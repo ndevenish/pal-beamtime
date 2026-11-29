@@ -52,6 +52,7 @@ from ..config_edit import (
     delete_approach,
     delete_entry,
     load_doc,
+    move_datasets,
     range_table,
     sample_usage,
     set_approach,
@@ -1276,6 +1277,13 @@ class ApproachBody(Model):
     series_repeat: str = ""
     group_labels: str = ""
     make_current: bool = False
+
+
+class MoveDatasetsBody(Model):
+    base_hash: str
+    stage: str
+    name: str = Field(description="the approach the datasets now use")
+    to: str = Field(description="the approach they should use")
 
 
 class DeleteApproachBody(Model):
@@ -3401,6 +3409,19 @@ def _config_routes(
             set_approach_note(body.stage, body.name, body.note),
             f"Note on {body.stage} approach {body.name}",
             who(request, body.who),
+        )
+
+    @api.post("/config/approaches/move/preview")
+    def approach_move_preview(body: MoveDatasetsBody) -> Preview:
+        """Every dataset using approach `name` for `stage` uses `to` instead."""
+        if body.stage not in STAGES:
+            raise _invalid(f"Unknown stage {body.stage!r}")
+        if body.to not in engine.config.approaches[body.stage].available:
+            raise _invalid(f"Unknown {body.stage} approach {body.to!r}")
+        return preview(
+            move_datasets(body.stage, body.name, body.to),
+            f"Move the datasets using {body.stage} approach {body.name} to {body.to}",
+            body.base_hash,
         )
 
     @api.post("/config/approaches/delete/preview")

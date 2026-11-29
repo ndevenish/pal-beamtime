@@ -150,6 +150,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/config/approaches/move/preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Approach Move Preview
+     * @description Every dataset using approach `name` for `stage` uses `to` instead.
+     */
+    post: operations["approach_move_preview_api_config_approaches_move_preview_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/config/approaches/note": {
     parameters: {
       query?: never;
@@ -2249,6 +2269,23 @@ export interface components {
       low: components["schemas"]["MergingRow"];
       overall: components["schemas"]["MergingRow"];
     };
+    /** MoveDatasetsBody */
+    MoveDatasetsBody: {
+      /** Base Hash */
+      base_hash: string;
+      /**
+       * Name
+       * @description the approach the datasets now use
+       */
+      name: string;
+      /** Stage */
+      stage: string;
+      /**
+       * To
+       * @description the approach they should use
+       */
+      to: string;
+    };
     /** NoteBody */
     NoteBody: {
       /**
@@ -3597,6 +3634,39 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["DeleteApproachBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Preview"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  approach_move_preview_api_config_approaches_move_preview_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MoveDatasetsBody"];
       };
     };
     responses: {

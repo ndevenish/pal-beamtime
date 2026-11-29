@@ -17,6 +17,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
 import { call, client, type Schemas } from "../../api/client";
 import {
+  DatasetLinks,
   ErrorAlert,
   Loaded,
   Mono,
@@ -271,6 +272,43 @@ function DeleteApproach({
   );
 }
 
+/** Point every dataset that uses this approach at another one. */
+function MoveDatasets({ stage, item, baseHash }: { stage: Stage; item: Item; baseHash: string }) {
+  const edit = useConfigEdit();
+  return (
+    <>
+      <TextField
+        select
+        size="small"
+        label="Move all to…"
+        value=""
+        disabled={edit.checking}
+        onChange={(e) => {
+          const to = e.target.value;
+          edit.check(() =>
+            call(
+              client.POST("/api/config/approaches/move/preview", {
+                body: { base_hash: baseHash, stage: stage.stage, name: item.name, to },
+              }),
+            ),
+          );
+        }}
+        sx={{ mt: 1, minWidth: 200 }}
+      >
+        {stage.items
+          .filter((it) => it.name !== item.name)
+          .map((it) => (
+            <MenuItem key={it.name} value={it.name}>
+              {it.name}
+            </MenuItem>
+          ))}
+      </TextField>
+      <ErrorAlert error={edit.error} />
+      {edit.dialog}
+    </>
+  );
+}
+
 function ApproachRows({ stage, item, baseHash }: { stage: Stage; item: Item; baseHash: string }) {
   const [open, setOpen] = useState(false);
   const origin =
@@ -335,9 +373,12 @@ function ApproachRows({ stage, item, baseHash }: { stage: Stage; item: Item; bas
         <TableCell>
           {item.usage.jobs} jobs
           {item.usage.datasets.length > 0 && (
-            <Typography variant="body2" color="text.secondary">
-              datasets: {item.usage.datasets.join(", ")}
-            </Typography>
+            <>
+              <Typography variant="body2" color="text.secondary">
+                datasets: <DatasetLinks names={item.usage.datasets} />
+              </Typography>
+              <MoveDatasets stage={stage} item={item} baseHash={baseHash} />
+            </>
           )}
         </TableCell>
         <TableCell>
