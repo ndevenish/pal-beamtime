@@ -21,6 +21,7 @@ from typing import Any, Protocol
 
 from jinja2 import Environment, StrictUndefined
 
+from .approaches import XES_MIXED_REDUCE
 from .config import Config
 from .db import STARTED_FILE, Database
 from .pipeline import Plan, parse_target, product_dir
@@ -32,6 +33,7 @@ JOBTOOLS = Path(__file__).parent / "jobtools"
 EXIT_FILE = ".exit_code"
 
 _env = Environment(undefined=StrictUndefined, keep_trailing_newline=True)
+_env.filters["shell_quote"] = shlex.quote
 
 
 # Every line a job prints gets this prefix (ISO local time, to the second),
@@ -42,9 +44,12 @@ JOB_SCRIPT = "job.sh"
 
 def render_script(config: Config, plan: Plan) -> str:
     """The job's own script (job.sh): software setup and the approach."""
-    if plan.approach.script is None:
+    template = plan.approach.script
+    if template is None:
         raise ValueError(f"approach for {plan.target} has no script")
-    body = _env.from_string(plan.approach.script).render(
+    if plan.stage == "xes_reduce" and "calibration_groups" in plan.context:
+        template = XES_MIXED_REDUCE
+    body = _env.from_string(template).render(
         **plan.context, params=plan.approach.params
     )
     setup = config.software.setup.strip()

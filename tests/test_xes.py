@@ -1,12 +1,16 @@
 """XES from the Jungfrau: xes per run, xes_reduce per dataset."""
 
+import json
+import shlex
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from conftest import FakeBackend
 from fastapi.testclient import TestClient
 
-from pal.jobs import render_script
+from pal.jobs import JOBTOOLS, render_script
 from pal.pipeline import (
     Unresolvable,
     plan_xes,
@@ -266,7 +270,7 @@ def test_xes_reduce_now_replaces_one_over_fewer_runs(factory, db, clock):
     }
 
 
-def test_dataset_spanning_calibrations_is_refused(factory, db, clock):
+def test_dataset_spanning_calibrations_merges_automatically(factory, db, clock):
     root = factory.root
     config, scheduler, _ = setup(
         factory,
@@ -278,9 +282,57 @@ def test_dataset_spanning_calibrations_is_refused(factory, db, clock):
     db.annotate([1, 2], {"sample": "cld", "tags": ["A"]})
     db.confirm([1, 2], "test")
     run_until_idle(scheduler)
-    with pytest.raises(Unresolvable, match="span 2 xes calibrations"):
+    plan = plan_xes_reduce(config, db, "cld_a")
+    (job,) = db.jobs(stage="xes_reduce")
+    assert job["input_hash"] == plan.input_hash
+    assert [group["members"] for group in plan.context["calibration_groups"]] == [
+        [1],
+        [2],
+    ]
+    script = render_script(config, plan)
+    assert script.count("process --combine") == 2
+    assert f"{shlex.quote(sys.executable)} xes_merge.py" in script
+    config.software.pal_python = "./worker python"
+    override = render_script(config, plan_xes_reduce(config, db, "cld_a"))
+    assert f"{shlex.quote(str(root / 'worker python'))} xes_merge.py" in override
+    subprocess.run(["bash", "-n"], input=script, text=True, check=True)
+
+    config.xes.merge_calibrations = False
+    with pytest.raises(Unresolvable, match="merging is disabled"):
         plan_xes_reduce(config, db, "cld_a")
-    assert db.jobs(stage="xes_reduce") == []
+
+
+def test_merge_calibrations_rebins_and_exposes_components(tmp_path):
+    files = []
+    for index, (width, rows) in enumerate(
+        [(1, "6400.5,,4,2,2\n6401.5,,4,2,2\n"), (2, "6401.5,,8,2,1\n")],
+        start=1,
+    ):
+        group = tmp_path / f"calibration-{index}"
+        (group / "spectra").mkdir(parents=True)
+        (group / "xes.toml").write_text(f"merge_step_ev = {width}\n")
+        (group / "spectra" / f"run_{index}_FeKa.csv").write_text(
+            "energy_ev,wavelength_a,signal_photons,error,n_rois\n" + rows
+        )
+        files.append({"files": [f"run_{index}_sum.h5"]})
+    (tmp_path / "job.json").write_text(
+        json.dumps({"context": {"calibration_groups": files}})
+    )
+    subprocess.run(
+        [sys.executable, str(JOBTOOLS / "xes_merge.py")], cwd=tmp_path, check=True
+    )
+    label, (line,) = read_lines(tmp_path, ("first foil", "second foil"))
+    assert label == "combined"
+    assert line.merged.energy == [6401, 6403]
+    assert line.merged.signal == pytest.approx([14, 2])
+    assert [e**2 for e in line.merged.error] == pytest.approx([11, 1])
+    assert line.crystals == []
+    assert [component.name for component in line.calibrations] == [
+        "first foil",
+        "second foil",
+    ]
+    assert line.calibrations[0].signal == pytest.approx([8, 0])
+    assert line.calibrations[1].signal == pytest.approx([6, 2])
 
 
 def test_calibration_change_makes_results_stale(factory, db, clock):

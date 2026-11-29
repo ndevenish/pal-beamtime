@@ -439,6 +439,10 @@ class XesLineOut(Model):
     crystals: list[SpectrumOut] = Field(
         description="each analyser crystal's own spectrum, per pixel"
     )
+    calibrations: list[SpectrumOut] = Field(
+        default_factory=list,
+        description="each calibration group's spectrum on the merged grid",
+    )
     reference: list[ReferenceLine]
 
 
@@ -2336,13 +2340,18 @@ def build_router(engine: Engine) -> APIRouter:
     def job_spectra(job_id: int, crystals: bool = True) -> XesSpectra:
         """An xes or xes_reduce job's spectra, as far as they are written.
         `crystals=false` leaves out each crystal's own spectrum and the
-        per-run offsets, for small plots of the merged lines alone."""
+        per-run offsets, for small plots of merged and per-calibration lines."""
         job = engine.db.job(job_id)
         if job is None:
             raise HTTPException(404, f"No job {job_id}")
         if job["stage"] not in ("xes", "xes_reduce"):
             raise _invalid(f"Job {job_id} is a {job['stage']} job, with no spectra")
-        label, lines = read_lines(Path(job["workdir"]))
+        context = (job.get("inputs") or {}).get("context") or {}
+        calibration_names = tuple(
+            f"{i}. {Path(group['calibration']).name}"
+            for i, group in enumerate(context.get("calibration_groups", []), start=1)
+        )
+        label, lines = read_lines(Path(job["workdir"]), calibration_names)
         offsets = read_run_offsets(Path(job["workdir"])) if crystals else []
         seen = {
             r["run"]: r["first_seen"] for r in (engine.db.runs() if offsets else [])

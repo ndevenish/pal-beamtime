@@ -739,7 +739,7 @@ export interface paths {
      * Job Spectra
      * @description An xes or xes_reduce job's spectra, as far as they are written.
      *     `crystals=false` leaves out each crystal's own spectrum and the
-     *     per-run offsets, for small plots of the merged lines alone.
+     *     per-run offsets, for small plots of merged and per-calibration lines.
      */
     get: operations["job_spectra_api_jobs__job_id__spectra_get"];
     put?: never;
@@ -3112,6 +3112,11 @@ export interface components {
     };
     /** XesLineOut */
     XesLineOut: {
+      /**
+       * Calibrations
+       * @description each calibration group's spectrum on the merged grid
+       */
+      calibrations: components["schemas"]["SpectrumOut"][];
       /**
        * Crystals
        * @description each analyser crystal's own spectrum, per pixel

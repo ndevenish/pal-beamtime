@@ -78,8 +78,8 @@ function fmtCount(v: number | null): string {
   return v == null ? "—" : Math.abs(v) >= 1e4 ? v.toExponential(3) : v.toFixed(1);
 }
 
-/** `compact`: a small plot of the merged line alone, for the Datasets
- * listing: no legend, cursor, wavelength axis or axis titles, and the
+/** `compact`: a small plot for the Datasets listing, with
+ * no legend, cursor, wavelength axis or axis titles, and the
  * reference lines labelled by name only. */
 function options(
   line: Line,
@@ -136,6 +136,12 @@ function options(
         width: 2,
         value: (_u, v) => fmtCount(v),
       },
+      ...line.calibrations.map((s, i) => ({
+        label: s.name,
+        stroke: c.series[i % c.series.length],
+        width: 1,
+        value: (_u: uPlot, v: number | null) => fmtCount(v),
+      })),
       ...(crystals
         ? line.crystals.map((s, i) => ({
             label: `${s.name} (scaled)`,
@@ -258,6 +264,7 @@ function LinePlot({
     return [
       m.energy,
       m.signal,
+      ...line.calibrations.map((s) => s.signal.map((value, i) => (s.n_rois[i] ? value : null))),
       ...(crystals ? line.crystals.map((s) => onGrid(m.energy, s, top)) : []),
     ] as uPlot.AlignedData;
   }, [line, crystals]);
@@ -726,16 +733,18 @@ export function XesSpectra({ jobId }: { jobId: number }) {
                 {s.label && ` · ${s.label}`} · {statsLine(s.stats)} · drag to zoom, double-click to
                 reset
               </Muted>
-              <FormControlLabel
-                control={
-                  <Switch
-                    size="small"
-                    checked={crystals}
-                    onChange={(e) => setCrystals(e.target.checked)}
-                  />
-                }
-                label={<Typography variant="body2">Each crystal</Typography>}
-              />
+              {s.lines.some((line) => line.crystals.length > 0) && (
+                <FormControlLabel
+                  control={
+                    <Switch
+                      size="small"
+                      checked={crystals}
+                      onChange={(e) => setCrystals(e.target.checked)}
+                    />
+                  }
+                  label={<Typography variant="body2">Each crystal</Typography>}
+                />
+              )}
             </Box>
             <Box
               sx={{
@@ -780,7 +789,7 @@ export function XesSpectra({ jobId }: { jobId: number }) {
   );
 }
 
-/** A finished xes_reduce job's merged lines as small plots side by side,
+/** A finished xes_reduce job's lines as small plots side by side,
  * `height` pixels tall, with no controls: for the Datasets listing. */
 export function XesSpectraCompact({ jobId, height }: { jobId: number; height: number }) {
   const query = useQuery({
@@ -794,6 +803,7 @@ export function XesSpectraCompact({ jobId, height }: { jobId: number; height: nu
     staleTime: Infinity,
   });
   const lines = query.data?.lines ?? [];
+  const colors = COLORS[useMediaQuery("(prefers-color-scheme: dark)") ? "dark" : "light"];
   const title = 18;
   return (
     <Box
@@ -812,7 +822,26 @@ export function XesSpectraCompact({ jobId, height }: { jobId: number; height: nu
             <Typography variant="body2" sx={{ height: title, lineHeight: `${title}px` }}>
               {line.element} {GREEK[line.emission]}
             </Typography>
-            <LinePlot line={line} crystals={false} height={height - title} compact />
+            <LinePlot
+              line={line}
+              crystals={false}
+              height={height - title * (line.calibrations.length ? 2 : 1)}
+              compact
+            />
+            {line.calibrations.length > 0 && (
+              <Box sx={{ display: "flex", gap: 1, overflowX: "auto", height: title, minWidth: 0 }}>
+                {line.calibrations.map((component, i) => (
+                  <Typography
+                    key={component.name}
+                    variant="caption"
+                    noWrap
+                    sx={{ flexShrink: 0, color: colors.series[i % colors.series.length] }}
+                  >
+                    {component.name}
+                  </Typography>
+                ))}
+              </Box>
+            )}
           </Box>
         ))
       )}

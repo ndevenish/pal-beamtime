@@ -88,6 +88,7 @@ class Line:
     emission: str  # Ka | Kb
     merged: Spectrum
     crystals: list[Spectrum]
+    calibrations: list[Spectrum] = field(default_factory=list)
 
 
 def _number(text: str) -> float | None:
@@ -122,7 +123,9 @@ def _read(path: Path, header: list[str]) -> Spectrum | None:
     return out
 
 
-def read_lines(workdir: Path) -> tuple[str | None, list[Line]]:
+def read_lines(
+    workdir: Path, calibration_names: tuple[str, ...] = ()
+) -> tuple[str | None, list[Line]]:
     """A finished job's label and its lines' spectra, Kα before Kβ."""
     spectra = workdir / SPECTRA_DIR
     if not spectra.is_dir():
@@ -148,7 +151,20 @@ def read_lines(workdir: Path) -> tuple[str | None, list[Line]]:
             if crystal is not None and crystal.energy:
                 crystal.name = path.stem.removeprefix(f"run_{label}_")
                 crystals.append(crystal)
-        lines.append(Line(tag, element, emission, spectrum, crystals))
+        calibrations = []
+        paths = (spectra / "calibrations").glob(f"*_{tag}.csv")
+        for path in sorted(paths, key=lambda p: int(p.stem.split("_", 1)[0])):
+            component = _read(path, _MERGED_HEADER)
+            if component is None:
+                continue
+            index = int(path.stem.split("_", 1)[0])
+            component.name = (
+                calibration_names[index - 1]
+                if 1 <= index <= len(calibration_names)
+                else f"Calibration {index}"
+            )
+            calibrations.append(component)
+        lines.append(Line(tag, element, emission, spectrum, crystals, calibrations))
     lines.sort(key=lambda line: (line.element, line.emission))
     return label, lines
 
@@ -356,7 +372,9 @@ def _log_facts(workdir: Path) -> dict[str, Any]:
     return {
         "frames": sum(frames) if frames else None,
         "runs_read": len(frames),
-        "y_offset": int(offsets[-1]) if offsets else None,
+        "y_offset": int(offsets[-1])
+        if offsets and not (workdir / SPECTRA_DIR / "calibrations").is_dir()
+        else None,
     }
 
 

@@ -231,14 +231,7 @@ fi
     ${NPROC:+--nproc "$NPROC"}
 """
 
-# xes (the von Hamos XES tool) on a run's Jungfrau file, or with --combine on
-# the detector sums a dataset's xes jobs saved (run_<label>_sum.h5), which it
-# adds before extracting spectra. The calibration is copied in, so the job
-# records what it used. xes writes into spectra/: run_<label>_<El><Ka|Kb>.csv
-# (merged), run_<label>_<roi>.csv (per crystal) and PNGs, and for a single
-# run run_<label>_sum.h5; pal reads the CSVs (jobs.xes_stats). It uses every
-# core it sees (rayon), so it is held to the batch allocation.
-XES_PROCESS = r"""
+XES_THREADS = r"""
 {%- if params.get("nproc") %}
 export RAYON_NUM_THREADS={{ params.nproc }}
 {%- elif nproc %}
@@ -249,7 +242,18 @@ if [[ -z "$NPROC" && -n "${_CONDOR_JOB_AD:-}" ]]; then
     NPROC=$(awk '$1 == "RequestCpus" {print $3}' "$_CONDOR_JOB_AD")
 fi
 if [[ -n "$NPROC" ]]; then export RAYON_NUM_THREADS="$NPROC"; fi
-{%- endif %}
+{%- endif %}"""
+
+# xes (the von Hamos XES tool) on a run's Jungfrau file, or with --combine on
+# the detector sums a dataset's xes jobs saved (run_<label>_sum.h5), which it
+# adds before extracting spectra. The calibration is copied in, so the job
+# records what it used. xes writes into spectra/: run_<label>_<El><Ka|Kb>.csv
+# (merged), run_<label>_<roi>.csv (per crystal) and PNGs, and for a single
+# run run_<label>_sum.h5; pal reads the CSVs (jobs.xes_stats). It uses every
+# core it sees (rayon), so it is held to the batch allocation.
+XES_PROCESS = (
+    XES_THREADS
+    + r"""
 cp "{{ calibration }}" xes.toml
 "{{ xes }}" --version > xes_version.txt
 "{{ xes }}" process{% if combine %} --combine{% endif %} \
@@ -261,6 +265,28 @@ cp "{{ calibration }}" xes.toml
 {%- endfor %}
     -c xes.toml -o spectra
 """
+)
+
+# Run the standard detector-space reduction independently for each calibration.
+XES_MIXED_REDUCE = (
+    XES_PROCESS[: XES_PROCESS.index('cp "{{ calibration }}"')]
+    + r"""
+"{{ xes }}" --version > xes_version.txt
+{%- for group in calibration_groups %}
+mkdir -p calibration-{{ loop.index }}/spectra
+cp {{ group.calibration | shell_quote }} calibration-{{ loop.index }}/xes.toml
+"{{ xes }}" process --combine \
+{%- for f in group.files %}
+    {{ f | shell_quote }} \
+{%- endfor %}
+{%- for arg in params.get("extra_args", []) %}
+    {{ arg }} \
+{%- endfor %}
+    -c calibration-{{ loop.index }}/xes.toml -o calibration-{{ loop.index }}/spectra
+{%- endfor %}
+{{ pal_python | shell_quote }} xes_merge.py
+"""
+)
 
 # xes_calibrate: a calibration (xes.toml) from a reference foil run's
 # Jungfrau file. With `find_rois`, `xes find-rois` finds the analyser

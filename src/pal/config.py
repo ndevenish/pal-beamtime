@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any, Literal
 
@@ -160,7 +161,7 @@ class SoftwareConfig(Strict):
     # every rebuild replaces) is copied, once per build, and jobs run the copy
     # (binaries.py).
     quicken: str = "quicken"
-    # No longer used (jobs never make .nxs files); accepted so old configs load
+    # Python for pal's XES merge helper, defaulting to the server interpreter.
     pal_python: str | None = None
 
 
@@ -352,10 +353,12 @@ class XesConfig(Strict):
     program: str = "xes"
     # The calibrated xes.toml (from `xes find-rois` + `xes calibrate` on a
     # reference foil run) by run range. Runs no range covers aren't
-    # processed; a dataset whose runs span calibrations can't be reduced.
+    # processed.
     # The xes_calibrate stage makes one from a run, which the XES
     # calibration page then applies from a run onwards.
     calibration: dict[str, Path] = {}
+    # Combine different calibration groups in energy space.
+    merge_calibrations: bool = True
     # Run marks (run_marks) that don't stop XES: a run marked with one is
     # still processed, and counts in its datasets' XES reduces (confirmed or
     # not: marking it was a person's decision about it). Other marks stop
@@ -656,6 +659,9 @@ class Config(Strict):
     def xes_command(self) -> str:
         """xes.program, made absolute like software.quicken."""
         return self._command(self.xes.program)
+
+    def pal_python_command(self) -> str:
+        return self._command(self.software.pal_python or sys.executable)
 
     def xes_calibration_for(self, run: int) -> Path | None:
         return RangeMap(self.xes.calibration).get(run)

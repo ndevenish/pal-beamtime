@@ -118,9 +118,16 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   saved sums holds the dataset back until xes is rerun for it (Rerun XES on
   the run page, or Rerun → XES on the Runs page for a range). The calibrated `xes.toml` comes from `xes.calibration`, a run-range
   table like `geometry`; a calibration file that changes makes its runs'
-  spectra stale. A dataset whose runs span two calibrations isn't reduced
-  (xes sums detector images, which only line up within one): split it by
-  runs. `xes.program` is the binary; one under a cargo `target/` directory is
+  spectra stale. For a dataset spanning several calibrations, XES reduce
+  automatically runs `xes process --combine` within each calibration, then
+  adds the spectra for each emission line on a common energy grid. It sums
+  photons using the coarsest input bin width and shows each calibration group's
+  contribution on the dataset card and in the results plot. Set
+  `xes.merge_calibrations: false` to require separate datasets. Mixed
+  calibration reductions use the built-in XES script (including approaches
+  extending it with custom parameters). The worker uses pal's own Python
+  for the final merge unless `software.pal_python` specifies a different
+  Python (3.11 or later). `xes.program` is the binary; one under a cargo `target/` directory is
   copied once per build, like quicken. Its version number (`xes --version`,
   e.g. `0.1.1` of `xes 0.1.1 (c109080 2026-11-28)`) is part of every XES
   result's inputs: bump it in xes's `Cargo.toml` when outputs or results

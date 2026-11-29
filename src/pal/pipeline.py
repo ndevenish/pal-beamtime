@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .approaches import XES_MIXED_REDUCE, XES_PROCESS
 from .binaries import program_version, version_number
 from .config import FROZEN, RUN_STAGES, Approach, Config, DatasetRule
 from .db import Database
@@ -1076,8 +1077,8 @@ def plan_xes_reduce(
 ) -> Plan:
     """A dataset's summed spectra, from the detector sums its runs' xes jobs
     saved (xes_sum; the same result as rereading their Jungfrau files, at a
-    fraction of the reading). One calibration has to cover them all: xes
-    sums detector images, which only line up between runs of one.
+    fraction of the reading). Sum detector images within a calibration, then
+    combine the extracted spectra in energy space if there are several.
     `partial`: as for plan_reduce, over the runs with spectra so far."""
     if not config.datasets[name].uses("xes_reduce"):
         raise Unresolvable([f"{name} is a diffraction-only dataset"])
@@ -1098,31 +1099,54 @@ def plan_xes_reduce(
             raise Unresolvable(["no runs have XES results yet"])
     jobs = [status.jobs[r] for r in members]
     contexts = [(j.get("inputs") or {}).get("context") or {} for j in jobs]
-    calibrations = sorted({c.get("calibration") or "" for c in contexts})
-    if len(calibrations) != 1 or not calibrations[0]:
-        raise Unresolvable(
-            [f"runs span {len(calibrations)} xes calibrations; split the dataset"]
-        )
-    calibration = calibrations[0]
-    files = [str(status.sums[r]) for r in members]
+    groups: dict[str, list[int]] = {}
+    for run, context in zip(members, contexts, strict=True):
+        calibration = context.get("calibration")
+        if not calibration:
+            raise Unresolvable([f"run {run} has no recorded XES calibration"])
+        groups.setdefault(calibration, []).append(run)
     approach_name, approach = config.approach(
         "xes_reduce", dataset_approach(config, config.datasets[name], "xes_reduce")
     )
     context = {
         "dataset": name,
         "members": members,
-        "files": files,
-        "calibration": calibration,
+        "files": [str(status.sums[r]) for r in members],
         "combine": True,
         "xes": config.xes_command(),
         "nproc": None,
     }
     version = xes_version(config)
-    hash_inputs = {
+    hash_inputs: dict[str, Any] = {
         "xes": sorted([j["id"], j["input_hash"]] for j in jobs),
-        "calibration": file_identity(calibration),
         **_version_input(version),
     }
+    if len(groups) == 1:
+        (calibration,) = groups
+        context["calibration"] = calibration
+        hash_inputs["calibration"] = file_identity(calibration)
+    else:
+        if not config.xes.merge_calibrations:
+            raise Unresolvable(
+                [f"runs span {len(groups)} XES calibrations and merging is disabled"]
+            )
+        if approach.script != XES_PROCESS:
+            raise Unresolvable(
+                [
+                    "mixed XES calibrations require an approach extending the built-in script"
+                ]
+            )
+        context["pal_python"] = config.pal_python_command()
+        context["calibration_groups"] = [
+            {
+                "calibration": calibration,
+                "members": runs,
+                "files": [str(status.sums[r]) for r in runs],
+            }
+            for calibration, runs in groups.items()
+        ]
+        hash_inputs["calibrations"] = [file_identity(path) for path in groups]
+        hash_inputs["merge_script"] = _hash(XES_MIXED_REDUCE)
     return Plan(
         "xes_reduce",
         dataset_target(name),
