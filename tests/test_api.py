@@ -850,6 +850,46 @@ def test_annotating_an_open_range_annotates_new_runs(app_client):
     assert r.json() == {"runs": [], "auto": True}
 
 
+def test_stopping_an_auto_annotation_at_closes_its_range(app_client):
+    client, engine = app_client
+    client.post(
+        "/api/annotate",
+        json={"runs": "2-", "sample": "cld", "add_tags": ["t"], "who": "me"},
+    )
+    with engine.db.connect() as conn:
+        conn.execute("INSERT INTO runs(run, first_seen) VALUES (4, ?)", (time.time(),))
+    engine.step()
+    assert client.get("/api/auto-annotation").json()["active"]["runs"] == [4]
+
+    # Stop at 4: the rule applies to the runs 2-4, and the autolabel is dropped
+    status = client.post(
+        "/api/auto-annotation/stop-at", json={"who": "you", "at": 4}
+    ).json()
+    assert status["active"] is None
+    assert status["last"]["end_reason"] == "stopped"
+    assert status["last"]["ended_by"] == "you"
+    for run in (2, 3, 4):
+        assert engine.db.run(run)["sample"] == "cld"
+        assert "t" in (engine.db.run(run)["tags"] or [])
+
+    # A run after the closed end gets nothing
+    with engine.db.connect() as conn:
+        conn.execute("INSERT INTO runs(run, first_seen) VALUES (5, ?)", (time.time(),))
+    engine.step()
+    assert engine.db.run(5)["sample"] is None
+
+    # Refused before the rule's start, and with nothing active
+    client.post("/api/annotate", json={"runs": "6-", "chip": "z"})
+    assert (
+        client.post("/api/auto-annotation/stop-at", json={"at": 5}).status_code == 400
+    )
+    assert client.get("/api/auto-annotation").json()["active"] is not None
+    client.post("/api/auto-annotation/stop", json={})
+    assert (
+        client.post("/api/auto-annotation/stop-at", json={"at": 99}).status_code == 409
+    )
+
+
 def test_annotating_runs_not_seen_yet(app_client):
     """With the copy lag, people annotate runs before their data arrive: the
     annotation waits for the run."""

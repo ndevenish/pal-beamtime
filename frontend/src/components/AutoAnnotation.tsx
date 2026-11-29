@@ -1,6 +1,9 @@
 import Alert from "@mui/material/Alert";
+import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import TextField from "@mui/material/TextField";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { call, client, type Schemas } from "../api/client";
 import { compressRuns, fmtTime } from "../format";
 import { useWho } from "../who";
@@ -37,19 +40,47 @@ export function AutoAnnotationBanner() {
     mutationFn: () => call(client.POST("/api/auto-annotation/stop", { body: { who } })),
     onSuccess: () => queryClient.invalidateQueries(),
   });
+  const [stopAt, setStopAt] = useState("");
+  const stopAtMutation = useMutation({
+    mutationFn: (at: number) =>
+      call(client.POST("/api/auto-annotation/stop-at", { body: { who, at } })),
+    onSuccess: () => {
+      setStopAt("");
+      queryClient.invalidateQueries();
+    },
+  });
   const rule = status.data?.active;
   const expiry = status.data?.expiry;
+  const at = Number(stopAt);
   if (!rule || !expiry) return null;
   return (
     <>
-      <ErrorAlert error={stop.error} />
+      <ErrorAlert error={stop.error ?? stopAtMutation.error} />
       <Alert
         severity="info"
         sx={{ mb: 2 }}
         action={
-          <Button color="inherit" disabled={stop.isPending} onClick={() => stop.mutate()}>
-            Stop
-          </Button>
+          <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+            <Button color="inherit" disabled={stop.isPending} onClick={() => stop.mutate()}>
+              Stop
+            </Button>
+            <TextField
+              label="Stop at"
+              type="number"
+              size="small"
+              value={stopAt}
+              onChange={(e) => setStopAt(e.target.value)}
+              slotProps={{ htmlInput: { min: rule.from_run, "aria-label": "Stop at run" } }}
+              sx={{ width: 90 }}
+            />
+            <Button
+              color="inherit"
+              disabled={stopAtMutation.isPending || !stopAt || at < rule.from_run}
+              onClick={() => stopAtMutation.mutate(at)}
+            >
+              Stop at
+            </Button>
+          </Box>
         }
       >
         <b>New runs from {rule.from_run} get: </b>

@@ -890,6 +890,15 @@ class AutoAnnotationStatus(Model):
     last: AutoAnnotationOut | None = Field(description="the newest, if not active")
 
 
+class StopAutoAnnotationBody(WhoBody):
+    at: int = Field(
+        ge=1,
+        description="close the rule's range at this run: it applies to the "
+        "runs from the rule's start to this one, and new runs from this one on "
+        "get nothing",
+    )
+
+
 class ConfirmBody(WhoBody):
     runs: list[int] = []
     range: str | None = None
@@ -1988,6 +1997,30 @@ def build_router(engine: Engine) -> APIRouter:
 
     @api.post("/auto-annotation/stop")
     def stop_auto_annotation(body: WhoBody, request: Request) -> AutoAnnotationStatus:
+        engine.db.end_auto_annotation(time.time(), who(request, body.who), "stopped")
+        engine.invalidate()
+        return auto_annotation()
+
+    @api.post("/auto-annotation/stop-at")
+    def stop_auto_annotation_at(
+        body: StopAutoAnnotationBody, request: Request
+    ) -> AutoAnnotationStatus:
+        """Stop at `at`: apply the rule to the runs from its start to `at`,
+        then drop it, so its range is closed at `at` instead of open-ended."""
+        active = engine.db.auto_annotation()
+        if active is None:
+            raise HTTPException(409, ["No auto-annotation to stop"])
+        from_run = active["spec"].get("from_run", 0)
+        if body.at < from_run:
+            raise _invalid(f"Stop at: {body.at} is before the rule's start, {from_run}")
+        spec = active["spec"]
+        engine.db.annotate(
+            _ranges(f"{from_run}-{body.at}", engine.db),
+            spec.get("changes", {}),
+            who=who(request, body.who),
+            add_tags=spec.get("add_tags", []),
+            remove_tags=spec.get("remove_tags", []),
+        )
         engine.db.end_auto_annotation(time.time(), who(request, body.who), "stopped")
         engine.invalidate()
         return auto_annotation()

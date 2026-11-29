@@ -61,6 +61,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/auto-annotation/stop-at": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Stop Auto Annotation At
+     * @description Stop at `at`: apply the rule to the runs from its start to `at`,
+     *     then drop it, so its range is closed at `at` instead of open-ended.
+     */
+    post: operations["stop_auto_annotation_at_api_auto_annotation_stop_at_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/config": {
     parameters: {
       query?: never;
@@ -2784,6 +2805,19 @@ export interface components {
        */
       xes: boolean;
     };
+    /** StopAutoAnnotationBody */
+    StopAutoAnnotationBody: {
+      /**
+       * At
+       * @description close the rule's range at this run: it applies to the runs from the rule's start to this one, and new runs from this one on get nothing
+       */
+      at: number;
+      /**
+       * Who
+       * @default
+       */
+      who?: string;
+    };
     /** SuggestionOut */
     SuggestionOut: {
       /** Rates */
@@ -3292,6 +3326,39 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["WhoBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AutoAnnotationStatus"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  stop_auto_annotation_at_api_auto_annotation_stop_at_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["StopAutoAnnotationBody"];
       };
     };
     responses: {
