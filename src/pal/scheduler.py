@@ -234,6 +234,15 @@ class Scheduler:
             if j["state"] != "cancelled"
         ]
 
+    def _has_run_jobs(self, stage: str, target: str) -> bool:
+        """Whether a per-run stage has a job that stops it being made
+        automatically: any but a cancelled one. A person's cancel is final; one
+        by the scheduler isn't."""
+        return any(
+            j["state"] != "cancelled" or is_cancelled_by_person(j)
+            for j in self.db.jobs(stage=stage, target=target)
+        )
+
     def _approach_changed(self, plan: Plan, jobs: list[dict]) -> bool:
         return any(
             j["approach"] != plan.approach_name or j["fingerprint"] != plan.fingerprint
@@ -246,7 +255,7 @@ class Scheduler:
             if row["ready_at"] is None or row["confirmed_at"] is None or row["bad"]:
                 continue
             target = run_target(row["run"])
-            if self._has_jobs("integrate", target):
+            if self._has_run_jobs("integrate", target):
                 continue
             for approach in run_approaches(self.config, row, "integrate"):
                 try:
@@ -277,7 +286,7 @@ class Scheduler:
             return 0
         created = 0
         for row in self.db.runs():
-            if not xes_processed(self.config, row) or self._has_jobs(
+            if not xes_processed(self.config, row) or self._has_run_jobs(
                 "xes", run_target(row["run"])
             ):
                 continue
@@ -305,11 +314,7 @@ class Scheduler:
             if row["ready_at"] is None or row["bad"]:
                 continue
             target = run_target(row["run"])
-            # A person's cancel is final; one by the scheduler isn't
-            if any(
-                j["state"] != "cancelled" or is_cancelled_by_person(j)
-                for j in self.db.jobs(stage="characterise", target=target)
-            ):
+            if self._has_run_jobs("characterise", target):
                 continue
             try:
                 plan = plan_characterise(self.config, self.db, row["run"])

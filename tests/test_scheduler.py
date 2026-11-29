@@ -392,3 +392,21 @@ def test_xes_and_reduce_jobs_go_before_others(factory, db, clock):
         "downstream",
         "integrate",
     ]
+
+
+def test_a_persons_cancel_of_integrate_is_final(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1, 2])
+    db.annotate([1, 2], {"sample": "cld"})
+    db.confirm([1, 2], "test")
+    scheduler.auto_create()
+    first, second = db.jobs(stage="integrate")
+    scheduler.cancel(first["id"], "me")
+    db.update_job(second["id"], state="cancelled", message="backend lost it")
+
+    scheduler.auto_create()
+    jobs = db.jobs(stage="integrate")
+    # The run a person cancelled isn't made again; the other one is
+    assert [j["target"] for j in jobs if j["state"] != "cancelled"] == [
+        second["target"]
+    ]
+    assert len(jobs) == 3
