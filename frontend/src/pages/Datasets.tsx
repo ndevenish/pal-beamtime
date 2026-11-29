@@ -9,6 +9,7 @@ import Paper from "@mui/material/Paper";
 import Popover from "@mui/material/Popover";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
+import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { useQuery } from "@tanstack/react-query";
@@ -486,6 +487,7 @@ export default function Datasets() {
   });
   const reduce = useReduceNow();
   const [sort, setSort] = useState<Sort>(storedSort);
+  const [search, setSearch] = useState("");
   const changeSort = (value: Sort | null) => {
     if (!value) return;
     setSort(value);
@@ -515,6 +517,15 @@ export default function Datasets() {
         </ToggleButtonGroup>
         <AddDataset />
       </Box>
+      <TextField
+        size="small"
+        fullWidth
+        label="Search datasets"
+        placeholder="Name, tags, comment or notes"
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
+        sx={{ my: 2 }}
+      />
       <ErrorAlert error={reduce.error} />
       <Loaded query={datasets}>
         {(list) => {
@@ -523,14 +534,24 @@ export default function Datasets() {
             sort === "activity"
               ? [...list].sort((a, b) => lastActivity(b) - lastActivity(a))
               : [...list].reverse();
-          return shown.length ? (
-            shown.map((d) => (
+          const query = search.trim().toLocaleLowerCase();
+          const filtered = query
+            ? shown.filter((d) =>
+                [d.name, d.rule.tags, d.rule.note]
+                  .filter((value): value is string => typeof value === "string")
+                  .some((value) => value.toLocaleLowerCase().includes(query)),
+              )
+            : shown;
+          return filtered.length ? (
+            filtered.map((d) => (
               <DatasetTile
                 key={d.name}
                 d={d}
                 onReduce={(stage) => reduce.mutate({ name: d.name, stage })}
               />
             ))
+          ) : shown.length ? (
+            <Typography color="text.secondary">No datasets match “{search}”.</Typography>
           ) : (
             <Typography color="text.secondary">
               No datasets defined yet: use Add, or <Link to="/config/datasets">the config</Link>.
