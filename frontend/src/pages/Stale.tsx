@@ -13,6 +13,7 @@ import { useState } from "react";
 import { call, client, type TargetState } from "../api/client";
 import {
   ErrorAlert,
+  Link,
   Loaded,
   Muted,
   PageTitle,
@@ -22,6 +23,7 @@ import {
 import { GroupToggle, useOpenGroups } from "../components/GroupToggle";
 import { useQueue } from "../components/useQueue";
 import { plural } from "../format";
+import { datasetPath } from "./datasetInfo";
 import { groupLabel, groupRows, type RunGroup } from "./runGroups";
 
 const STAGES = ["integrate", "reduce", "downstream", "xes", "xes_reduce"] as const;
@@ -64,7 +66,11 @@ function StageTable({
         />
       </TableCell>
       <TableCell sx={indent ? { pl: 4 } : undefined}>
-        <TargetLink target={s.target} />
+        {s.target.startsWith("dataset:") ? (
+          <Link to={datasetPath(s.target.slice("dataset:".length))}>{s.target}</Link>
+        ) : (
+          <TargetLink target={s.target} />
+        )}
       </TableCell>
       <TableCell>{s.detail}</TableCell>
       <TableCell>
