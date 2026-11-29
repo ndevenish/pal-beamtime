@@ -507,28 +507,31 @@ export default function Datasets() {
             Datasets
           </PageTitle>
         </Box>
-        <ToggleButtonGroup
-          size="small"
-          exclusive
-          value={sort}
-          onChange={(_e, v: Sort | null) => changeSort(v)}
-          aria-label="Order"
-        >
-          <ToggleButton value="config">Newest first</ToggleButton>
-          <ToggleButton value="activity">Recent activity</ToggleButton>
-          <ToggleButton value="images">Most images</ToggleButton>
-        </ToggleButtonGroup>
-        <AddDataset />
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 1, alignItems: "flex-end" }}>
+          <Box sx={{ display: "flex", gap: 2, alignItems: "center" }}>
+            <ToggleButtonGroup
+              size="small"
+              exclusive
+              value={sort}
+              onChange={(_e, v: Sort | null) => changeSort(v)}
+              aria-label="Order"
+            >
+              <ToggleButton value="config">Newest first</ToggleButton>
+              <ToggleButton value="activity">Recent activity</ToggleButton>
+              <ToggleButton value="images">Most images</ToggleButton>
+            </ToggleButtonGroup>
+            <AddDataset />
+          </Box>
+          <TextField
+            size="small"
+            label="Search datasets"
+            placeholder="Name, tags, comment or notes"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            sx={{ width: 1, maxWidth: 440 }}
+          />
+        </Box>
       </Box>
-      <TextField
-        size="small"
-        fullWidth
-        label="Search datasets"
-        placeholder="Name, tags, comment or notes"
-        value={search}
-        onChange={(event) => setSearch(event.target.value)}
-        sx={{ my: 2 }}
-      />
       <ErrorAlert error={reduce.error} />
       <Loaded query={datasets}>
         {(list) => {
