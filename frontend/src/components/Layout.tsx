@@ -37,7 +37,7 @@ function WhoField() {
       onKeyDown={(e) => e.key === "Enter" && setWho((e.target as HTMLInputElement).value)}
       placeholder="recorded with changes"
       title="Recorded with every change you make"
-      sx={{ width: 180 }}
+      sx={{ width: 120, flexShrink: 0 }}
       slotProps={{ inputLabel: { shrink: true } }}
     />
   );
@@ -91,9 +91,12 @@ export default function Layout() {
         elevation={0}
         sx={{ borderBottom: 1, borderColor: "divider" }}
       >
-        <Toolbar variant="dense" sx={{ gap: 2, flexWrap: "wrap", py: 1 }}>
+        <Toolbar
+          variant="dense"
+          sx={{ gap: 2, py: 1, flexWrap: "nowrap", whiteSpace: "nowrap", overflowX: "auto" }}
+        >
           <Typography sx={{ fontWeight: 600 }}>pal · {s?.visit ?? "…"}</Typography>
-          <Box component="nav" sx={{ display: "flex", gap: 0.5, flexWrap: "wrap" }}>
+          <Box component="nav" sx={{ display: "flex", gap: 0.5, flexShrink: 0 }}>
             {NAV.filter((item) => !item.xes || s?.xes).map((item) => (
               <Button
                 key={item.to}
@@ -123,9 +126,8 @@ export default function Layout() {
           <Box sx={{ flexGrow: 1 }} />
           <WhoField />
           {s && (
-            <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
-              backend: {s.backend} · {s.active_jobs} active · scan{" "}
-              {ago(v?.last_scan, v?.now) || "not yet"}
+            <Typography variant="body2" color="text.secondary">
+              {s.active_jobs} active · scan {ago(v?.last_scan, v?.now) || "not yet"}
             </Typography>
           )}
           <NotificationBell />
