@@ -636,11 +636,6 @@ def _suggest_from_cells(config: Config, stats: dict) -> Suggestion | None:
     return Suggestion(None, "none", summary, rates)
 
 
-def current_done(db: Database, plan: Plan) -> dict | None:
-    job = db.job_for_hash(plan.stage, plan.target, plan.input_hash)
-    return job if job and job["state"] == "done" else None
-
-
 # Datasets and reduce
 
 
@@ -837,23 +832,37 @@ def product_dir(approach: Approach, label: str) -> str:
 # Downstream
 
 
-def plan_downstream(config: Config, db: Database, dataset: str, label: str) -> Plan:
+def reduce_result(config: Config, db: Database, name: str) -> dict | None:
+    """The reduce result that drives the dataset's downstream, if any. An
+    early reduce of an incomplete dataset drives it (Downstream runs for any
+    finished reduce) until the full reduce supersedes it; a full reduce drives
+    it only while it is current, else downstream waits for that reduce."""
+    if not config.datasets[name].uses("reduce"):
+        return None
+    jobs = _jobs(db, "reduce", dataset_target(name), states=("done",))
+    if jobs and "partial_of" in (jobs[0]["inputs"] or {}):
+        return jobs[0]
     try:
-        reduce_plan = plan_reduce(config, db, dataset)
-    except Unresolvable as e:
-        raise Unresolvable([f"dataset not reducible: {e}"]) from e
-    reduce_job = current_done(db, reduce_plan)
+        plan = plan_reduce(config, db, name)
+    except Unresolvable:
+        return None
+    job = db.job_for_hash("reduce", plan.target, plan.input_hash)
+    return job if job and job["state"] == "done" else None
+
+
+def plan_downstream(config: Config, db: Database, dataset: str, label: str) -> Plan:
+    reduce_job = reduce_result(config, db, dataset)
     if reduce_job is None:
-        raise Unresolvable(["no current reduce result"])
+        raise Unresolvable(["no reduce result yet"])
     product = next(
         (p for p in db.products(reduce_job["id"]) if p["label"] == label), None
     )
     if product is None:
         raise Unresolvable([f"reduce result has no product {label!r}"])
+    sample = ((reduce_job["inputs"] or {}).get("context") or {}).get("sample") or {}
     approach_name, approach = config.approach("downstream")
-    sample = reduce_plan.context["sample"]
-    if approach.requires_pdb and not sample["pdb"]:
-        raise Unresolvable([f"sample {sample['key']} has no pdb"])
+    if approach.requires_pdb and not sample.get("pdb"):
+        raise Unresolvable([f"sample {sample.get('key')!r} has no pdb"])
     context = {
         "dataset": dataset,
         "label": label,
@@ -864,7 +873,7 @@ def plan_downstream(config: Config, db: Database, dataset: str, label: str) -> P
     hash_inputs: dict[str, Any] = {
         "reduce": [reduce_job["id"], reduce_job["input_hash"]],
         "mtz": file_identity(product["path"]),
-        "pdb": file_identity(sample["pdb"]),
+        "pdb": file_identity(sample.get("pdb")),
     }
     return Plan(
         "downstream",
@@ -878,14 +887,11 @@ def plan_downstream(config: Config, db: Database, dataset: str, label: str) -> P
 
 
 def current_products(config: Config, db: Database) -> list[tuple[str, str]]:
-    """(dataset, label) for every product of a current reduce result."""
+    """(dataset, label) for every product of a finished reduce result,
+    partial or complete: these drive downstream."""
     out: list[tuple[str, str]] = []
     for name in config.datasets:
-        try:
-            plan = plan_reduce(config, db, name)
-        except Unresolvable:
-            continue
-        job = current_done(db, plan)
+        job = reduce_result(config, db, name)
         if job:
             out.extend((name, p["label"]) for p in db.products(job["id"]))
     return out

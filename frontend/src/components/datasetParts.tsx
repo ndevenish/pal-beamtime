@@ -128,7 +128,16 @@ export function ProductFiles({ jobId, p }: { jobId: number; p: Product }) {
 
 const PRODUCT_COLUMNS = 10;
 
-function ProductRows({ jobId, p }: { jobId: number; p: Product }) {
+function ProductRows({
+  jobId,
+  p,
+  early = "",
+}: {
+  jobId: number;
+  p: Product;
+  /** The reduce was early: the runs it covered, e.g. " (128 of 129 runs)" */
+  early?: string;
+}) {
   const [open, setOpen] = useState(false);
   const st = p.stats;
   const ds = p.downstream;
@@ -147,7 +156,10 @@ function ProductRows({ jobId, p }: { jobId: number; p: Product }) {
             </IconButton>
           )}
         </TableCell>
-        <TableCell>{p.label}</TableCell>
+        <TableCell>
+          {p.label}
+          {early}
+        </TableCell>
         <TableCell align="right">{fixed(st.d_min, 2)}</TableCell>
         <TableCell align="right">{fixed(st.completeness, 1)}</TableCell>
         <TableCell align="right">{fixed(st.multiplicity, 1)}</TableCell>
@@ -179,6 +191,14 @@ function ProductRows({ jobId, p }: { jobId: number; p: Product }) {
 }
 
 export function Products({ d, jobId }: { d: Dataset; jobId: number }) {
+  // The products are of `d.latest_done`; if it was an early reduce, say so on
+  // each: "all (128 of 129 runs)".
+  const runs = d.latest_done?.inputs.integrate_jobs;
+  const partialOf = d.latest_done?.inputs.partial_of;
+  const early =
+    typeof partialOf === "number" && Array.isArray(runs)
+      ? ` (${runs.length} of ${partialOf} runs)`
+      : "";
   return (
     <Box sx={{ overflowX: "auto" }}>
       <Table>
@@ -198,7 +218,7 @@ export function Products({ d, jobId }: { d: Dataset; jobId: number }) {
         </TableHead>
         <TableBody>
           {d.products.map((p) => (
-            <ProductRows key={p.label} jobId={jobId} p={p} />
+            <ProductRows key={p.label} jobId={jobId} p={p} early={early} />
           ))}
         </TableBody>
       </Table>

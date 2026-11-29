@@ -22,10 +22,10 @@ from .db import Database
 from .pipeline import (
     Plan,
     Unresolvable,
-    current_done,
     dataset_target,
     plan_downstream,
     plan_for_target,
+    reduce_result,
 )
 
 DATASET_LEVEL = ("reduce", "xes_reduce")
@@ -49,13 +49,9 @@ def _dataset_plans(config: Config, db: Database, name: str) -> list[Plan]:
 
 
 def _downstream_plans(config: Config, db: Database, name: str) -> list[Plan]:
-    """The plans of downstream on each product of the dataset's current
-    reduce result."""
-    try:
-        reduce = plan_for_target(config, db, "reduce", dataset_target(name))
-    except Unresolvable:
-        return []
-    job = current_done(db, reduce)
+    """The plans of downstream on each product of the dataset's reduce
+    result, partial or complete (pipeline.reduce_result)."""
+    job = reduce_result(config, db, name)
     if job is None:
         return []
     plans = []

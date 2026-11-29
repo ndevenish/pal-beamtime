@@ -114,6 +114,42 @@ def test_reduce_now_on_an_incomplete_dataset(factory, db, clock):
     assert len(full["inputs"]["integrate_jobs"]) == 2
 
 
+def test_downstream_runs_for_an_early_reduce(factory, db, clock):
+    backend = FakeBackend(fail_targets={"run:2"})
+    config, scheduler, backend = setup(factory, db, clock, [1, 2], backend=backend)
+    db.annotate([1, 2], {"sample": "cld", "tags": ["A"]})
+    db.confirm([1, 2], "test")
+    run_until_idle(scheduler)
+    assert db.jobs(stage="downstream") == []
+
+    # An early reduce over run 1: downstream runs for its product too, even
+    # though the dataset is not complete
+    assert "queued" in scheduler.reduce_now("cld_a", "test")["dataset:cld_a"]
+    run_until_idle(scheduler)
+    (early,) = db.jobs(stage="reduce")
+    (downstream,) = db.jobs(stage="downstream")
+    assert downstream["state"] == "done", downstream["message"]
+    assert downstream["target"] == "product:cld_a/all"
+    assert downstream["inputs"]["reduce_job"] == early["id"]
+    assert downstream["stats"]["r_free"] == 0.2412
+    assert (
+        target_state(config, db, "downstream", "product:cld_a/all").status == "current"
+    )
+
+    # The full reduce supersedes it: a fresh downstream on the full result
+    backend.fail_targets.clear()
+    scheduler.request("integrate", ["run:2"], "test")
+    run_until_idle(scheduler)
+    (full,) = [j for j in db.jobs(stage="reduce") if "partial_of" not in j["inputs"]]
+    downstreams = db.jobs(stage="downstream")
+    assert len(downstreams) == 2
+    newest = next(d for d in downstreams if d["inputs"]["reduce_job"] == full["id"])
+    assert newest["state"] == "done", newest["message"]
+    assert (
+        target_state(config, db, "downstream", "product:cld_a/all").status == "current"
+    )
+
+
 def test_new_member_triggers_rereduce(factory, db, clock):
     config, scheduler, backend = setup(factory, db, clock, [1, 2, 3])
     db.annotate([1, 2, 3], {"sample": "cld", "tags": ["A"]})
