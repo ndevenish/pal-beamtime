@@ -1,16 +1,122 @@
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Dialog from "@mui/material/Dialog";
+import DialogActions from "@mui/material/DialogActions";
+import DialogContent from "@mui/material/DialogContent";
+import DialogTitle from "@mui/material/DialogTitle";
 import Popover from "@mui/material/Popover";
 import Typography from "@mui/material/Typography";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { call, client } from "../api/client";
 import { ErrorAlert, Link, Loaded, PageTitle } from "../components/common";
+import { useNotify } from "../components/notify";
 import { NoteEditor } from "../components/NoteEditor";
 import { DatasetCard } from "../components/datasetParts";
 import { DatasetForm, valuesOf } from "./config/ConfigDatasets";
 import { datasetPath, useReduceNow } from "./datasetInfo";
+import { useWho } from "../who";
+
+function DeleteDataset({
+  name,
+  baseHash,
+  onDeleted,
+}: {
+  name: string;
+  baseHash: string;
+  onDeleted: () => void;
+}) {
+  const [preview, setPreview] = useState<Awaited<ReturnType<typeof getDeletePreview>> | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const queryClient = useQueryClient();
+  const { who } = useWho();
+  const notify = useNotify();
+  const check = useMutation({
+    mutationFn: () => getDeletePreview(name, baseHash),
+    onSuccess: (result) => {
+      setError(null);
+      setPreview(result);
+    },
+    onError: setError,
+  });
+  const remove = useMutation({
+    mutationFn: () =>
+      call(
+        client.POST("/api/config/commit", {
+          body: {
+            new_text: preview!.new_text,
+            base_hash: preview!.base_hash,
+            message: `Delete dataset ${name}`,
+            who,
+            delete_dataset: name,
+            delete_outputs: preview!.delete_outputs,
+          },
+        }),
+      ),
+    onSuccess: () => {
+      setError(null);
+      notify(`Deleted dataset ${name} and its outputs`);
+      queryClient.invalidateQueries();
+      queryClient.removeQueries({ queryKey: ["dimple-snapshot"] });
+      onDeleted();
+    },
+    onError: setError,
+  });
+  return (
+    <>
+      <ErrorAlert error={error} title="Dataset not deleted." />
+      <Button color="error" disabled={check.isPending || !baseHash} onClick={() => check.mutate()}>
+        {check.isPending ? "Checking…" : `Delete ${name}…`}
+      </Button>
+      <Dialog open={preview !== null} onClose={() => setPreview(null)} maxWidth="sm" fullWidth>
+        <DialogTitle>Delete dataset {name}?</DialogTitle>
+        <DialogContent dividers>
+          <Typography sx={{ mb: 1 }}>
+            This removes the dataset rule, its reduction and XES-reduction results, and its
+            downstream dimple outputs, including maps and MTZ files. The listed directories will be
+            deleted:
+          </Typography>
+          {preview?.delete_outputs.length ? (
+            <Box component="ul" sx={{ mt: 0, pl: 3 }}>
+              {preview.delete_outputs.map((item) => (
+                <li key={item}>
+                  <Typography component="code" variant="body2">
+                    {item}
+                  </Typography>
+                </li>
+              ))}
+            </Box>
+          ) : (
+            <Typography color="text.secondary">No output directories were found.</Typography>
+          )}
+          <ErrorAlert error={remove.error} title="Could not delete dataset." />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setPreview(null)} disabled={remove.isPending}>
+            Cancel
+          </Button>
+          <Button
+            color="error"
+            variant="contained"
+            onClick={() => remove.mutate()}
+            disabled={remove.isPending}
+          >
+            {remove.isPending ? "Deleting…" : "Delete dataset and outputs"}
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </>
+  );
+}
+
+function getDeletePreview(name: string, baseHash: string) {
+  return call(
+    client.POST("/api/config/datasets/delete/preview", {
+      body: { key: name, base_hash: baseHash },
+    }),
+  );
+}
 
 /** The rule editor for one dataset, in a popover; a rename moves the page
  * to the new name (and the dataset's results with it). */
@@ -84,9 +190,14 @@ function Note({ name, note }: { name: string; note: string }) {
 
 export default function DatasetDetail() {
   const name = useParams().name ?? "";
+  const navigate = useNavigate();
   const datasets = useQuery({
     queryKey: ["datasets"],
     queryFn: () => call(client.GET("/api/datasets")),
+  });
+  const config = useQuery({
+    queryKey: ["config", "datasets"],
+    queryFn: () => call(client.GET("/api/config/datasets")),
   });
   const reduce = useReduceNow();
   return (
@@ -99,7 +210,18 @@ export default function DatasetDetail() {
               <Box sx={{ flexGrow: 1 }}>
                 <PageTitle sub={<Link to="/datasets">All datasets</Link>}>{name}</PageTitle>
               </Box>
-              {d && <EditRule name={d.name} />}
+              {d && (
+                <Box
+                  sx={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 1 }}
+                >
+                  <EditRule name={d.name} />
+                  <DeleteDataset
+                    name={d.name}
+                    baseHash={config.data?.base_hash ?? ""}
+                    onDeleted={() => navigate("/datasets", { replace: true })}
+                  />
+                </Box>
+              )}
             </Box>
             <ErrorAlert error={reduce.error} />
             {d && <Note name={d.name} note={typeof d.rule.note === "string" ? d.rule.note : ""} />}

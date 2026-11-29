@@ -1637,6 +1637,17 @@ export interface components {
       /** Base Hash */
       base_hash: string;
       /**
+       * Delete Dataset
+       * @description dataset whose outputs are removed with this config deletion
+       */
+      delete_dataset?: string | null;
+      /**
+       * Delete Outputs
+       * @description output directories listed in the deletion preview
+       * @default []
+       */
+      delete_outputs?: string[];
+      /**
        * Message
        * @default
        */
@@ -2389,6 +2400,12 @@ export interface components {
     Preview: {
       /** Base Hash */
       base_hash: string;
+      /**
+       * Delete Outputs
+       * @description dataset output directories removed by a confirmed deletion
+       * @default []
+       */
+      delete_outputs: string[];
       /** Diff */
       diff: string[];
       impact: components["schemas"]["ImpactOut"];

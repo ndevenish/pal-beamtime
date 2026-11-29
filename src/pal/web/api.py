@@ -1092,6 +1092,10 @@ class Preview(Model):
     notes: list[str] = Field(
         default=[], description="what else saving does, beyond the impact"
     )
+    delete_outputs: list[str] = Field(
+        default=[],
+        description="dataset output directories removed by a confirmed deletion",
+    )
 
 
 class CommitBody(WhoBody):
@@ -1100,6 +1104,13 @@ class CommitBody(WhoBody):
     message: str = ""
     renames: dict[str, str] = Field(
         default={}, description="the preview's renames: their results are moved"
+    )
+    delete_dataset: str | None = Field(
+        default=None,
+        description="dataset whose outputs are removed with this config deletion",
+    )
+    delete_outputs: list[str] = Field(
+        default=[], description="output directories listed in the deletion preview"
     )
 
 
@@ -1716,6 +1727,36 @@ def _save_note(engine: Engine, edit: Edit, message: str, who: str) -> Committed:
         engine.maybe_reload(force=True)
     engine.invalidate()
     return Committed(new_hash=new_hash)
+
+
+def _dataset_output_dirs(engine: Engine, name: str) -> list[tuple[str, Path]]:
+    """Dataset reduction and downstream workdirs, all constrained to proc/."""
+    jobs = [
+        job
+        for stage in ("reduce", "xes_reduce", "downstream")
+        for job in engine.db.jobs(stage=stage)
+        if (
+            job["target"] == f"dataset:{name}"
+            if stage != "downstream"
+            else job["target"].startswith(f"product:{name}/")
+        )
+    ]
+    proc = engine.config.visit.proc_path().resolve()
+    found: dict[Path, str] = {}
+    for job in jobs:
+        path = Path(job["workdir"])
+        # Do not allow a stale/corrupt job row to remove anything outside proc.
+        if path.is_symlink():
+            raise HTTPException(409, f"Refusing to delete symlinked workdir {path}")
+        resolved = path.resolve()
+        if resolved == proc or not resolved.is_relative_to(proc):
+            raise HTTPException(409, f"Job output is outside proc/: {path}")
+        if path.exists():
+            found[resolved] = job["stage"]
+    return sorted(
+        ((stage, path) for path, stage in found.items()),
+        key=lambda item: (item[0], str(item[1])),
+    )
 
 
 def run_groups(db: Database, runs: set[int]) -> list[RunGroupOut]:
@@ -2889,7 +2930,7 @@ def _config_routes(
         background loop, which would otherwise start the new name afresh."""
         with engine.lock:
             before = after = None
-            if body.renames:
+            if body.renames or body.delete_dataset:
                 try:
                     before = engine.editor.validate(engine.editor.read()[0])
                     after = engine.editor.validate(body.new_text)
@@ -2902,6 +2943,58 @@ def _config_routes(
                 ]
                 if problems:
                     raise _invalid(problems)
+            staged: list[tuple[Path, Path]] = []
+            trash: Path | None = None
+            if body.delete_dataset:
+                name = body.delete_dataset
+                if (
+                    before is None
+                    or after is None
+                    or name not in before.datasets
+                    or name in after.datasets
+                ):
+                    raise HTTPException(400, "The preview does not delete this dataset")
+                if engine.editor.read()[1] != body.base_hash:
+                    raise HTTPException(409, "The config changed since this preview")
+                outputs = _dataset_output_dirs(engine, name)
+                listed = [
+                    f"{stage}: {path.relative_to(engine.config.visit.proc_path().resolve())}"
+                    for stage, path in outputs
+                ]
+                if listed != body.delete_outputs:
+                    raise HTTPException(
+                        409,
+                        "Dataset outputs changed since the preview; check the deletion again",
+                    )
+                # Stop matching active work before moving its workdirs out of proc/.
+                for stage in ("reduce", "xes_reduce", "downstream"):
+                    for job in engine.db.jobs(stage=stage):
+                        matches = (
+                            job["target"] == f"dataset:{name}"
+                            if stage != "downstream"
+                            else job["target"].startswith(f"product:{name}/")
+                        )
+                        if matches and job["state"] in ACTIVE_STATES:
+                            engine.scheduler.cancel(job["id"], who(request, body.who))
+                if outputs:
+                    trash = Path(
+                        tempfile.mkdtemp(
+                            prefix=".pal-delete-", dir=engine.config.visit.proc_path()
+                        )
+                    )
+                    try:
+                        for index, (_stage, source) in enumerate(outputs):
+                            destination = trash / str(index)
+                            shutil.move(str(source), str(destination))
+                            staged.append((source, destination))
+                    except OSError as e:
+                        for source, destination in reversed(staged):
+                            if destination.exists():
+                                shutil.move(str(destination), str(source))
+                        shutil.rmtree(trash, ignore_errors=True)
+                        raise HTTPException(
+                            500, f"Could not stage dataset outputs: {e}"
+                        ) from e
             try:
                 new_hash = engine.editor.commit(
                     body.new_text,
@@ -2910,12 +3003,33 @@ def _config_routes(
                     body.message or "Config edit",
                 )
             except ConflictError as e:
+                for source, destination in reversed(staged):
+                    if destination.exists():
+                        shutil.move(str(destination), str(source))
+                if trash:
+                    shutil.rmtree(trash, ignore_errors=True)
                 raise HTTPException(409, [str(e)]) from e
             except EditError as e:
+                for source, destination in reversed(staged):
+                    if destination.exists():
+                        shutil.move(str(destination), str(source))
+                if trash:
+                    shutil.rmtree(trash, ignore_errors=True)
                 raise _invalid(e.problems) from e
+            except Exception:
+                for source, destination in reversed(staged):
+                    if destination.exists():
+                        shutil.move(str(destination), str(source))
+                if trash:
+                    shutil.rmtree(trash, ignore_errors=True)
+                raise
             if before is not None and after is not None:
                 for old, new in body.renames.items():
                     rename_dataset(engine.db, before, after, old, new)
+            if body.delete_dataset:
+                engine.db.delete_dataset_jobs(body.delete_dataset)
+                if trash:
+                    shutil.rmtree(trash)
             engine.maybe_reload(force=True)
         engine.invalidate()
         return Committed(new_hash=new_hash)
@@ -3099,11 +3213,16 @@ def _config_routes(
 
     @api.post("/config/datasets/delete/preview")
     def dataset_delete_preview(body: DeleteBody) -> Preview:
-        return preview(
+        result = preview(
             delete_entry("datasets", body.key),
             f"Delete dataset {body.key}",
             body.base_hash,
         )
+        result.delete_outputs = [
+            f"{stage}: {path.relative_to(engine.config.visit.proc_path().resolve())}"
+            for stage, path in _dataset_output_dirs(engine, body.key)
+        ]
+        return result
 
     # Geometry and mask
 

@@ -840,6 +840,31 @@ class Database:
                 ).fetchall()
             return [_decode(r, ("stats",)) for r in rows]
 
+    def delete_dataset_jobs(self, dataset: str) -> int:
+        """Remove dataset-level reduce and downstream history and products."""
+        with self.connect() as conn:
+            ids = [
+                row[0]
+                for row in conn.execute(
+                    "SELECT id FROM jobs WHERE (stage IN ('reduce', 'xes_reduce') "
+                    "AND target=?) OR (stage='downstream' AND "
+                    "substr(target, 1, ?) = ?)",
+                    (
+                        f"dataset:{dataset}",
+                        len(f"product:{dataset}/"),
+                        f"product:{dataset}/",
+                    ),
+                ).fetchall()
+            ]
+            if not ids:
+                return 0
+            marks = ",".join("?" * len(ids))
+            conn.execute(f"DELETE FROM products WHERE job_id IN ({marks})", ids)
+            conn.execute(f"DELETE FROM notifications WHERE job_id IN ({marks})", ids)
+            conn.execute(f"DELETE FROM jobs WHERE id IN ({marks})", ids)
+            self.bump(conn)
+            return len(ids)
+
     # Renaming a dataset (rename.py)
 
     def relabel_dataset(self, old: str, new: str) -> int:
