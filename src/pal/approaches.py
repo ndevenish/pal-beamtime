@@ -104,6 +104,13 @@ module load {{ params.module }}"""
     + INTEGRATE_DEFAULT
 )
 
+# INTEGRATE_MODULE refining the detector for each run (INTEGRATE_REFINE's
+# starting_geometry). A separate script again, for the same reason.
+INTEGRATE_MODULE_REFINE = INTEGRATE_MODULE.replace(
+    'reference_geometry="{{ geometry }}"', 'starting_geometry="{{ geometry }}"'
+)
+assert INTEGRATE_MODULE_REFINE.count("starting_geometry=") == 1
+
 REDUCE_DEFAULT = r"""
 INPUTS=(
 {%- for d in input_dirs %}
@@ -404,6 +411,12 @@ BUILTIN_APPROACHES: dict[str, dict[str, dict]] = {
             "note": "default-v1 under `module load dials/experimental` (the "
             "quicken backend); its xia2.ssx options go in extra_args.",
             "script": INTEGRATE_MODULE,
+            "params": {"module": "dials/experimental", "extra_args": []},
+        },
+        "experimental-refine-v1": {
+            "note": "experimental-v1, but the geometry is only a starting point: "
+            "xia2.ssx refines the detector for each run (starting_geometry).",
+            "script": INTEGRATE_MODULE_REFINE,
             "params": {"module": "dials/experimental", "extra_args": []},
         },
     },

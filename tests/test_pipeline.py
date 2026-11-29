@@ -105,6 +105,23 @@ def test_experimental_integrate_loads_module(factory, db, clock):
     assert "module load" not in render_script(config, plan_integrate(config, db, 1))
 
 
+def test_experimental_refine_starts_from_the_geometry(factory, db, clock, tmp_path):
+    geom = tmp_path / "g.expt"
+    geom.write_text("{}")
+    factory.write(geometry={"1-": str(geom)})
+    config = ready_runs(factory, db, clock, [1])
+    db.annotate([1], {"sample": "cld"})
+    script = render_script(
+        config, plan_integrate(config, db, 1, "experimental-refine-v1")
+    )
+    assert script.index("module load dials/experimental") < script.index("xia2.ssx")
+    assert f'starting_geometry="{geom}"' in script
+    assert "reference_geometry" not in script
+    # experimental-v1 is as it was
+    other = render_script(config, plan_integrate(config, db, 1, "experimental-v1"))
+    assert f'reference_geometry="{geom}"' in other
+
+
 def test_plan_and_hash(factory, db, clock):
     config = ready_runs(factory, db, clock, [1])
     db.annotate([1], {"sample": "cld", "chip": "alpha"})
