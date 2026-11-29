@@ -92,6 +92,18 @@ INTEGRATE_REFINE = INTEGRATE_DEFAULT.replace(
 )
 assert INTEGRATE_REFINE.count("starting_geometry=") == 1
 
+# INTEGRATE_DEFAULT run under another DIALS: `params.module` is loaded
+# first, replacing the one software.setup gave (xia2.ssx and dials.python for
+# ssx_results.py both come from it). For the experimental build's quicken
+# backend; its xia2.ssx options go in `extra_args` (set them in a config
+# approach extending this one). A separate script, so the approaches using
+# INTEGRATE_DEFAULT keep their fingerprints.
+INTEGRATE_MODULE = (
+    r"""
+module load {{ params.module }}"""
+    + INTEGRATE_DEFAULT
+)
+
 REDUCE_DEFAULT = r"""
 INPUTS=(
 {%- for d in input_dirs %}
@@ -380,6 +392,12 @@ BUILTIN_APPROACHES: dict[str, dict[str, dict]] = {
             "note": "pedestal-v1 with the detector refined for each run, as refine-v1.",
             "script": INTEGRATE_REFINE,
             "params": {"pedestal": 10, "gain": 0.6, "trusted_range": [1, 65534]},
+        },
+        "experimental-v1": {
+            "note": "default-v1 under `module load dials/experimental` (the "
+            "quicken backend); its xia2.ssx options go in extra_args.",
+            "script": INTEGRATE_MODULE,
+            "params": {"module": "dials/experimental", "extra_args": []},
         },
     },
     "reduce": {

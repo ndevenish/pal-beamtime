@@ -96,6 +96,15 @@ def test_refining_geometry_per_run(factory, db, clock, tmp_path):
     assert "pedestal = 10" in script
 
 
+def test_experimental_integrate_loads_module(factory, db, clock):
+    factory.write()
+    config = ready_runs(factory, db, clock, [1])
+    db.annotate([1], {"sample": "cld"})
+    script = render_script(config, plan_integrate(config, db, 1, "experimental-v1"))
+    assert script.index("module load dials/experimental") < script.index("xia2.ssx")
+    assert "module load" not in render_script(config, plan_integrate(config, db, 1))
+
+
 def test_plan_and_hash(factory, db, clock):
     config = ready_runs(factory, db, clock, [1])
     db.annotate([1], {"sample": "cld", "chip": "alpha"})
