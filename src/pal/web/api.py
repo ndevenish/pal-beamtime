@@ -829,6 +829,7 @@ class DatasetOut(Model):
     name: str
     rule: dict[str, Any]
     members: list[int]
+    n_images: int = Field(description="the member runs' total number of images")
     samples: list[str] = Field(description="the samples of the member runs")
     complete: bool
     missing: dict[int, str]
@@ -2274,6 +2275,7 @@ def build_router(engine: Engine) -> APIRouter:
     def _datasets() -> list[DatasetOut]:
         cfg, db = engine.config, engine.db
         anns = db.annotations()
+        frames = {r["run"]: r.get("n_frames") or 0 for r in db.runs()}
         out = []
         for name in cfg.datasets:
             status = dataset_status(cfg, db, name)
@@ -2309,6 +2311,7 @@ def build_router(engine: Engine) -> APIRouter:
                     name=name,
                     rule=status.rule.model_dump(exclude_none=True),
                     members=status.members,
+                    n_images=sum(frames.get(r, 0) for r in status.members),
                     samples=sorted(
                         {
                             sample

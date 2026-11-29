@@ -190,6 +190,7 @@ def test_full_cycle(app_client, factory, sequence):
     datasets = {d["name"]: d for d in client.get("/api/datasets").json()}
     cld_a = datasets["cld_a"]
     assert cld_a["complete"] and cld_a["members"] == [1, 2]
+    assert cld_a["n_images"] == 6  # 3 frames per run
     assert cld_a["samples"] == ["cld"]
     downstream = cld_a["products"][0]["downstream"]
     assert downstream["status"] == "current"

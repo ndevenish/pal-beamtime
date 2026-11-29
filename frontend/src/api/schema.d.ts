@@ -1797,6 +1797,11 @@ export interface components {
       missing: {
         [key: string]: string;
       };
+      /**
+       * N Images
+       * @description the member runs' total number of images
+       */
+      n_images: number;
       /** Name */
       name: string;
       /** Products */
