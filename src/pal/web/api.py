@@ -19,7 +19,6 @@ import json
 import re
 import shutil
 import time
-from collections import Counter
 from collections.abc import Callable
 from dataclasses import asdict
 from html import escape as html_escape
@@ -1098,18 +1097,9 @@ class DatasetRow(Model):
     match: Match
 
 
-class ChipInfo(Model):
-    """What's known of a chip: the samples of its runs and how many there are."""
-
-    chip: str
-    samples: list[str]
-    runs: int
-
-
 class KnownValues(Model):
     chips: list[str]
     tags: list[str]
-    chip_info: list[ChipInfo]
 
 
 class StageChoice(Model):
@@ -2821,14 +2811,6 @@ def _config_routes(
     def config_datasets() -> DatasetsPage:
         cfg = engine.config
         anns = engine.db.annotations().values()
-        chips: Counter[str] = Counter()
-        chip_samples: dict[str, set[str]] = {}
-        for a in anns:
-            if chip := a.get("chip"):
-                chips[chip] += 1
-                samples = chip_samples.setdefault(chip, set())
-                if a.get("sample"):
-                    samples.add(a["sample"])
         return DatasetsPage(
             base_hash=base_hash(),
             rows=[
@@ -2840,12 +2822,8 @@ def _config_routes(
                 for name, rule in cfg.datasets.items()
             ],
             known=KnownValues(
-                chips=sorted(chips),
+                chips=sorted({a["chip"] for a in anns if a.get("chip")}),
                 tags=sorted({t for a in anns for t in (a.get("tags") or [])}),
-                chip_info=[
-                    ChipInfo(chip=c, samples=sorted(samples), runs=chips[c])
-                    for c, samples in sorted(chip_samples.items())
-                ],
             ),
             stages=[
                 StageChoice(

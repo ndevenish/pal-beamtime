@@ -1508,18 +1508,6 @@ export interface components {
        */
       quicken: boolean;
     };
-    /**
-     * ChipInfo
-     * @description What's known of a chip: the samples of its runs and how many there are.
-     */
-    ChipInfo: {
-      /** Chip */
-      chip: string;
-      /** Runs */
-      runs: number;
-      /** Samples */
-      samples: string[];
-    };
     /** ClearJobsBody */
     ClearJobsBody: {
       /**
@@ -2044,8 +2032,6 @@ export interface components {
     };
     /** KnownValues */
     KnownValues: {
-      /** Chip Info */
-      chip_info: components["schemas"]["ChipInfo"][];
       /** Chips */
       chips: string[];
       /** Tags */
