@@ -1,15 +1,19 @@
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import MuiLink from "@mui/material/Link";
+import Paper from "@mui/material/Paper";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
-import { call, client, logStreamUrl, logUrl } from "../api/client";
+import { call, client, logStreamUrl, logUrl, type Job } from "../api/client";
 import { AnsiSpans } from "../components/ansi";
 import { parseAnsiTexts } from "../components/ansiParse";
 import {
   ACTIVE_JOB_STATES,
+  DatasetLinks,
   ErrorAlert,
+  JobStateChip,
+  Link,
   Muted,
   PageTitle,
   StateChip,
@@ -17,6 +21,7 @@ import {
 } from "../components/common";
 import { XesSpectra } from "../components/XesSpectra";
 import { RefinedGeometry } from "../components/RefinedGeometry";
+import { compressRuns, fmtTime, plural } from "../format";
 
 // Keep the page responsive on a huge log: only the end is kept
 const MAX_CHARS = 2_000_000;
@@ -172,8 +177,141 @@ function useLogStream(jobId: number) {
   return { log, state, status };
 }
 
+function JobTime({ value }: { value: number | null }) {
+  if (value == null) return <Muted>—</Muted>;
+  const date = new Date(value * 1000);
+  return (
+    <time dateTime={date.toISOString()} title={date.toLocaleString()}>
+      {fmtTime(value)}
+    </time>
+  );
+}
+
+function jobIds(value: unknown): number[] {
+  if (typeof value === "number") return [value];
+  return Array.isArray(value) ? value.filter((id): id is number => typeof id === "number") : [];
+}
+
+function UpstreamJobs({ stage, ids }: { stage: string; ids: number[] }) {
+  if (!ids.length) return null;
+  if (ids.length === 1)
+    return (
+      <Box>
+        <Muted>{stage} job </Muted>
+        <Link to={`/jobs/${ids[0]}/log`}>Job {ids[0]}</Link>
+      </Box>
+    );
+  return (
+    <Box component="details">
+      <Box component="summary" sx={{ cursor: "pointer", width: "fit-content" }}>
+        {stage} jobs ({ids.length})
+      </Box>
+      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.25, mt: 0.5 }}>
+        {ids.map((id) => (
+          <Link key={id} to={`/jobs/${id}/log`}>
+            Job {id}
+          </Link>
+        ))}
+      </Box>
+    </Box>
+  );
+}
+
+const JobDetails = memo(function JobDetails({
+  job,
+  exitCode,
+}: {
+  job: Job;
+  exitCode: number | null;
+}) {
+  const { context } = job.inputs;
+  const members =
+    typeof context === "object" && context && "members" in context ? jobIds(context.members) : [];
+  const fields = [
+    ["Created", <JobTime value={job.created_at} />],
+    ["Submitted", <JobTime value={job.submitted_at} />],
+    ["Started", <JobTime value={job.started_at} />],
+    ["Finished", <JobTime value={job.finished_at} />],
+    ["Backend", [job.backend, job.backend_id].filter(Boolean).join(" · ")],
+    ["Exit code", exitCode],
+    ["Requested by", job.requested_by],
+    ["Last output", job.last_output == null ? null : <JobTime value={job.last_output} />],
+  ] as const;
+  return (
+    <Paper
+      variant="outlined"
+      aria-label="Job details"
+      component="section"
+      sx={{ p: 1.5, mb: 1.5, fontSize: "0.875rem", overflowWrap: "anywhere" }}
+    >
+      <Box component="dl" sx={{ display: "flex", flexWrap: "wrap", gap: "0.5rem 2rem", m: 0 }}>
+        {fields.map(
+          ([label, value]) =>
+            value != null &&
+            value !== "" && (
+              <Box key={label}>
+                <Box component="dt" sx={{ color: "text.secondary" }}>
+                  {label}
+                </Box>
+                <Box component="dd" sx={{ m: 0, fontVariantNumeric: "tabular-nums" }}>
+                  {value}
+                </Box>
+              </Box>
+            ),
+        )}
+      </Box>
+      {job.message && <Box sx={{ mt: 0.75 }}>{job.message}</Box>}
+      <Box sx={{ mt: 0.75, display: "grid", gap: 0.5 }}>
+        {job.target.startsWith("run:") && job.demanded_by.length > 0 && (
+          <Box>
+            <Muted>Wanted by </Muted>
+            <DatasetLinks names={job.demanded_by} />
+          </Box>
+        )}
+        {members.length > 0 && (
+          <Box>
+            <Muted>{plural(members.length, "run")} </Muted>
+            {compressRuns(members)}
+            {typeof job.inputs.partial_of === "number" && ` (of ${job.inputs.partial_of})`}
+          </Box>
+        )}
+        <UpstreamJobs stage="Reduce" ids={jobIds(job.inputs.reduce_job)} />
+        <UpstreamJobs stage="Integration" ids={jobIds(job.inputs.integrate_jobs)} />
+        <UpstreamJobs stage="XES" ids={jobIds(job.inputs.xes_jobs)} />
+        <Box component="details">
+          <Box component="summary" sx={{ cursor: "pointer", width: "fit-content" }}>
+            Recorded inputs and metadata
+          </Box>
+          <Box
+            component="pre"
+            sx={{ m: 0, mt: 0.5, p: 1, bgcolor: "action.hover", maxHeight: 320, overflow: "auto" }}
+          >
+            {JSON.stringify(
+              {
+                fingerprint: job.fingerprint,
+                input_hash: job.input_hash,
+                cleared_at:
+                  job.cleared_at == null ? null : new Date(job.cleared_at * 1000).toISOString(),
+                cleared_by: job.cleared_by,
+                inputs: job.inputs,
+                stats: job.stats,
+              },
+              null,
+              2,
+            )}
+          </Box>
+        </Box>
+      </Box>
+    </Paper>
+  );
+});
+
 export default function JobLog() {
   const jobId = Number(useParams().id);
+  return <JobLogPage key={jobId} jobId={jobId} />;
+}
+
+function JobLogPage({ jobId }: { jobId: number }) {
   const job = useQuery({
     queryKey: ["job", jobId],
     queryFn: () => call(client.GET("/api/jobs/{job_id}", { params: { path: { job_id: jobId } } })),
@@ -200,6 +338,8 @@ export default function JobLog() {
 
   const j = job.data;
   const shown = state?.state ?? j?.state;
+  const exitCode = state?.exit_code ?? j?.exit_code ?? null;
+  const dataset = j && !j.target.startsWith("run:") ? j.demanded_by[0] : undefined;
   return (
     <>
       <Box sx={{ display: "flex", alignItems: "flex-start", gap: 2 }}>
@@ -209,8 +349,13 @@ export default function JobLog() {
             sub={
               j && (
                 <>
-                  {j.stage} <TargetLink target={j.target} /> · {j.approach} ·{" "}
-                  <Muted>{j.workdir}</Muted>
+                  {j.stage}{" "}
+                  {dataset ? (
+                    <Link to={`/datasets/${encodeURIComponent(dataset)}`}>{j.target}</Link>
+                  ) : (
+                    <TargetLink target={j.target} />
+                  )}{" "}
+                  · {j.approach} · <Muted>{j.workdir}</Muted>
                 </>
               )
             }
@@ -231,16 +376,17 @@ export default function JobLog() {
         )}
       </Box>
       <ErrorAlert error={job.error ?? cancel.error} />
+      {j && <JobDetails job={j} exitCode={exitCode} />}
       <Box sx={{ display: "flex", gap: 1.5, alignItems: "center", mb: 1, flexWrap: "wrap" }}>
-        {shown && (
-          <StateChip
-            state={shown}
-            label={
-              state?.exit_code != null && shown !== "done"
-                ? `${shown} (exit ${state.exit_code})`
-                : shown
-            }
-          />
+        {j?.suspect && shown === j.state ? (
+          <JobStateChip job={j} />
+        ) : (
+          shown && (
+            <StateChip
+              state={shown}
+              label={exitCode != null && shown !== "done" ? `${shown} (exit ${exitCode})` : shown}
+            />
+          )
         )}
         <Muted>
           {status === "following" && "following the log as it is written"}
