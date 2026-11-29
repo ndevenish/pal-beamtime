@@ -204,6 +204,7 @@ export default function JobLog() {
       <Box sx={{ display: "flex", alignItems: "flex-start", gap: 2 }}>
         <Box sx={{ flexGrow: 1, minWidth: 0 }}>
           <PageTitle
+            wide
             sub={
               j && (
                 <>

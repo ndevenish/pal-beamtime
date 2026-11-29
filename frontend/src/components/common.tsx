@@ -160,7 +160,17 @@ export function StateChip({
   );
 }
 
-export function PageTitle({ children, sub }: { children: ReactNode; sub?: ReactNode }) {
+/** `wide`: the subtitle may use the whole width (it is kept to a readable
+ * line length otherwise), breaking a long path only where it must. */
+export function PageTitle({
+  children,
+  sub,
+  wide = false,
+}: {
+  children: ReactNode;
+  sub?: ReactNode;
+  wide?: boolean;
+}) {
   usePageTitle(children);
   return (
     <Box sx={{ mb: 2 }}>
@@ -168,7 +178,10 @@ export function PageTitle({ children, sub }: { children: ReactNode; sub?: ReactN
         {children}
       </Typography>
       {sub && (
-        <Typography color="text.secondary" sx={{ maxWidth: "80ch" }}>
+        <Typography
+          color="text.secondary"
+          sx={wide ? { overflowWrap: "anywhere" } : { maxWidth: "80ch" }}
+        >
           {sub}
         </Typography>
       )}
