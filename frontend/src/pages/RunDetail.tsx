@@ -245,7 +245,7 @@ export default function RunDetail() {
                         label={`xes${several ? ` ${a.approach}` : ""}: ${a.state.status}`}
                       />
                       <Muted>{a.state.detail}</Muted>
-                      {d.xes!.problems.length === 0 && (
+                      {d.xes!.problems.length === 0 && a.state.status !== "running" && (
                         <Button
                           variant="outlined"
                           onClick={() =>
