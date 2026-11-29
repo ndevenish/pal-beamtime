@@ -109,7 +109,7 @@ from ..pipeline import (
 )
 from ..ranges import RangeMap, compress_runs, expand, parse_run_list
 from ..rename import check_rename, rename_dataset
-from ..scheduler import xes_reduce_now
+from ..scheduler import active_xes_reduce, xes_reduce_now
 from ..xes import (
     CALIBRATION_FILE,
     PREVIOUS_FILE,
@@ -411,6 +411,12 @@ class XesDataset(Model):
     )
     jobs: list[Job]
     latest_done: Job | None
+    reduce_running: int | None = Field(
+        default=None,
+        description="the id of an active xes_reduce job that already sums these "
+        "runs (same inputs, or at least as many runs): reducing again would "
+        "do nothing, so the buttons are left out",
+    )
     reduce_now_blocked: str | None = Field(
         description="while incomplete, why XES reduce now would do nothing "
         "(null: it would queue a reduce over the runs with spectra so far, "
@@ -1334,6 +1340,14 @@ def _xes_dataset(cfg: Any, db: Database, name: str) -> XesDataset | None:
             )
         except Unresolvable as e:
             blocked = str(e)
+    running = None
+    try:
+        active = active_xes_reduce(
+            db, plan_xes_reduce(cfg, db, name, partial=not status.complete)
+        )
+        running = active["id"] if active else None
+    except Unresolvable:
+        pass
     return XesDataset(
         state=_state(target_state(cfg, db, "xes_reduce", target)),
         members=status.members,
@@ -1342,6 +1356,7 @@ def _xes_dataset(cfg: Any, db: Database, name: str) -> XesDataset | None:
         stale=status.stale,
         jobs=[Job.model_validate(j) for j in jobs[:5]],
         latest_done=_job(next((j for j in jobs if j["state"] == "done"), None)),
+        reduce_running=running,
         reduce_now_blocked=blocked,
     )
 

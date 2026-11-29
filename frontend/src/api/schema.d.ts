@@ -3068,6 +3068,11 @@ export interface components {
        */
       reduce_now_blocked: string | null;
       /**
+       * Reduce Running
+       * @description the id of an active xes_reduce job that already sums these runs (same inputs, or at least as many runs): reducing again would do nothing, so the buttons are left out
+       */
+      reduce_running: number | null;
+      /**
        * Stale
        * @description handles of the missing runs' results that are stale: they wait for a person to reprocess them (POST /api/reprocess)
        */

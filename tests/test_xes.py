@@ -215,6 +215,7 @@ def test_early_xes_reduce(factory, db, clock):
     run_until_idle(scheduler)
     full = db.jobs(stage="xes_reduce")[0]
     assert full["state"] == "done" and full["inputs"]["context"]["members"] == [1, 2]
+    assert running_now(config, db) is None  # done, not running
 
 
 def blocked_now(config, db) -> str | None:
@@ -222,6 +223,13 @@ def blocked_now(config, db) -> str | None:
     x = _xes_dataset(config, db, "cld_a")
     assert x is not None
     return x.reduce_now_blocked
+
+
+def running_now(config, db) -> int | None:
+    """The active reduce the API says already covers cld_a, if any."""
+    x = _xes_dataset(config, db, "cld_a")
+    assert x is not None
+    return x.reduce_running
 
 
 def test_xes_reduce_now_replaces_one_over_fewer_runs(factory, db, clock):
@@ -237,10 +245,12 @@ def test_xes_reduce_now_replaces_one_over_fewer_runs(factory, db, clock):
     db.confirm([1, 2, 3], "test")
     run_until_idle(scheduler)
     assert blocked_now(config, db) is None
+    assert running_now(config, db) is None
 
     out = scheduler.reduce_now("cld_a", "alice", "xes_reduce")
     assert "queued" in out["dataset:cld_a"]
     (first,) = db.jobs(stage="xes_reduce")
+    assert running_now(config, db) == first["id"]
     # Again over the same runs: nothing to do
     blocked = blocked_now(config, db)
     assert blocked == f"already queued (job {first['id']})"
@@ -252,6 +262,7 @@ def test_xes_reduce_now_replaces_one_over_fewer_runs(factory, db, clock):
     path, data = sums[2]
     path.write_bytes(data)
     assert blocked_now(config, db) is None
+    assert running_now(config, db) is None  # it was over fewer runs
     assert (
         "queued"
         in scheduler.reduce_now("cld_a", "alice", "xes_reduce")["dataset:cld_a"]
@@ -260,6 +271,7 @@ def test_xes_reduce_now_replaces_one_over_fewer_runs(factory, db, clock):
     assert first["state"] == "cancelled" and "alice" in first["message"]
     assert second["state"] == "queued"
     assert second["inputs"]["context"]["members"] == [1, 2]
+    assert running_now(config, db) == second["id"]
 
     # An active one over at least as many runs: nothing to do
     path.unlink()

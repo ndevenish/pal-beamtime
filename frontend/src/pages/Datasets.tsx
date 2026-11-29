@@ -310,7 +310,9 @@ function Actions({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => void
     const { status } = x.state;
     const n = x.members.length;
     const withSpectra = n - Object.keys(x.missing).length;
-    if (x.complete && status !== "unresolvable")
+    // Nothing to offer while a reduce over these runs is already active
+    const idle = x.reduce_running == null;
+    if (idle && x.complete && status !== "unresolvable")
       actions.push({
         label: status === "current" ? "Rerun XES reduce" : "XES reduce now",
         needed: status !== "current",
@@ -322,7 +324,7 @@ function Actions({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => void
             force: status === "current",
           }),
       });
-    else if (!x.complete && withSpectra > 0)
+    else if (idle && !x.complete && withSpectra > 0)
       actions.push({
         label: `XES reduce now (${withSpectra} of ${n})`,
         needed: false,

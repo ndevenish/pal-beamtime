@@ -748,6 +748,17 @@ CANCELLED_BY = "cancelled by "
 PRIORITY_STAGES = ("xes", "xes_reduce", "reduce")
 
 
+def active_xes_reduce(db: Database, plan: Plan) -> dict | None:
+    """The queued or running xes_reduce job that already does what `plan`
+    would: one with the same inputs, or one summing at least as many runs."""
+    n = len(plan.inputs["xes_jobs"])
+    for job in db.jobs(stage=plan.stage, target=plan.target, states=ACTIVE_STATES):
+        runs = len((job.get("inputs") or {}).get("xes_jobs") or [])
+        if job["input_hash"] == plan.input_hash or runs >= n:
+            return job
+    return None
+
+
 def xes_reduce_now(db: Database, plan: Plan) -> tuple[str | None, list[dict]]:
     """For an xes_reduce plan made for "reduce now": why queuing it would do
     nothing (a job with these inputs is active or done, or an active one sums

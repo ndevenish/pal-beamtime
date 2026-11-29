@@ -330,38 +330,40 @@ export function XesSection({ d, onReduce }: { d: Dataset; onReduce: () => void }
         </Muted>
         <StaleWaiting stage="xes" targets={x.stale} />
         <Box sx={{ flexGrow: 1 }} />
-        {x.complete
-          ? status !== "unresolvable" && (
-              <Button
-                variant="outlined"
-                onClick={() =>
-                  queue({
-                    kind: "resubmit",
-                    stage: "xes_reduce",
-                    targets: [target],
-                    force: status === "current",
-                  })
-                }
-              >
-                {status === "current" ? "Rerun XES reduce" : "XES reduce now"}
-              </Button>
-            )
-          : withSpectra > 0 && (
-              <Tooltip
-                title={
-                  x.reduce_now_blocked
-                    ? `Nothing to do: ${x.reduce_now_blocked}`
-                    : "Sum the runs with spectra so far, replacing an active XES reduce over fewer. The whole dataset is still reduced once every run has them."
-                }
-              >
-                {/* A span, so a disabled button still shows why */}
-                <span>
-                  <Button variant="outlined" disabled={!!x.reduce_now_blocked} onClick={onReduce}>
-                    XES reduce now ({withSpectra} of {x.members.length} runs)
-                  </Button>
-                </span>
-              </Tooltip>
-            )}
+        {x.reduce_running != null
+          ? null
+          : x.complete
+            ? status !== "unresolvable" && (
+                <Button
+                  variant="outlined"
+                  onClick={() =>
+                    queue({
+                      kind: "resubmit",
+                      stage: "xes_reduce",
+                      targets: [target],
+                      force: status === "current",
+                    })
+                  }
+                >
+                  {status === "current" ? "Rerun XES reduce" : "XES reduce now"}
+                </Button>
+              )
+            : withSpectra > 0 && (
+                <Tooltip
+                  title={
+                    x.reduce_now_blocked
+                      ? `Nothing to do: ${x.reduce_now_blocked}`
+                      : "Sum the runs with spectra so far, replacing an active XES reduce over fewer. The whole dataset is still reduced once every run has them."
+                  }
+                >
+                  {/* A span, so a disabled button still shows why */}
+                  <span>
+                    <Button variant="outlined" disabled={!!x.reduce_now_blocked} onClick={onReduce}>
+                      XES reduce now ({withSpectra} of {x.members.length} runs)
+                    </Button>
+                  </span>
+                </Tooltip>
+              )}
       </Box>
       {missing.length > 0 && (
         <details>
