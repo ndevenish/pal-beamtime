@@ -153,7 +153,8 @@ def test_downstream_runs_for_an_early_reduce(factory, db, clock):
     # the newest reduce shown, so it keeps driving downstream
     db.set_mark([1], "bad", "test")
     assert target_state(config, db, "reduce", "dataset:cld_a").status != "current"
-    assert reduce_result(config, db, "cld_a")["id"] == full["id"]
+    driving = reduce_result(config, db, "cld_a")
+    assert driving is not None and driving["id"] == full["id"]
 
 
 def test_new_member_triggers_rereduce(factory, db, clock):
