@@ -78,6 +78,7 @@ export default function Jobs() {
     mutationFn: ({ ids, cleared }: { ids: number[]; cleared: boolean }) =>
       call(client.POST("/api/jobs/clear", { body: { ids, cleared, who } })),
     onSuccess: (r, { cleared }) => {
+      if (cleared) setSelected(new Set());
       notify(`${plural(r.changed, "job")} ${cleared ? "cleared" : "brought back"}`);
       queryClient.invalidateQueries();
     },
@@ -352,6 +353,16 @@ export default function Jobs() {
             onClick={() => retry.mutate(ticked)}
           >
             Retry {ticked.length ? `${ticked.length} selected` : "selected"}
+          </Button>
+        )}
+        {selection && state === "failed" && (
+          <Button
+            variant="outlined"
+            startIcon={<ArchiveIcon />}
+            disabled={!ticked.length || clear.isPending}
+            onClick={() => clear.mutate({ ids: ticked, cleared: true })}
+          >
+            Remove {ticked.length ? `${ticked.length} selected` : "selected"}
           </Button>
         )}
       </Box>
