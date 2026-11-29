@@ -67,8 +67,8 @@ from ..config_edit import (
 from ..crystal import check_symmetry
 from ..db import ACTIVE_STATES, Database
 from ..fold import fold_groups
-from ..images import (
 from ..geometry import GeometryError, read_refined
+from ..images import (
     TRUSTED_MAX,
     ImageError,
     apply_mask,
@@ -625,11 +625,11 @@ class ApplyCalibrationBody(Model):
     end: int | None = None
 
 
-class RunDataset(Model):
 class ApplyGeometryBody(ApplyCalibrationBody):
     pass
 
 
+class RunDataset(Model):
     name: str
     integrate: str | None = Field(
         description="the integrate approach it needs the run with; null for an "
@@ -637,7 +637,6 @@ class ApplyGeometryBody(ApplyCalibrationBody):
     )
 
 
-class RunDetail(Model):
 class GeometryValues(Model):
     distance: float
     beam_centre_fast: float
@@ -654,6 +653,7 @@ class JobGeometry(Model):
     refined: GeometryValues
 
 
+class RunDetail(Model):
     run: Run
     datasets: list[RunDataset] = Field(
         description="the datasets the run matches (whether or not it is "
@@ -3168,14 +3168,6 @@ def _config_routes(
             body.base_hash,
         )
 
-    # Approaches
-
-    @api.get("/config/approaches")
-    def approaches() -> ApproachesPage:
-        cfg = engine.config
-        text, hash_ = engine.editor.read()
-        try:
-            doc = load_doc(text)
     def refined_geometry_job(job_id: int) -> tuple[int, Path | None]:
         job = engine.db.job(job_id)
         if job is None or job["stage"] != "integrate":
@@ -3290,6 +3282,14 @@ def _config_routes(
             body.base_hash,
         )
 
+    # Approaches
+
+    @api.get("/config/approaches")
+    def approaches() -> ApproachesPage:
+        cfg = engine.config
+        text, hash_ = engine.editor.read()
+        try:
+            doc = load_doc(text)
             in_file = {
                 stage: set(
                     ((doc.get("approaches") or {}).get(stage) or {}).get("available")
