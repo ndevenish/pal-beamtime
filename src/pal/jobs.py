@@ -5,6 +5,7 @@ from __future__ import annotations
 import codecs
 import json
 import logging
+import math
 import os
 import re
 import shlex
@@ -437,6 +438,106 @@ class CondorBackend:
             subprocess.run(
                 ["condor_rm", job["backend_id"].split(".")[0]], capture_output=True
             )
+
+
+# Use evaluated ClassAd values: MemoryUsage in particular is commonly an
+# expression (not a number) in `condor_history -json`.
+_CONDOR_USAGE_FIELDS = {
+    "peak_memory_mib": "MemoryUsage",
+    "requested_memory_mib": "RequestMemory",
+    "requested_cpus": "RequestCpus",
+    "allocated_cpus": "CpusProvisioned",
+    "user_cpu_seconds": "CumulativeRemoteUserCpu ?: RemoteUserCpu",
+    "system_cpu_seconds": "CumulativeRemoteSysCpu ?: RemoteSysCpu",
+    "wall_seconds": "RemoteWallClockTime",
+    "disk_usage_kib": "DiskUsage",
+    "starts": "NumJobStarts",
+    "started_at": "JobCurrentStartExecutingDate",
+    "finished_at": "CompletionDate",
+    "exit_signal": "ExitSignal",
+}
+_CONDOR_SUBMIT_SKEW = 300
+
+
+def condor_history(jobs: list[dict]) -> dict[int, dict[str, float | str]]:
+    """Final resource usage by PAL job id, when the schedd has archived it."""
+    by_id = {
+        job["backend_id"]: job
+        for job in jobs
+        if re.fullmatch(r"[0-9]+\.[0-9]+", job["backend_id"])
+    }
+    if not by_id:
+        return {}
+    ids = ", ".join(f'"{backend_id}"' for backend_id in by_id)
+    earliest = (
+        int(min(job["created_at"] for job in by_id.values())) - _CONDOR_SUBMIT_SKEW
+    )
+    try:
+        result = subprocess.run(
+            [
+                "condor_history",
+                "-constraint",
+                f'member(strcat(ClusterId, ".", ProcId), {{{ids}}})',
+                "-since",
+                f"EnteredCurrentStatus < {earliest}",
+                "-limit",
+                str(len(by_id)),
+                "-af:jt",
+                "QDate",
+                "LastRemoteHost",
+                *_CONDOR_USAGE_FIELDS.values(),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+    except subprocess.CalledProcessError as e:
+        logger.warning(
+            "condor_history exited %s: %s", e.returncode, (e.stderr or "").strip()
+        )
+        return {}
+    except subprocess.TimeoutExpired:
+        logger.warning("condor_history timed out")
+        return {}
+    except OSError as e:
+        logger.warning("Could not read Condor job history: %s", e)
+        return {}
+
+    usage: dict[int, dict[str, float | str]] = {}
+    for line in result.stdout.splitlines():
+        columns = line.split("\t")
+        if len(columns) != 3 + len(_CONDOR_USAGE_FIELDS):
+            continue
+        backend_id, qdate, host, *values = columns
+        job = by_id.get(backend_id)
+        # A pool can reuse cluster numbers. Check when this one was queued.
+        if job is None or not qdate.isdecimal():
+            continue
+        if not (
+            job["created_at"] - _CONDOR_SUBMIT_SKEW
+            <= int(qdate)
+            <= job["submitted_at"] + _CONDOR_SUBMIT_SKEW
+        ):
+            continue
+        fields: dict[str, float | str] = {}
+        if host and host not in ("undefined", "error"):
+            fields["last_host"] = host
+        for name, value in zip(_CONDOR_USAGE_FIELDS, values, strict=True):
+            try:
+                number = float(value)
+            except ValueError:
+                continue
+            if math.isfinite(number) and (
+                number > 0
+                or (
+                    number == 0
+                    and name not in ("started_at", "finished_at", "exit_signal")
+                )
+            ):
+                fields[name] = number
+        usage.setdefault(job["id"], fields)
+    return usage
 
 
 def make_frontend(config: Config) -> Backend:

@@ -1,9 +1,12 @@
 import json
 import sqlite3
+import subprocess
+import time
 
 from conftest import FakeBackend
 
 from pal.db import STARTED_FILE, Database
+from pal.jobs import EXIT_FILE, CondorBackend
 from pal.pipeline import dataset_status, reduce_result, target_state
 from pal.scheduler import Scheduler
 from pal.watcher import Watcher
@@ -419,6 +422,66 @@ def test_started_at_backfilled_for_older_databases(tmp_path):
     with sqlite3.connect(path) as conn:
         conn.execute("ALTER TABLE jobs DROP COLUMN started_at")
     assert Database(path).jobs()[0]["started_at"] == 99.0
+
+
+def test_finished_condor_job_gets_usage_when_history_arrives(factory, db, monkeypatch):
+    config = factory.load()
+    scheduler = Scheduler(config, db, backend=CondorBackend(config))
+    monkeypatch.setattr("pal.scheduler.CONDOR_HISTORY_INTERVAL", 0)
+    workdir = factory.path.parent
+    (workdir / EXIT_FILE).write_text("1\n")
+    job_id = db.create_job(
+        stage="integrate",
+        target="run:1",
+        approach="a",
+        fingerprint="f",
+        input_hash="h",
+        inputs={},
+        workdir=str(workdir),
+    )
+    submitted = time.time()
+    db.update_job(
+        job_id,
+        state="running",
+        backend="condor",
+        backend_id="701.0",
+        submitted_at=submitted,
+        stats={"keep": "processing results"},
+    )
+    samples = (
+        "slot1@worker\t2048\t4096\t4\t4\t18.5\tundefined\t10\t1\t1\t"
+        f"{int(submitted)}\t{int(submitted) + 10}\tundefined\n"
+    )
+    responses = iter(
+        [
+            f"701.0\t{int(submitted) - 10000}\t{samples}",
+            f"701.0\t{int(submitted)}\t{samples}",
+        ]
+    )
+
+    def history(args, **kwargs):
+        assert args[0] == "condor_history"
+        assert "MemoryUsage" in args and "-af:jt" in args
+        assert '"701.0"' in args[2]
+        return subprocess.CompletedProcess(args, 0, stdout=next(responses), stderr="")
+
+    monkeypatch.setattr(subprocess, "run", history)
+    assert scheduler.poll() == 1
+    job = db.job(job_id) or {}
+    assert job["state"] == "failed"
+    assert job["condor_usage"] is None
+
+    assert scheduler.poll() == 0
+    job = db.job(job_id) or {}
+    assert job["stats"] == {"keep": "processing results"}
+    assert job["condor_usage"]["peak_memory_mib"] == 2048
+    assert job["condor_usage"]["user_cpu_seconds"] == 18.5
+    assert "system_cpu_seconds" not in job["condor_usage"]
+    assert job["condor_usage"]["last_host"] == "slot1@worker"
+    assert db.jobs()[0]["condor_usage"] == job["condor_usage"]
+    version = db.version()
+    assert scheduler.poll() == 0
+    assert db.version() == version
 
 
 def test_xes_and_reduce_jobs_go_before_others(factory, db, clock):

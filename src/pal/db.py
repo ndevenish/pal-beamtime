@@ -80,6 +80,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     exit_code INTEGER,
     message TEXT,
     stats TEXT,
+    condor_usage TEXT,
     requested_by TEXT,
     cleared_at REAL,
     cleared_by TEXT
@@ -143,6 +144,7 @@ CREATE TABLE IF NOT EXISTS meta (
 # Job states. `queued` = created, waiting for a free backend slot.
 ACTIVE_STATES = ("queued", "submitted", "running", "held")
 FINAL_STATES = ("done", "failed", "cancelled")
+JOB_JSON_FIELDS = ("inputs", "stats", "condor_usage")
 
 ANNOTATION_FIELDS = ("sample", "chip", "tags", "notes")
 
@@ -181,7 +183,11 @@ def read_started(workdir: Path) -> float | None:
 def _add_columns(conn: sqlite3.Connection) -> None:
     """Columns added since a database was made."""
     jobs = {r[1] for r in conn.execute("PRAGMA table_info(jobs)")}
-    for column, kind in (("cleared_at", "REAL"), ("cleared_by", "TEXT")):
+    for column, kind in (
+        ("cleared_at", "REAL"),
+        ("cleared_by", "TEXT"),
+        ("condor_usage", "TEXT"),
+    ):
         if column not in jobs:
             conn.execute(f"ALTER TABLE jobs ADD COLUMN {column} {kind}")
     if "started_at" not in jobs:
@@ -659,12 +665,9 @@ class Database:
     def update_job(self, job_id: int, **fields: Any) -> None:
         if not fields:
             return
-        if (
-            "stats" in fields
-            and fields["stats"] is not None
-            and not isinstance(fields["stats"], str)
-        ):
-            fields["stats"] = json.dumps(fields["stats"])
+        for field in ("stats", "condor_usage"):
+            if fields.get(field) is not None and not isinstance(fields[field], str):
+                fields[field] = json.dumps(fields[field])
         with self.connect() as conn:
             if self._set(conn, "jobs", "id", job_id, **fields):
                 self.bump(conn)
@@ -722,7 +725,19 @@ class Database:
     def job(self, job_id: int) -> dict | None:
         with self.connect() as conn:
             row = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
-            return _decode(row, ("inputs", "stats"))
+            return _decode(row, JOB_JSON_FIELDS)
+
+    def jobs_without_condor_usage(self, since: float) -> list[dict]:
+        """Recent terminal Condor jobs whose history record hasn't been saved."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, backend_id, created_at, submitted_at FROM jobs "
+                "WHERE backend='condor' AND backend_id IS NOT NULL "
+                "AND submitted_at IS NOT NULL AND condor_usage IS NULL "
+                "AND state IN ('done', 'failed', 'cancelled') AND finished_at >= ?",
+                (since,),
+            ).fetchall()
+            return [dict(row) for row in rows]
 
     def jobs(
         self,
@@ -753,7 +768,7 @@ class Database:
             sql += f" LIMIT {int(limit)}"
         with self.connect() as conn:
             rows = conn.execute(sql, args).fetchall()
-            return [_decode(r, ("inputs", "stats")) for r in rows]
+            return [_decode(r, JOB_JSON_FIELDS) for r in rows]
 
     def latest_jobs(self, stage: str) -> dict[str, dict]:
         """The most recent job for every target of a stage."""
@@ -763,7 +778,7 @@ class Database:
                 "(SELECT MAX(id) FROM jobs WHERE stage=? GROUP BY target)",
                 (stage,),
             ).fetchall()
-            return {r["target"]: _decode(r, ("inputs", "stats")) for r in rows}
+            return {r["target"]: _decode(r, JOB_JSON_FIELDS) for r in rows}
 
     def latest_jobs_by_approach(
         self, stage: str, states: tuple[str, ...] | None = None
@@ -780,7 +795,7 @@ class Database:
                 f"(SELECT MAX(id) FROM jobs WHERE {where} GROUP BY target, approach)",
                 args,
             ).fetchall()
-            return [_decode(r, ("inputs", "stats")) for r in rows]
+            return [_decode(r, JOB_JSON_FIELDS) for r in rows]
 
     def job_for_hash(self, stage: str, target: str, input_hash: str) -> dict | None:
         """The newest job for this exact input, excluding cancelled ones."""
@@ -790,7 +805,7 @@ class Database:
                 "AND state != 'cancelled' ORDER BY id DESC LIMIT 1",
                 (stage, target, input_hash),
             ).fetchone()
-            return _decode(row, ("inputs", "stats"))
+            return _decode(row, JOB_JSON_FIELDS)
 
     def count_active(
         self, backend: str | None = None, exclude_backend: str | None = None

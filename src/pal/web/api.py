@@ -170,6 +170,22 @@ class Row(Model):
     )
 
 
+class CondorUsage(Model):
+    peak_memory_mib: float | None = None
+    requested_memory_mib: float | None = None
+    requested_cpus: float | None = None
+    allocated_cpus: float | None = None
+    user_cpu_seconds: float | None = None
+    system_cpu_seconds: float | None = None
+    wall_seconds: float | None = None
+    disk_usage_kib: float | None = None
+    starts: int | None = None
+    started_at: float | None = None
+    finished_at: float | None = None
+    last_host: str | None = None
+    exit_signal: int | None = None
+
+
 class Job(Row):
     id: int
     stage: str
@@ -188,6 +204,9 @@ class Job(Row):
     exit_code: int | None = None
     message: str | None = None
     stats: dict[str, Any] | None = None
+    condor_usage: CondorUsage | None = Field(
+        default=None, description="Final resource usage saved from HTCondor history"
+    )
     inputs: dict[str, Any] = {}
     requested_by: str | None = None
     cleared_at: float | None = None

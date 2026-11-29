@@ -187,6 +187,24 @@ function JobTime({ value }: { value: number | null }) {
   );
 }
 
+function fmtDuration(value: number | null | undefined): string | null {
+  if (value == null) return null;
+  const seconds = Math.round(value);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return [hours && `${hours}h`, minutes && `${minutes}m`, `${seconds % 60}s`]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function fmtMemory(mib: number | null | undefined): string | null {
+  if (mib == null) return null;
+  const format = { maximumFractionDigits: 1 };
+  return mib >= 1024
+    ? `${(mib / 1024).toLocaleString(undefined, format)} GiB`
+    : `${mib.toLocaleString(undefined, format)} MiB`;
+}
+
 function jobIds(value: unknown): number[] {
   if (typeof value === "number") return [value];
   return Array.isArray(value) ? value.filter((id): id is number => typeof id === "number") : [];
@@ -227,15 +245,42 @@ const JobDetails = memo(function JobDetails({
   const { context } = job.inputs;
   const members =
     typeof context === "object" && context && "members" in context ? jobIds(context.members) : [];
+  const usage = job.condor_usage;
+  const startedAt = job.started_at ?? usage?.started_at ?? null;
+  const finishedAt = usage?.finished_at ?? job.finished_at;
+  const elapsed =
+    startedAt != null && finishedAt != null && finishedAt >= startedAt
+      ? finishedAt - startedAt
+      : null;
+  const runtime = fmtDuration(elapsed);
+  const condorWallTime = fmtDuration(usage?.wall_seconds);
+  const userCpu = usage?.user_cpu_seconds;
+  const systemCpu = usage?.system_cpu_seconds;
   const fields = [
     ["Created", <JobTime value={job.created_at} />],
     ["Submitted", <JobTime value={job.submitted_at} />],
-    ["Started", <JobTime value={job.started_at} />],
-    ["Finished", <JobTime value={job.finished_at} />],
+    ["Started", <JobTime value={startedAt} />],
+    ["Finished", <JobTime value={finishedAt} />],
+    ["Runtime", runtime],
     ["Backend", [job.backend, job.backend_id].filter(Boolean).join(" · ")],
     ["Exit code", exitCode],
     ["Requested by", job.requested_by],
     ["Last output", job.last_output == null ? null : <JobTime value={job.last_output} />],
+    ["Peak memory", fmtMemory(usage?.peak_memory_mib)],
+    ["Requested memory", fmtMemory(usage?.requested_memory_mib)],
+    ["CPU time", userCpu == null || systemCpu == null ? null : fmtDuration(userCpu + systemCpu)],
+    ["User CPU time", systemCpu == null ? fmtDuration(userCpu) : null],
+    ["System CPU time", userCpu == null ? fmtDuration(systemCpu) : null],
+    ["CPUs allocated", usage?.allocated_cpus],
+    [
+      "CPUs requested",
+      usage?.requested_cpus === usage?.allocated_cpus ? null : usage?.requested_cpus,
+    ],
+    ["Condor wall time", condorWallTime === runtime ? null : condorWallTime],
+    ["Condor disk usage", usage?.disk_usage_kib == null ? null : `${usage.disk_usage_kib} KiB`],
+    ["Last worker", usage?.last_host],
+    ["Starts", usage?.starts],
+    ["Exit signal", usage?.exit_signal],
   ] as const;
   return (
     <Paper
@@ -295,6 +340,7 @@ const JobDetails = memo(function JobDetails({
                 cleared_by: job.cleared_by,
                 inputs: job.inputs,
                 stats: job.stats,
+                condor_usage: usage,
               },
               null,
               2,

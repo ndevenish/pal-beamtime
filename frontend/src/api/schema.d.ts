@@ -1673,6 +1673,35 @@ export interface components {
       /** New Hash */
       new_hash: string;
     };
+    /** CondorUsage */
+    CondorUsage: {
+      /** Allocated Cpus */
+      allocated_cpus: number | null;
+      /** Disk Usage Kib */
+      disk_usage_kib: number | null;
+      /** Exit Signal */
+      exit_signal: number | null;
+      /** Finished At */
+      finished_at: number | null;
+      /** Last Host */
+      last_host: string | null;
+      /** Peak Memory Mib */
+      peak_memory_mib: number | null;
+      /** Requested Cpus */
+      requested_cpus: number | null;
+      /** Requested Memory Mib */
+      requested_memory_mib: number | null;
+      /** Started At */
+      started_at: number | null;
+      /** Starts */
+      starts: number | null;
+      /** System Cpu Seconds */
+      system_cpu_seconds: number | null;
+      /** User Cpu Seconds */
+      user_cpu_seconds: number | null;
+      /** Wall Seconds */
+      wall_seconds: number | null;
+    };
     /** ConfigEditOut */
     ConfigEditOut: {
       /** At */
@@ -2117,6 +2146,8 @@ export interface components {
       cleared_at: number | null;
       /** Cleared By */
       cleared_by: string | null;
+      /** @description Final resource usage saved from HTCondor history */
+      condor_usage: components["schemas"]["CondorUsage"] | null;
       /** Created At */
       created_at: number;
       /**

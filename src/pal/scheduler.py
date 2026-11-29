@@ -48,7 +48,9 @@ from .db import ACTIVE_STATES, Database, read_started
 from .fold import fold_groups
 from .jobs import (
     Backend,
+    CondorBackend,
     collect_results,
+    condor_history,
     create_job,
     make_backend,
     make_frontend,
@@ -79,6 +81,8 @@ logger = logging.getLogger(__name__)
 
 MAKING_NXS = "waiting for its .nxs"
 BUILDING = "waiting for its program to finish building"
+CONDOR_HISTORY_INTERVAL = 30
+CONDOR_HISTORY_LOOKBACK = 7 * 24 * 60 * 60
 
 
 class Listener(Protocol):
@@ -111,6 +115,7 @@ class Scheduler:
         self.nexus = nexus
         # Runs whose .nxs has been asked for since this scheduler started
         self._nexus_asked: set[int] = set()
+        self._next_condor_history = 0.0
 
     # The loop
 
@@ -165,7 +170,23 @@ class Scheduler:
                     finished += 1
                 elif state != job["state"] or message != job.get("message"):
                     self.db.update_job(job_id, state=state, message=message)
+        self._save_condor_history()
         return finished
+
+    def _save_condor_history(self) -> None:
+        now = time.time()
+        if self.backend.name != CondorBackend.name or now < self._next_condor_history:
+            return
+        self._next_condor_history = now + CONDOR_HISTORY_INTERVAL
+        # The exit-code file often appears before Condor archives the job.
+        # Keep checking terminal jobs without usage, including recent jobs
+        # completed before a server restart or the introduction of this field.
+        jobs = self.db.jobs_without_condor_usage(now - CONDOR_HISTORY_LOOKBACK)
+        usage = condor_history(jobs)
+        if usage:
+            with self.db.connect():
+                for job_id, fields in usage.items():
+                    self.db.update_job(job_id, condor_usage=fields)
 
     def _backend_for(self, job: dict) -> Backend:
         """The backend a submitted job is on, from the name it recorded."""
