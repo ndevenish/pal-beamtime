@@ -235,7 +235,7 @@ class Notification(Model):
 
 class Run(Row):
     run: int
-    first_seen: float
+    first_seen: float | None = None
     ready_at: float | None = None
     n_frames: int | None = None
     confirmed_at: float | None = None
@@ -1840,16 +1840,24 @@ def build_router(engine: Engine) -> APIRouter:
             out[row["run"]] = items
         return out
 
+    def has_annotations(row: dict[str, Any]) -> bool:
+        return any(row.get(field) for field in ("sample", "chip", "tags", "notes"))
+
     @api.get("/runs")
     def runs() -> list[RunSummary]:
-        """Every run seen, newest first, with its latest integrate job and
-        characterise screen."""
+        """Observed and annotated runs, highest run number first."""
         latest = engine.db.latest_jobs("integrate")
         screened = engine.db.latest_jobs("characterise")
         xes_jobs = engine.db.latest_jobs("xes")
         counts = engine.db.detector_counts()
         ready = engine.db.detector_counts(ready=True)
         integrations = run_integrations()
+        rows = {
+            run: row
+            for run, row in engine.db.annotations().items()
+            if has_annotations(row)
+        }
+        rows.update((row["run"], row) for row in engine.db.runs())
         return [
             RunSummary.model_validate(
                 {
@@ -1863,14 +1871,16 @@ def build_router(engine: Engine) -> APIRouter:
                     "detectors_ready": ready.get(row["run"], {}),
                 }
             )
-            for row in reversed(engine.db.runs())
+            for _, row in sorted(rows.items(), reverse=True)
         ]
 
     @api.get("/runs/{run}")
     def run_detail(run: int) -> RunDetail:
         row = engine.db.run(run)
         if row is None:
-            raise HTTPException(404, f"Run {run} not seen")
+            row = engine.db.annotation(run)
+            if not has_annotations(row):
+                raise HTTPException(404, f"Run {run} not seen")
         cfg = engine.config
         states = [
             (

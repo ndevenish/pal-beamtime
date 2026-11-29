@@ -46,6 +46,39 @@ def test_status_and_runs(app_client):
     assert first["tags"] == [] and first["bad"] is False and first["job"] is None
 
 
+def test_annotated_run_before_files_arrive(app_client, factory, clock):
+    client, engine = app_client
+    response = client.post("/api/annotate", json={"runs": "4-5", "chip": "future"})
+    assert response.json()["runs"] == [4, 5]
+
+    runs = client.get("/api/runs").json()
+    assert [row["run"] for row in runs] == [5, 4, 3, 2, 1]
+    for row in runs[:2]:
+        assert row["chip"] == "future"
+        assert row["first_seen"] is None
+        assert row["n_frames"] is None
+        assert row["detectors"] == {}
+        assert row["detectors_ready"] == {}
+        assert engine.db.run(row["run"]) is None
+    detail = client.get("/api/runs/4").json()
+    assert detail["run"]["chip"] == "future"
+    assert detail["files"] == []
+
+    client.post("/api/annotate", json={"runs": "5", "clear": ["chip"]})
+    assert client.get("/api/runs/5").status_code == 404
+    factory.add_run(4)
+    engine.watcher.scan()
+    clock.advance(20)
+    engine.watcher.scan()
+
+    runs = client.get("/api/runs").json()
+    assert [row["run"] for row in runs] == [4, 3, 2, 1]
+    assert runs[0]["chip"] == "future"
+    assert runs[0]["first_seen"] is not None
+    assert runs[0]["n_frames"] is not None
+    assert runs[0]["detectors"] == {"rayonix": 1}
+
+
 def test_annotate_and_confirm(app_client):
     client, engine = app_client
     pending = client.get("/api/pending").json()
@@ -891,8 +924,7 @@ def test_stopping_an_auto_annotation_at_closes_its_range(app_client):
 
 
 def test_annotating_runs_not_seen_yet(app_client):
-    """With the copy lag, people annotate runs before their data arrive: the
-    annotation waits for the run."""
+    """A single annotation can cover both observed runs and future runs."""
     client, engine = app_client
     r = client.post("/api/annotate", json={"runs": "2-6", "sample": "cld", "chip": "x"})
     assert r.json()["runs"] == [2, 3, 4, 5, 6] and not r.json()["auto"]
@@ -902,7 +934,9 @@ def test_annotating_runs_not_seen_yet(app_client):
     run = engine.db.run(5)
     assert run["sample"] == "cld" and run["chip"] == "x"
     assert [r["run"] for r in client.get("/api/runs").json() if r["chip"] == "x"] == [
+        6,
         5,
+        4,
         3,
         2,
     ]

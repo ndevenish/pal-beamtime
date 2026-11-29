@@ -157,7 +157,9 @@ const detectorLabel = (d: Detector) =>
 /** The Files column: each detector's short name ("JF Rx"), ×N for several
  * files, in orange while its files aren't all ready, and for a detector
  * that processing needs (role process) with no file yet. */
-function DetectorFiles({ runs, detectors }: { runs: RunRow[]; detectors: Detector[] }) {
+function DetectorFiles({ runs: allRuns, detectors }: { runs: RunRow[]; detectors: Detector[] }) {
+  const runs = allRuns.filter((r) => r.first_seen != null);
+  if (!runs.length) return null;
   const shown = detectors
     .map((d) => {
       const files = sum(runs.map((r) => r.detectors[d.name] ?? 0)) ?? 0;
@@ -196,6 +198,9 @@ function DetectorFiles({ runs, detectors }: { runs: RunRow[]; detectors: Detecto
  * (non-diffracting, frozen) are shown in full. */
 const markedBad = (row: DisplayRow) =>
   (row.kind === "run" ? [row.run] : row.runs).every((r) => r.bad && (r.mark ?? "bad") === "bad");
+const dataState = (r: RunRow) =>
+  r.ready_at ? "ready" : r.first_seen == null ? "awaiting files" : "arriving";
+
 const BAD_ROW_COLUMNS = ["run", "ready_at", "notes"];
 // Half height (no vertical padding, a smaller checkbox and chip), greyed
 // out and struck through on a grey background, which the mouse doesn't change
@@ -310,14 +315,12 @@ function makeColumns(toggle: (id: string) => void, detectors: Detector[]): Colum
       // A marked run shows why it isn't processed, in place of ready/arriving
       value: (row) => {
         const r = row.kind === "run" ? row.run : row.runs[0];
-        return r.bad ? (r.mark ?? "bad") : r.ready_at ? "ready" : "arriving";
+        return r.bad ? (r.mark ?? "bad") : dataState(r);
       },
       render: (row) => {
         if (row.kind === "group") {
           const states = counts(
-            row.runs.map((r) =>
-              r.bad ? `bad:${r.mark ?? "bad"}` : r.ready_at ? "ready" : "arriving",
-            ),
+            row.runs.map((r) => (r.bad ? `bad:${r.mark ?? "bad"}` : dataState(r))),
           );
           return (
             <Box component="span" sx={{ display: "inline-flex", gap: 0.5 }}>
@@ -341,11 +344,12 @@ function makeColumns(toggle: (id: string) => void, detectors: Detector[]): Colum
           const mark = r.mark ?? "bad";
           return <StateChip state={markState(mark)} label={mark} title={markTitle(mark)} />;
         }
-        return r.ready_at ? (
-          <StateChip state="ready" title={fmtTime(r.ready_at)} />
-        ) : (
-          <StateChip state="arriving" title={`first seen ${fmtTime(r.first_seen)}`} />
-        );
+        const title = r.ready_at
+          ? fmtTime(r.ready_at)
+          : r.first_seen == null
+            ? undefined
+            : `first seen ${fmtTime(r.first_seen)}`;
+        return <StateChip state={dataState(r)} title={title} />;
       },
     },
     summed("n_frames", "Frames", 90, (r) => r.n_frames),

@@ -974,8 +974,7 @@ export interface paths {
     };
     /**
      * Runs
-     * @description Every run seen, newest first, with its latest integrate job and
-     *     characterise screen.
+     * @description Observed and annotated runs, highest run number first.
      */
     get: operations["runs_api_runs_get"];
     put?: never;
@@ -2584,7 +2583,7 @@ export interface components {
       /** Confirmed By */
       confirmed_by: string | null;
       /** First Seen */
-      first_seen: number;
+      first_seen: number | null;
       /**
        * Mark
        * @description why it isn't processed, if marked (bad is then true)
@@ -2706,7 +2705,7 @@ export interface components {
         [key: string]: number;
       };
       /** First Seen */
-      first_seen: number;
+      first_seen: number | null;
       /**
        * Integrations
        * @description each approach the run is needed with; empty unless it is confirmed and not marked
