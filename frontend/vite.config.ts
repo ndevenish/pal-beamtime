@@ -74,6 +74,7 @@ export default defineConfig({
         main: resolve(import.meta.dirname, "index.html"),
         molview: resolve(import.meta.dirname, "molview.html"),
         moorhen: resolve(import.meta.dirname, "moorhen.html"),
+        GTP: resolve(import.meta.dirname, "GTP.html"),
       },
     },
   },
