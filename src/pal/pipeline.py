@@ -12,6 +12,7 @@ import json
 import logging
 import re
 import unicodedata
+from collections import defaultdict
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -45,12 +46,12 @@ _memo: ContextVar[dict[Any, Any] | None] = ContextVar("pipeline_memo", default=N
 
 
 @contextmanager
-def memoized() -> Generator[None]:
+def memoized(*, bulk: bool = False) -> Generator[None]:
     """Reuse read-only results for the rest of this block (see _memo)."""
     if _memo.get() is not None:
         yield
         return
-    token = _memo.set({})
+    token = _memo.set({"bulk": bulk})
     try:
         yield
     finally:
@@ -87,8 +88,36 @@ def _runs(db: Database) -> list[dict]:
     return _once(("runs", id(db)), db.runs)
 
 
+def _bulk_reads() -> bool:
+    memo = _memo.get()
+    return memo is not None and memo["bulk"]
+
+
+def _run(db: Database, run: int) -> dict | None:
+    if not _bulk_reads():
+        return db.run(run)
+    rows = _once(("runs_by_number", id(db)), lambda: {r["run"]: r for r in _runs(db)})
+    return rows.get(run)
+
+
+def _files_by_run(db: Database) -> dict[int, list[dict]]:
+    rows: dict[int, list[dict]] = defaultdict(list)
+    for row in db.files():
+        rows[row["run"]].append(row)
+    return rows
+
+
 def _files(db: Database, run: int) -> list[dict]:
+    if _bulk_reads():
+        return _once(("files_by_run", id(db)), lambda: _files_by_run(db)).get(run, [])
     return _once(("files", id(db), run), lambda: db.files(run))
+
+
+def _jobs_by_target(db: Database, stage: str) -> dict[str, list[dict]]:
+    rows: dict[str, list[dict]] = defaultdict(list)
+    for row in db.jobs(stage=stage):
+        rows[row["target"]].append(row)
+    return rows
 
 
 def _jobs(
@@ -98,10 +127,33 @@ def _jobs(
     states: tuple[str, ...] | None = None,
     limit: int | None = None,
 ) -> list[dict]:
+    if _bulk_reads() and stage in RUN_STAGES:
+        rows = _once(
+            ("jobs_by_target", id(db), stage), lambda: _jobs_by_target(db, stage)
+        )
+        jobs = rows.get(target, [])
+        if states is not None:
+            jobs = [job for job in jobs if job["state"] in states]
+        return jobs[:limit] if limit else jobs
     return _once(
         ("jobs", id(db), stage, target, states, limit),
         lambda: db.jobs(stage=stage, target=target, states=states, limit=limit),
     )
+
+
+def _job_for_hash(
+    db: Database, stage: str, target: str, input_hash: str
+) -> dict | None:
+    if _bulk_reads() and stage in RUN_STAGES:
+        return next(
+            (
+                job
+                for job in _jobs(db, stage, target)
+                if job["input_hash"] == input_hash and job["state"] != "cancelled"
+            ),
+            None,
+        )
+    return db.job_for_hash(stage, target, input_hash)
 
 
 def _hash(obj: Any) -> str:
@@ -273,7 +325,7 @@ def plan_integrate(
     one. The job target is `run:N` whichever it is."""
     problems: list[str] = []
     _check_approach(config, "integrate", approach)
-    row = db.run(run)
+    row = _run(db, run)
     if row is None:
         raise Unresolvable([f"run {run} has not been seen"])
     if row["ready_at"] is None:
@@ -418,7 +470,7 @@ def _nexus_corrections(config: Config, run: int) -> dict[str, Any]:
 def nexus_target(config: Config, db: Database, run: int) -> NexusTarget:
     """Where the integrate job would make this run's .nxs. Needs only the
     run's files, not its sample or confirmation."""
-    row = db.run(run)
+    row = _run(db, run)
     if row is None:
         raise Unresolvable([f"run {run} has not been seen"])
     if row["ready_at"] is None:
@@ -519,7 +571,7 @@ def plan_characterise(
     Doesn't depend on the run's annotations otherwise, so it can run before
     anyone has said which sample it is."""
     problems: list[str] = []
-    row = db.run(run)
+    row = _run(db, run)
     if row is None:
         raise Unresolvable([f"run {run} has not been seen"])
     if row["ready_at"] is None:
@@ -758,7 +810,7 @@ def _dataset_status(config: Config, db: Database, name: str) -> DatasetStatus:
         except Unresolvable as e:
             missing[run] = str(e)
             continue
-        job = db.job_for_hash("integrate", plan.target, plan.input_hash)
+        job = _job_for_hash(db, "integrate", plan.target, plan.input_hash)
         if job is None:
             missing[run], handle = _not_current(config, db, "integrate", run, approach)
             if handle:
@@ -791,7 +843,7 @@ def plan_reduce(config: Config, db: Database, name: str, partial: bool = False) 
         if not members:
             raise Unresolvable(["no runs integrated yet"])
     rule = status.rule
-    samples = {(db.run(r) or {}).get("sample") for r in members}
+    samples = {(_run(db, r) or {}).get("sample") for r in members}
     sample_key = rule.sample or (samples.pop() if len(samples) == 1 else None)
     if sample_key is None:
         raise Unresolvable(
@@ -855,7 +907,7 @@ def reduce_result(config: Config, db: Database, name: str) -> dict | None:
         plan = plan_reduce(config, db, name)
     except Unresolvable:
         return None
-    job = db.job_for_hash("reduce", plan.target, plan.input_hash)
+    job = _job_for_hash(db, "reduce", plan.target, plan.input_hash)
     return job if job and job["state"] == "done" else None
 
 
@@ -930,7 +982,7 @@ def plan_xes(
     calibration, so it doesn't wait for the run to be confirmed (or for its
     Rayonix file). `approach`: as for plan_integrate."""
     _check_approach(config, "xes", approach)
-    row = db.run(run)
+    row = _run(db, run)
     if row is None:
         raise Unresolvable([f"run {run} has not been seen"])
     problems: list[str] = []
@@ -1071,7 +1123,7 @@ def _xes_dataset_status(config: Config, db: Database, name: str) -> XesDatasetSt
             except Unresolvable as e:
                 missing[run] = str(e)
                 continue
-            job = db.job_for_hash("xes", plan.target, plan.input_hash)
+            job = _job_for_hash(db, "xes", plan.target, plan.input_hash)
             if job is None:
                 missing[run], handle = _not_current(config, db, "xes", run, approach)
                 if handle:
@@ -1223,7 +1275,7 @@ def plan_xes_calibrate(
     opts = calibrate_options(options)
     if not XES_ELEMENT.fullmatch(opts["element"]):
         raise Unresolvable([f"not an element symbol: {opts['element']!r}"])
-    row = db.run(run)
+    row = _run(db, run)
     if row is None:
         raise Unresolvable([f"run {run} has not been seen"])
     problems: list[str] = []
@@ -1334,7 +1386,7 @@ def target_state(config: Config, db: Database, stage: str, target: str) -> Targe
         plan = plan_for_target(config, db, stage, target)
     except Unresolvable as e:
         return TargetState(stage, target, "unresolvable", str(e), latest_job)
-    job = db.job_for_hash(stage, plan.target, plan.input_hash)
+    job = _job_for_hash(db, stage, plan.target, plan.input_hash)
     if job is not None:
         if job["state"] == "done":
             return TargetState(stage, target, "current", "", job, plan)

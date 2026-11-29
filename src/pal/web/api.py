@@ -2268,7 +2268,7 @@ def build_router(engine: Engine) -> APIRouter:
 
     @api.get("/datasets")
     def datasets() -> list[DatasetOut]:
-        with memoized():
+        with memoized(bulk=True):
             return _datasets()
 
     def _datasets() -> list[DatasetOut]:
