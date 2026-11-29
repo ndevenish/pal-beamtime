@@ -513,8 +513,9 @@ def set_approach(
     return edit
 
 
-def move_datasets(stage: str, source: str, target: str) -> Edit:
-    """Make every dataset that picks `source` for `stage` pick `target`."""
+def move_datasets(stage: str, source: str, target: str | None) -> Edit:
+    """Make every dataset that picks `source` for `stage` pick `target`, or
+    with none, follow the current approach."""
     if stage not in DATASET_STAGES:
         raise EditError(f"Approaches can't be chosen for {stage}")
     if source == target:
@@ -526,11 +527,17 @@ def move_datasets(stage: str, source: str, target: str) -> Edit:
         for entry in (doc.get("datasets") or {}).values():
             approaches = entry.get("approaches")
             if approaches and approaches.get(stage) == source:
-                approaches[stage] = target
+                if target is None:
+                    del approaches[stage]
+                else:
+                    approaches[stage] = target
                 moved += 1
             for key in legacy:
                 if entry.get(key) == source:
-                    entry[key] = target
+                    if target is None:
+                        del entry[key]
+                    else:
+                        entry[key] = target
                     moved += 1
         if not moved:
             raise EditError(f"No dataset uses {stage} approach {source!r}")

@@ -272,6 +272,9 @@ function DeleteApproach({
   );
 }
 
+// The menu entry that clears the datasets' choice: they follow the current one
+const DEFAULT = "(default)";
+
 /** Point every dataset that uses this approach at another one. */
 function MoveDatasets({ stage, item, baseHash }: { stage: Stage; item: Item; baseHash: string }) {
   const edit = useConfigEdit();
@@ -284,7 +287,7 @@ function MoveDatasets({ stage, item, baseHash }: { stage: Stage; item: Item; bas
         value=""
         disabled={edit.checking}
         onChange={(e) => {
-          const to = e.target.value;
+          const to = e.target.value === DEFAULT ? null : e.target.value;
           edit.check(() =>
             call(
               client.POST("/api/config/approaches/move/preview", {
@@ -295,6 +298,7 @@ function MoveDatasets({ stage, item, baseHash }: { stage: Stage; item: Item; bas
         }}
         sx={{ mt: 1, minWidth: 200 }}
       >
+        <MenuItem value={DEFAULT}>(Default)</MenuItem>
         {stage.items
           .filter((it) => it.name !== item.name)
           .map((it) => (

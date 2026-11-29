@@ -1283,7 +1283,9 @@ class MoveDatasetsBody(Model):
     base_hash: str
     stage: str
     name: str = Field(description="the approach the datasets now use")
-    to: str = Field(description="the approach they should use")
+    to: str | None = Field(
+        description="the approach they should use; null: follow the current one"
+    )
 
 
 class DeleteApproachBody(Model):
@@ -3413,14 +3415,18 @@ def _config_routes(
 
     @api.post("/config/approaches/move/preview")
     def approach_move_preview(body: MoveDatasetsBody) -> Preview:
-        """Every dataset using approach `name` for `stage` uses `to` instead."""
+        """Every dataset using approach `name` for `stage` uses `to` instead,
+        or with no `to`, follows the stage's current approach."""
         if body.stage not in STAGES:
             raise _invalid(f"Unknown stage {body.stage!r}")
-        if body.to not in engine.config.approaches[body.stage].available:
+        if body.to is not None and (
+            body.to not in engine.config.approaches[body.stage].available
+        ):
             raise _invalid(f"Unknown {body.stage} approach {body.to!r}")
         return preview(
             move_datasets(body.stage, body.name, body.to),
-            f"Move the datasets using {body.stage} approach {body.name} to {body.to}",
+            f"Move the datasets using {body.stage} approach {body.name} to "
+            f"{body.to or 'the default'}",
             body.base_hash,
         )
 

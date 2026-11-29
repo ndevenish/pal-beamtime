@@ -161,7 +161,8 @@ export interface paths {
     put?: never;
     /**
      * Approach Move Preview
-     * @description Every dataset using approach `name` for `stage` uses `to` instead.
+     * @description Every dataset using approach `name` for `stage` uses `to` instead,
+     *     or with no `to`, follows the stage's current approach.
      */
     post: operations["approach_move_preview_api_config_approaches_move_preview_post"];
     delete?: never;
@@ -2282,9 +2283,9 @@ export interface components {
       stage: string;
       /**
        * To
-       * @description the approach they should use
+       * @description the approach they should use; null: follow the current one
        */
-      to: string;
+      to: string | null;
     };
     /** NoteBody */
     NoteBody: {

@@ -343,6 +343,13 @@ def test_moving_the_datasets_of_an_approach(factory):
     }
     with pytest.raises(EditError, match="No dataset uses"):
         move_datasets("integrate", "v2", "v3")(moved)
+    # No target: the pin (and the older key) goes, so they follow the current one
+    cleared = load_doc(dump_doc(doc))
+    move_datasets("integrate", "v2", None)(cleared)
+    after = config_from_text(dump_doc(cleared), factory.path)
+    assert "integrate" not in after.datasets["a"].approaches
+    assert "integrate" not in after.datasets["b"].approaches
+    assert after.datasets["c"].approaches["integrate"] == "v3"
     with pytest.raises(EditError, match="already use"):
         move_datasets("integrate", "v2", "v2")
     with pytest.raises(EditError, match="can't be chosen"):
