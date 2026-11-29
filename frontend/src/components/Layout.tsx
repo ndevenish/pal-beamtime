@@ -1,10 +1,13 @@
+import SettingsIcon from "@mui/icons-material/SettingsOutlined";
 import AppBar from "@mui/material/AppBar";
 import Alert from "@mui/material/Alert";
 import Badge from "@mui/material/Badge";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import IconButton from "@mui/material/IconButton";
 import TextField from "@mui/material/TextField";
 import Toolbar from "@mui/material/Toolbar";
+import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { useEffect } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
@@ -22,7 +25,6 @@ const NAV = [
   { to: "/stale", label: "Stale" },
   { to: "/jobs", label: "Jobs" },
   { to: "/xes", label: "XES calibration", xes: true },
-  { to: "/config", label: "Config" },
 ];
 
 function WhoField() {
@@ -130,7 +132,20 @@ export default function Layout() {
               {s.active_jobs} active · scan {ago(v?.last_scan, v?.now) || "not yet"}
             </Typography>
           )}
-          <NotificationBell />
+          <Box sx={{ display: "flex", alignItems: "center", flexShrink: 0, gap: 0.5 }}>
+            <Tooltip title="Settings">
+              <IconButton
+                component={NavLink}
+                to="/config"
+                aria-label="Settings"
+                size="small"
+                sx={{ "&.active": { color: "text.primary", bgcolor: "action.selected" } }}
+              >
+                <SettingsIcon />
+              </IconButton>
+            </Tooltip>
+            <NotificationBell />
+          </Box>
         </Toolbar>
       </AppBar>
       <Box component="main" sx={{ p: 2, pb: 8, maxWidth: 1600 }}>
