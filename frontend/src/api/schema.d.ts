@@ -639,6 +639,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/jobs/hold": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Hold Jobs
+     * @description Hold active jobs (or release the held ones, `held: false`); running
+     *     and no-longer-active jobs are skipped. Returns how many changed.
+     */
+    post: operations["hold_jobs_api_jobs_hold_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/jobs/{job_id}": {
     parameters: {
       query?: never;
@@ -765,6 +786,27 @@ export interface paths {
     get: operations["job_geometry_api_jobs__job_id__geometry_get"];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/jobs/{job_id}/hold": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Hold
+     * @description Hold an active job: it won't be submitted, and one in the queue is
+     *     removed from the backend. A running job can't be held (409).
+     */
+    post: operations["hold_api_jobs__job_id__hold_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -912,6 +954,26 @@ export interface paths {
     get: operations["job_spectra_file_api_jobs__job_id__spectra__name__get"];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/jobs/{job_id}/unhold": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Unhold
+     * @description Release a held job: it goes back to the queue (409 if not held).
+     */
+    post: operations["unhold_api_jobs__job_id__unhold_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -2112,6 +2174,21 @@ export interface components {
       /** Detail */
       detail?: components["schemas"]["ValidationError"][];
     };
+    /** HoldJobsBody */
+    HoldJobsBody: {
+      /**
+       * Held
+       * @default true
+       */
+      held?: boolean;
+      /** Ids */
+      ids: number[];
+      /**
+       * Who
+       * @default
+       */
+      who?: string;
+    };
     /**
      * ImageMetadata
      * @description A frame's geometry, in the shape diffrant's `ImageMetadata` takes, plus
@@ -2273,6 +2350,16 @@ export interface components {
       fingerprint: string;
       /** Finished At */
       finished_at: number | null;
+      /**
+       * Held At
+       * @description when a person held it (from the Jobs page)
+       */
+      held_at: number | null;
+      /**
+       * Held By
+       * @description who held it; while set it won't be submitted
+       */
+      held_by: string | null;
       /** Id */
       id: number;
       /** Input Hash */
@@ -4697,6 +4784,39 @@ export interface operations {
       };
     };
   };
+  hold_jobs_api_jobs_hold_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["HoldJobsBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Changed"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   job_api_jobs__job_id__get: {
     parameters: {
       query?: never;
@@ -4950,6 +5070,41 @@ export interface operations {
       };
     };
   };
+  hold_api_jobs__job_id__hold_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["WhoBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Job"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   job_log_api_jobs__job_id__log_get: {
     parameters: {
       query?: {
@@ -5172,6 +5327,41 @@ export interface operations {
         };
         content: {
           "text/csv": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  unhold_api_jobs__job_id__unhold_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["WhoBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Job"];
         };
       };
       /** @description Validation Error */

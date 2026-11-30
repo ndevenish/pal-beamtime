@@ -229,6 +229,12 @@ class Job(Row):
     requested_by: str | None = None
     cleared_at: float | None = None
     cleared_by: str | None = None
+    held_at: float | None = Field(
+        default=None, description="when a person held it (from the Jobs page)"
+    )
+    held_by: str | None = Field(
+        default=None, description="who held it; while set it won't be submitted"
+    )
     last_output: float | None = Field(
         default=None, description="a running job's last log write (else its start)"
     )
@@ -944,6 +950,12 @@ class ClearJobsBody(Model):
 
 class CancelJobsBody(Model):
     ids: list[int]
+    who: str = ""
+
+
+class HoldJobsBody(Model):
+    ids: list[int]
+    held: bool = True
     who: str = ""
 
 
@@ -2704,6 +2716,21 @@ def build_router(engine: Engine) -> APIRouter:
             changed = sum(engine.scheduler.cancel(i, name) for i in body.ids)
         return Changed(changed=changed)
 
+    @api.post("/jobs/hold")
+    def hold_jobs(body: HoldJobsBody, request: Request) -> Changed:
+        """Hold active jobs (or release the held ones, `held: false`); running
+        and no-longer-active jobs are skipped. Returns how many changed."""
+        name = who(request, body.who)
+        with engine.lock:
+            action = engine.scheduler.hold if body.held else engine.scheduler.unhold
+            changed = 0
+            for job_id in body.ids:
+                try:
+                    changed += action(job_id, name)
+                except ValueError:
+                    pass  # running (can't be held) or no longer held
+        return Changed(changed=changed)
+
     @api.get("/jobs/{job_id}")
     def job(job_id: int) -> Job:
         job = engine.db.job(job_id)
@@ -3084,6 +3111,33 @@ def build_router(engine: Engine) -> APIRouter:
             job = _job(engine.db.job(job_id))
             assert job is not None
             return job
+
+    def _hold_or_unhold(
+        job_id: int, body: WhoBody, request: Request, release: bool
+    ) -> Job:
+        with engine.lock:
+            if engine.db.job(job_id) is None:
+                raise HTTPException(404, f"No job {job_id}")
+            try:
+                (engine.scheduler.unhold if release else engine.scheduler.hold)(
+                    job_id, who(request, body.who)
+                )
+            except ValueError as e:
+                raise HTTPException(409, str(e)) from e
+            job = _job(engine.db.job(job_id))
+            assert job is not None
+            return job
+
+    @api.post("/jobs/{job_id}/hold")
+    def hold(job_id: int, body: WhoBody, request: Request) -> Job:
+        """Hold an active job: it won't be submitted, and one in the queue is
+        removed from the backend. A running job can't be held (409)."""
+        return _hold_or_unhold(job_id, body, request, release=False)
+
+    @api.post("/jobs/{job_id}/unhold")
+    def unhold(job_id: int, body: WhoBody, request: Request) -> Job:
+        """Release a held job: it goes back to the queue (409 if not held)."""
+        return _hold_or_unhold(job_id, body, request, release=True)
 
     @api.post("/jobs/{job_id}/retry")
     def retry(job_id: int, body: WhoBody, request: Request) -> Outcome:

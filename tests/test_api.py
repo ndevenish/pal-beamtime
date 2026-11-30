@@ -1105,6 +1105,67 @@ def test_clear_failed_jobs(app_client):
     assert len(client.get("/api/jobs?state=failed").json()) == 1
 
 
+def test_hold_and_release_a_job(app_client):
+    client, engine = app_client
+    client.post("/api/annotate", json={"runs": "1-2", "sample": "cld"})
+    client.post("/api/confirm", json={"runs": [1, 2]})
+    engine.scheduler.auto_create()
+    first, second = engine.db.jobs(stage="integrate")
+
+    # A running job can't be held
+    engine.db.update_job(first["id"], state="running")
+    r = client.post(f"/api/jobs/{first['id']}/hold", json={"who": "me"})
+    assert r.status_code == 409 and "running" in r.json()["detail"]
+    engine.db.update_job(first["id"], state="queued")
+
+    # Hold it: it won't be submitted while held
+    r = client.post(f"/api/jobs/{first['id']}/hold", json={"who": "me"})
+    assert r.status_code == 200
+    held = r.json()
+    assert held["state"] == "held" and held["held_by"] == "me"
+    assert held["held_at"] is not None
+    engine.scheduler.tick()
+    engine.scheduler.tick()
+    (still,) = engine.db.jobs(stage="integrate", target=first["target"])
+    assert still["state"] == "held"
+    # It stays in the active list, as held, while the other run goes ahead
+    active = {j["id"]: j["state"] for j in client.get("/api/jobs").json()}
+    assert active[first["id"]] == "held"
+    assert active[second["id"]] == "done"
+    assert [j["id"] for j in client.get("/api/jobs?state=active").json()] == [
+        first["id"]
+    ]
+
+    # Release it: it goes back to the queue and runs
+    r = client.post(f"/api/jobs/{first['id']}/unhold", json={"who": "me"})
+    assert r.status_code == 200 and r.json()["state"] == "queued"
+    for _ in range(3):
+        engine.scheduler.tick()
+    assert engine.db.job(first["id"])["state"] == "done"
+
+    # A terminal job can't be held or released; neither can a missing one
+    assert client.post(f"/api/jobs/{first['id']}/hold", json={}).status_code == 409
+    assert client.post(f"/api/jobs/{first['id']}/unhold", json={}).status_code == 409
+    assert client.post("/api/jobs/9999/hold", json={}).status_code == 404
+
+    # Bulk: holds the queued one, skips the running one, releases the held one
+    engine.db.update_job(second["id"], state="running")
+    r = client.post(
+        "/api/jobs/hold", json={"ids": [first["id"], second["id"]], "who": "me"}
+    )
+    assert r.json() == {"changed": 0}  # done and running: nothing to hold
+    engine.db.update_job(second["id"], state="queued")
+    assert client.post(
+        "/api/jobs/hold", json={"ids": [second["id"]], "who": "me"}
+    ).json() == {"changed": 1}
+    assert client.post(
+        "/api/jobs/hold",
+        json={"ids": [first["id"], second["id"]], "held": False, "who": "me"},
+    ).json() == {"changed": 1}
+    assert engine.db.job(second["id"])["state"] == "queued"
+    assert engine.db.job(second["id"])["held_by"] is None
+
+
 def test_promote_and_move_queued_jobs(app_client, monkeypatch):
     client, engine = app_client
     scheduler = engine.scheduler
