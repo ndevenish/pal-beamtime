@@ -879,13 +879,17 @@ export function XesSpectraCompact({ jobId, height }: { jobId: number; height: nu
               compact
             />
             {line.calibrations.length > 0 && (
-              <Box sx={{ display: "flex", gap: 1, overflowX: "auto", height: title, minWidth: 0 }}>
+              <Box sx={{ display: "flex", gap: 1, overflow: "hidden", height: title }}>
                 {line.calibrations.map((component, i) => (
                   <Typography
                     key={component.name}
                     variant="caption"
                     noWrap
-                    sx={{ flexShrink: 0, color: colors.series[i % colors.series.length] }}
+                    sx={{
+                      minWidth: 0,
+                      lineHeight: `${title}px`,
+                      color: colors.series[i % colors.series.length],
+                    }}
                   >
                     {component.name}
                   </Typography>
