@@ -8,7 +8,7 @@ import Popover from "@mui/material/Popover";
 import Typography from "@mui/material/Typography";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useLocation, useNavigate, useParams } from "react-router";
 import { call, client } from "../api/client";
 import { ErrorAlert, Link, Loaded, PageTitle } from "../components/common";
 import { useNotify } from "../components/notify";
@@ -123,6 +123,7 @@ function getDeletePreview(name: string, baseHash: string) {
 function EditRule({ name }: { name: string }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const navigate = useNavigate();
+  const { search } = useLocation();
   const page = useQuery({
     queryKey: ["config", "datasets"],
     queryFn: () => call(client.GET("/api/config/datasets")),
@@ -156,7 +157,7 @@ function EditRule({ name }: { name: string }) {
                   initial={valuesOf(row)}
                   onSaved={(saved) => {
                     setAnchor(null);
-                    if (saved !== name) navigate(datasetPath(saved), { replace: true });
+                    if (saved !== name) navigate(datasetPath(saved) + search, { replace: true });
                   }}
                 />
               ) : (
@@ -191,6 +192,7 @@ function Note({ name, note }: { name: string; note: string }) {
 export default function DatasetDetail() {
   const name = useParams().name ?? "";
   const navigate = useNavigate();
+  const listPath = "/datasets" + useLocation().search;
   const datasets = useQuery({
     queryKey: ["datasets"],
     queryFn: () => call(client.GET("/api/datasets")),
@@ -208,7 +210,7 @@ export default function DatasetDetail() {
           <>
             <Box sx={{ display: "flex", gap: 2, alignItems: "flex-start" }}>
               <Box sx={{ flexGrow: 1 }}>
-                <PageTitle sub={<Link to="/datasets">All datasets</Link>}>{name}</PageTitle>
+                <PageTitle sub={<Link to={listPath}>All datasets</Link>}>{name}</PageTitle>
               </Box>
               {d && (
                 <Box
@@ -218,7 +220,7 @@ export default function DatasetDetail() {
                   <DeleteDataset
                     name={d.name}
                     baseHash={config.data?.base_hash ?? ""}
-                    onDeleted={() => navigate("/datasets", { replace: true })}
+                    onDeleted={() => navigate(listPath, { replace: true })}
                   />
                 </Box>
               )}
@@ -234,7 +236,7 @@ export default function DatasetDetail() {
             ) : (
               <Typography>
                 There is no dataset called {name} (it may have been renamed or removed).{" "}
-                <Link to="/datasets">Back to Datasets</Link>
+                <Link to={listPath}>Back to Datasets</Link>
               </Typography>
             )}
           </>

@@ -19,6 +19,7 @@ import Typography from "@mui/material/Typography";
 import { blue } from "@mui/material/colors";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
+import { useLocation, useSearchParams } from "react-router";
 import { call, client, type Schemas } from "../api/client";
 import { useSampleDisplays, type SampleLabel } from "../api/samples";
 import {
@@ -424,6 +425,7 @@ function DatasetTile({
   sampleLabel: SampleLabel;
   showPreviews?: boolean;
 }) {
+  const { search } = useLocation();
   const primary = d.rule.primary === true;
   const samples = d.samples.map((key) => sampleLabel(key)).join(", ");
   const kind = datasetKind(d);
@@ -485,7 +487,7 @@ function DatasetTile({
           </Tooltip>
           <Typography variant="h2" sx={{ m: 0, overflowWrap: "anywhere" }}>
             <Link
-              to={datasetPath(d.name)}
+              to={datasetPath(d.name) + search}
               sx={{
                 color: "inherit",
                 textDecoration: "none",
@@ -562,9 +564,17 @@ export default function Datasets() {
   });
   const reduce = useReduceNow();
   const { sampleLabel } = useSampleDisplays();
-  const [sort, setSort] = useState<Sort>(storedSort);
-  const [search, setSearch] = useState("");
-  const [primaryOnly, setPrimaryOnly] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const requestedSort = params.get("sort") as Sort | null;
+  const sort = requestedSort && SORTS.includes(requestedSort) ? requestedSort : storedSort();
+  const search = params.get("q") ?? "";
+  const primaryOnly = params.get("primary") === "1";
+  const setViewParam = (key: string, value: string) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next, { replace: true });
+  };
   const who = useWho().who.trim();
   const [profile, setProfile] = useState(() => ({ who, favorites: storedFavorites(who) }));
   if (profile.who !== who) setProfile({ who, favorites: storedFavorites(who) });
@@ -578,7 +588,7 @@ export default function Datasets() {
   };
   const changeSort = (value: Sort | null) => {
     if (!value) return;
-    setSort(value);
+    setViewParam("sort", value);
     try {
       localStorage.setItem(SORT_KEY, value);
     } catch {
@@ -613,7 +623,7 @@ export default function Datasets() {
                 <Checkbox
                   size="small"
                   checked={primaryOnly}
-                  onChange={(e) => setPrimaryOnly(e.target.checked)}
+                  onChange={(e) => setViewParam("primary", e.target.checked ? "1" : "")}
                 />
               }
             />
@@ -624,7 +634,7 @@ export default function Datasets() {
             label="Search datasets"
             placeholder="Name, tags, comment or notes"
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => setViewParam("q", event.target.value)}
             sx={{ width: 1, maxWidth: 440 }}
           />
         </Box>
