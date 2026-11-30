@@ -1,6 +1,8 @@
 import CancelIcon from "@mui/icons-material/CancelOutlined";
 import ArchiveIcon from "@mui/icons-material/ArchiveOutlined";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
+import PauseIcon from "@mui/icons-material/Pause";
+import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import ReplayIcon from "@mui/icons-material/Replay";
 import UnarchiveIcon from "@mui/icons-material/UnarchiveOutlined";
 import Alert from "@mui/material/Alert";
@@ -163,6 +165,8 @@ export default function Jobs() {
     },
   });
   const held = (jobs.data ?? []).filter((j) => j.state === "held");
+  const condorHeld = held.filter((j) => j.held_by === null);
+  const personHeld = held.filter((j) => j.held_by !== null);
   // Failed jobs can be ticked and retried together, and active ones
   // cancelled together (shift-click ticks a range). Only the ticked jobs
   // still shown count, so a job that has gone from the list isn't acted on.
@@ -171,6 +175,9 @@ export default function Jobs() {
   const active = (jobs.data ?? []).filter((j) => ACTIVE_JOB_STATES.includes(j.state));
   const selectable = state === "failed" ? failed : state === "active" ? active : [];
   const ticked = selectable.filter((j) => selected.has(j.id)).map((j) => j.id);
+  const tickedJobs = selectable.filter((j) => selected.has(j.id));
+  const holdable = tickedJobs.filter((j) => !j.held_by && j.state !== "running");
+  const releasable = tickedJobs.filter((j) => j.held_by !== null);
   const setMany = (ids: number[], on: boolean) => {
     const next = new Set(selected);
     for (const id of ids) {
@@ -201,6 +208,47 @@ export default function Jobs() {
       setSelected(new Set());
       setConfirmCancel(false);
       notify(`Cancelled ${plural(r.changed, "job")}`);
+      queryClient.invalidateQueries();
+    },
+  });
+  const holdOne = useMutation({
+    mutationFn: (id: number) =>
+      call(
+        client.POST("/api/jobs/{job_id}/hold", { params: { path: { job_id: id } }, body: { who } }),
+      ),
+    onSuccess: () => {
+      notify("Job held");
+      queryClient.invalidateQueries();
+    },
+  });
+  const releaseOne = useMutation({
+    mutationFn: (id: number) =>
+      call(
+        client.POST("/api/jobs/{job_id}/unhold", {
+          params: { path: { job_id: id } },
+          body: { who },
+        }),
+      ),
+    onSuccess: () => {
+      notify("Job released");
+      queryClient.invalidateQueries();
+    },
+  });
+  const holdMany = useMutation({
+    mutationFn: (ids: number[]) =>
+      call(client.POST("/api/jobs/hold", { body: { ids, held: true, who } })),
+    onSuccess: (r) => {
+      setSelected(new Set());
+      notify(`Held ${plural(r.changed, "job")}`);
+      queryClient.invalidateQueries();
+    },
+  });
+  const releaseMany = useMutation({
+    mutationFn: (ids: number[]) =>
+      call(client.POST("/api/jobs/hold", { body: { ids, held: false, who } })),
+    onSuccess: (r) => {
+      setSelected(new Set());
+      notify(`Released ${plural(r.changed, "job")}`);
       queryClient.invalidateQueries();
     },
   });
@@ -236,6 +284,7 @@ export default function Jobs() {
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
           <JobStateChip job={row} />
           {row.state === "queued" && row.promoted_at !== null && <Muted>Promoted</Muted>}
+          {row.held_by !== null && <Muted>Held by {row.held_by}</Muted>}
         </Box>
       ),
     },
@@ -311,6 +360,36 @@ export default function Jobs() {
             <Tooltip title="Cancel">
               <IconButton size="small" aria-label="Cancel" onClick={() => cancel.mutate(row.id)}>
                 <CancelIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          )}
+          {!row.held_by && row.state !== "running" && ACTIVE_JOB_STATES.includes(row.state) && (
+            <Tooltip
+              title={
+                row.state === "held"
+                  ? "Hold: remove from condor; it stays held until released"
+                  : "Hold: won't run until released"
+              }
+            >
+              <IconButton
+                size="small"
+                aria-label="Hold"
+                disabled={holdOne.isPending}
+                onClick={() => holdOne.mutate(row.id)}
+              >
+                <PauseIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          )}
+          {row.held_by !== null && (
+            <Tooltip title={`Release the hold by ${row.held_by}: back in the queue`}>
+              <IconButton
+                size="small"
+                aria-label="Release"
+                disabled={releaseOne.isPending}
+                onClick={() => releaseOne.mutate(row.id)}
+              >
+                <PlayArrowIcon fontSize="small" />
               </IconButton>
             </Tooltip>
           )}
@@ -423,6 +502,26 @@ export default function Jobs() {
             Cancel {ticked.length ? `${ticked.length} selected` : "selected"}
           </Button>
         )}
+        {selection && state === "active" && holdable.length > 0 && (
+          <Button
+            variant="outlined"
+            startIcon={<PauseIcon />}
+            disabled={holdMany.isPending}
+            onClick={() => holdMany.mutate(holdable.map((j) => j.id))}
+          >
+            Hold {holdable.length} selected
+          </Button>
+        )}
+        {selection && state === "active" && releasable.length > 0 && (
+          <Button
+            variant="outlined"
+            startIcon={<PlayArrowIcon />}
+            disabled={releaseMany.isPending}
+            onClick={() => releaseMany.mutate(releasable.map((j) => j.id))}
+          >
+            Release {releasable.length} selected
+          </Button>
+        )}
         {selection && state === "failed" && (
           <Button
             variant="contained"
@@ -444,7 +543,7 @@ export default function Jobs() {
           </Button>
         )}
       </Box>
-      {held.length > 0 && (
+      {condorHeld.length > 0 && (
         <Alert
           severity="warning"
           sx={{ mb: 2 }}
@@ -453,14 +552,33 @@ export default function Jobs() {
               color="inherit"
               size="small"
               disabled={retry.isPending}
-              onClick={() => retry.mutate(held.map((j) => j.id))}
+              onClick={() => retry.mutate(condorHeld.map((j) => j.id))}
             >
-              Retry all {held.length}
+              Retry all {condorHeld.length}
             </Button>
           }
         >
-          {plural(held.length, "job")} held by condor. Retrying removes them and queues them again;
-          set <code>backend.condor.avoid_hosts</code> first if a node is to blame.
+          {plural(condorHeld.length, "job")} held by condor. Retrying removes them and queues them
+          again; set <code>backend.condor.avoid_hosts</code> first if a node is to blame.
+        </Alert>
+      )}
+      {personHeld.length > 0 && (
+        <Alert
+          severity="info"
+          sx={{ mb: 2 }}
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              disabled={releaseMany.isPending}
+              onClick={() => releaseMany.mutate(personHeld.map((j) => j.id))}
+            >
+              Release all {personHeld.length}
+            </Button>
+          }
+        >
+          {plural(personHeld.length, "job")} held by a person. They won't run until released or
+          retried.
         </Alert>
       )}
       <Dialog open={confirmCancel} onClose={() => setConfirmCancel(false)}>
@@ -500,7 +618,17 @@ export default function Jobs() {
         ))}
       </Menu>
       <ErrorAlert error={changeQueue.error} />
-      <ErrorAlert error={cancel.error ?? retry.error ?? cancelMany.error} />
+      <ErrorAlert
+        error={
+          cancel.error ??
+          retry.error ??
+          cancelMany.error ??
+          holdOne.error ??
+          releaseOne.error ??
+          holdMany.error ??
+          releaseMany.error
+        }
+      />
       <ErrorAlert error={jobs.error} title="Not refreshed:" />
       <DataTable
         rows={jobs.data ?? []}
