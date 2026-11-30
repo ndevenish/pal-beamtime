@@ -2,17 +2,21 @@ import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
-import Chip from "@mui/material/Chip";
 import Collapse from "@mui/material/Collapse";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import MenuItem from "@mui/material/MenuItem";
 import Paper from "@mui/material/Paper";
 import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
+import Table from "@mui/material/Table";
+import TableBody from "@mui/material/TableBody";
+import TableCell from "@mui/material/TableCell";
+import TableHead from "@mui/material/TableHead";
+import TableRow from "@mui/material/TableRow";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { call, client, type Schemas } from "../../api/client";
 import {
   DatasetLinks,
@@ -21,6 +25,7 @@ import {
   Mono,
   Muted,
   PageTitle,
+  SectionTitle,
   StateChip,
 } from "../../components/common";
 import { CheckButton, useConfigEdit } from "../../components/configEdit";
@@ -29,7 +34,6 @@ import { NoteEditor } from "../../components/NoteEditor";
 
 type Stage = Schemas["StageApproachesOut"];
 type Item = Schemas["ApproachRow"];
-type Page = Schemas["ApproachesPage"];
 
 const PLACEHOLDERS: Record<string, string> = {
   integrate: "extra_args: [min_spot_size=3]",
@@ -37,28 +41,43 @@ const PLACEHOLDERS: Record<string, string> = {
   downstream: "extra_args: [--free-r-flags, free.mtz]",
 };
 
-/** The special tab key that shows the "new approach" form. */
-const NEW_TAB = "__new__";
-
-function MakeCurrent({ stage, baseHash, name }: { stage: Stage; baseHash: string; name: string }) {
+function CurrentForm({ stage, baseHash }: { stage: Stage; baseHash: string }) {
+  const [name, setName] = useState(stage.current);
   const edit = useConfigEdit();
   return (
     <>
-      <Button
-        variant="contained"
-        disabled={edit.checking}
-        onClick={() =>
+      <Box
+        component="form"
+        onSubmit={(e) => {
+          e.preventDefault();
           edit.check(() =>
             call(
               client.POST("/api/config/approaches/current/preview", {
                 body: { base_hash: baseHash, stage: stage.stage, name },
               }),
             ),
-          )
-        }
+          );
+        }}
+        sx={{ display: "flex", gap: 1, alignItems: "center", mb: 1.5 }}
       >
-        Set as current
-      </Button>
+        <TextField
+          select
+          label="Current approach"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          sx={{ minWidth: 220 }}
+        >
+          {stage.items
+            .filter((it) => !it.retired || it.name === stage.current)
+            .map((it) => (
+              <MenuItem key={it.name} value={it.name} disabled={it.retired}>
+                {it.name}
+                {it.retired ? " (retired)" : ""}
+              </MenuItem>
+            ))}
+        </TextField>
+        <CheckButton checking={edit.checking} disabled={name === stage.current} />
+      </Box>
       <ErrorAlert error={edit.error} />
       {edit.dialog}
     </>
@@ -343,7 +362,7 @@ function RetirementAction({
   );
 }
 
-function ApproachPanel({ stage, item, baseHash }: { stage: Stage; item: Item; baseHash: string }) {
+function ApproachRows({ stage, item, baseHash }: { stage: Stage; item: Item; baseHash: string }) {
   const [open, setOpen] = useState(false);
   const origin =
     item.builtin && !item.in_file
@@ -351,78 +370,62 @@ function ApproachPanel({ stage, item, baseHash }: { stage: Stage; item: Item; ba
       : item.extends
         ? `extends ${item.extends}`
         : "own script";
-  const isCurrent = item.name === stage.current;
   return (
-    <>
-      <Box
-        sx={{
-          display: "flex",
-          gap: 1,
-          alignItems: "center",
-          flexWrap: "wrap",
-          rowGap: 0.5,
-          mb: 0.5,
-        }}
-      >
-        <Typography variant="h2" sx={{ my: 0 }}>
-          {item.name}
-        </Typography>
-        <Chip size="small" variant="outlined" label={stage.stage} />
-        {isCurrent && <StateChip state="current" />}
-        {item.retired && <StateChip state="retired" label="Retired" />}
-      </Box>
-
-      {item.in_file ? (
-        <Box sx={{ maxWidth: 560, mb: 1 }}>
-          <NoteEditor
-            dense
-            note={item.note ?? ""}
-            save={(note, who) =>
-              call(
-                client.POST("/api/config/approaches/note", {
-                  body: { stage: stage.stage, name: item.name, note, who },
-                }),
-              )
-            }
-            helperText="What this approach is for; saved straight away, changes no results"
-          />
-        </Box>
-      ) : (
-        item.note && (
-          <Typography variant="body2" sx={{ fontStyle: "italic", mb: 1, whiteSpace: "pre-line" }}>
-            {item.note}
-          </Typography>
-        )
-      )}
-
-      <Box sx={{ display: "flex", gap: 4, flexWrap: "wrap", rowGap: 1 }}>
-        <Box sx={{ minWidth: 280 }}>
+    <Fragment>
+      <TableRow>
+        <TableCell>
+          <b>{item.name}</b> {item.name === stage.current && <StateChip state="current" />}
+          {item.retired && <StateChip state="retired" label="Retired" />}
           <Typography variant="body2" color="text.secondary">
             {origin} · {item.fingerprint}
           </Typography>
+          <Box sx={{ mt: 0.5, maxWidth: 420 }}>
+            {item.in_file ? (
+              <NoteEditor
+                dense
+                note={item.note ?? ""}
+                save={(note, who) =>
+                  call(
+                    client.POST("/api/config/approaches/note", {
+                      body: { stage: stage.stage, name: item.name, note, who },
+                    }),
+                  )
+                }
+                helperText="What this approach is for; saved straight away, changes no results"
+              />
+            ) : (
+              item.note && (
+                <Typography variant="body2" sx={{ fontStyle: "italic", whiteSpace: "pre-line" }}>
+                  {item.note}
+                </Typography>
+              )
+            )}
+          </Box>
+        </TableCell>
+        <TableCell sx={{ maxWidth: 560 }}>
           {item.series_repeat != null && (
             <div>
               series_repeat {item.series_repeat}
               {item.group_labels && ` (${item.group_labels.join(", ")})`}
             </div>
           )}
-          {item.requires_pdb && <Muted>needs a reference PDB</Muted>}
-          <Box sx={{ mt: 1, maxWidth: 560 }}>
-            {item.params_yaml ? <Mono>{item.params_yaml}</Mono> : <Muted>no params</Muted>}
-            {item.script && (
-              <details>
-                <summary>
-                  <Muted>script</Muted>
-                </summary>
-                <Mono>{item.script}</Mono>
-              </details>
-            )}
-          </Box>
-        </Box>
-        <Box sx={{ minWidth: 240 }}>
-          <div>
-            <b>{item.usage.jobs}</b> jobs
-          </div>
+          {item.requires_pdb && (
+            <div>
+              <Muted>needs a reference PDB</Muted>
+            </div>
+          )}
+          {item.params_yaml ? <Mono>{item.params_yaml}</Mono> : <Muted>no params</Muted>}
+          {item.script && (
+            <details>
+              <summary>
+                <Muted>script</Muted>
+              </summary>
+              <Mono>{item.script}</Mono>
+            </details>
+          )}
+        </TableCell>
+        <TableCell>
+          {item.usage.jobs} jobs
           {item.usage.extends.length > 0 && (
             <Typography variant="body2" color="text.secondary">
               Extended by {item.usage.extends.join(", ")}
@@ -436,64 +439,76 @@ function ApproachPanel({ stage, item, baseHash }: { stage: Stage; item: Item; ba
               <MoveDatasets stage={stage} item={item} baseHash={baseHash} />
             </>
           )}
-        </Box>
-      </Box>
-
-      <Box sx={{ mt: 2, display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center" }}>
-        {!isCurrent && !item.retired && (
-          <MakeCurrent stage={stage} baseHash={baseHash} name={item.name} />
-        )}
-        <RetirementAction stage={stage} item={item} baseHash={baseHash} />
-        {item.in_file && <Button onClick={() => setOpen(!open)}>{open ? "Close" : "Edit"}</Button>}
-      </Box>
-
+        </TableCell>
+        <TableCell>
+          <RetirementAction stage={stage} item={item} baseHash={baseHash} />
+          {item.in_file && (
+            <Button onClick={() => setOpen(!open)}>{open ? "Close" : "Edit"}</Button>
+          )}
+        </TableCell>
+      </TableRow>
       {item.in_file && (
-        <Collapse in={open} unmountOnExit>
-          <Paper variant="outlined" sx={{ p: 2, mt: 2 }}>
-            <ApproachForm
-              stage={stage}
-              baseHash={baseHash}
-              item={item}
-              onSaved={() => setOpen(false)}
-            />
-            {!item.builtin && (
-              <DeleteApproach stage={stage.stage} name={item.name} baseHash={baseHash} />
-            )}
-          </Paper>
-        </Collapse>
+        <TableRow>
+          <TableCell colSpan={4} sx={{ py: 0, borderBottom: open ? undefined : "none" }}>
+            <Collapse in={open} unmountOnExit>
+              <Box sx={{ py: 2 }}>
+                <ApproachForm
+                  stage={stage}
+                  baseHash={baseHash}
+                  item={item}
+                  onSaved={() => setOpen(false)}
+                />
+                {!item.builtin && (
+                  <DeleteApproach stage={stage.stage} name={item.name} baseHash={baseHash} />
+                )}
+              </Box>
+            </Collapse>
+          </TableCell>
+        </TableRow>
       )}
+    </Fragment>
+  );
+}
+
+function StageSection({ stage, baseHash }: { stage: Stage; baseHash: string }) {
+  const [adding, setAdding] = useState(false);
+  return (
+    <>
+      <SectionTitle>{stage.stage[0].toUpperCase() + stage.stage.slice(1)}</SectionTitle>
+      <CurrentForm key={baseHash} stage={stage} baseHash={baseHash} />
+      <Table>
+        <TableHead>
+          <TableRow>
+            <TableCell>Name</TableCell>
+            <TableCell>Settings</TableCell>
+            <TableCell>Results</TableCell>
+            <TableCell />
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {stage.items.map((item) => (
+            <ApproachRows key={item.name} stage={stage} item={item} baseHash={baseHash} />
+          ))}
+        </TableBody>
+      </Table>
+      <Button sx={{ mt: 1 }} onClick={() => setAdding(!adding)}>
+        {adding ? "Close" : `New ${stage.stage} approach…`}
+      </Button>
+      <Collapse in={adding} unmountOnExit>
+        <Paper variant="outlined" sx={{ p: 2, mt: 1 }}>
+          <ApproachForm stage={stage} baseHash={baseHash} onSaved={() => setAdding(false)} />
+        </Paper>
+      </Collapse>
     </>
   );
 }
 
-function NewApproachPanel({ p, baseHash }: { p: Page; baseHash: string }) {
-  const [stageName, setStageName] = useState(p.stages[0].stage);
-  const stage = p.stages.find((s) => s.stage === stageName) ?? p.stages[0];
-  return (
-    <>
-      <Typography variant="h2" sx={{ my: 1 }}>
-        New approach
-      </Typography>
-      <Box sx={{ display: "flex", gap: 1, alignItems: "center", mb: 2 }}>
-        <TextField
-          select
-          label="Stage"
-          value={stageName}
-          onChange={(e) => setStageName(e.target.value)}
-          sx={{ minWidth: 220 }}
-        >
-          {p.stages.map((s) => (
-            <MenuItem key={s.stage} value={s.stage}>
-              {s.stage[0].toUpperCase() + s.stage.slice(1)}
-            </MenuItem>
-          ))}
-        </TextField>
-      </Box>
-      <Paper variant="outlined" sx={{ p: 2 }}>
-        <ApproachForm key={stageName} stage={stage} baseHash={baseHash} />
-      </Paper>
-    </>
-  );
+/** A readable label for a stage, for the tab: "xes_reduce" → "Xes Reduce". */
+function stageLabel(stage: string) {
+  return stage
+    .split("_")
+    .map((word) => word[0].toUpperCase() + word.slice(1))
+    .join(" ");
 }
 
 export default function Approaches() {
@@ -501,7 +516,7 @@ export default function Approaches() {
     queryKey: ["config", "approaches"],
     queryFn: () => call(client.GET("/api/config/approaches")),
   });
-  const [sel, setSel] = useState("");
+  const [sel, setSel] = useState(0);
   return (
     <>
       <PageTitle sub="An approach is a named recipe for one stage. Changing an approach, or which one is current, makes the results it affects stale: you'll see how many before saving. To try a variation, make a new approach that extends an existing one with different parameters, rather than editing one that already has results.">
@@ -509,12 +524,7 @@ export default function Approaches() {
       </PageTitle>
       <Loaded query={page}>
         {(p) => {
-          const flat = p.stages.flatMap((stage) =>
-            stage.items.map((item) => ({ stage, item, key: stage.stage + ":" + item.name })),
-          );
-          const keys = [...flat.map((f) => f.key), NEW_TAB];
-          const active = sel && keys.includes(sel) ? sel : (flat[0]?.key ?? NEW_TAB);
-          const found = flat.find((f) => f.key === active);
+          const active = Math.min(sel, p.stages.length - 1);
           return (
             <>
               <Tabs
@@ -524,29 +534,11 @@ export default function Approaches() {
                 allowScrollButtonsMobile
                 sx={{ borderBottom: 1, borderColor: "divider", mb: 2 }}
               >
-                {flat.map((f) => (
-                  <Tab
-                    key={f.key}
-                    value={f.key}
-                    label={
-                      <span>
-                        {f.item.name === f.stage.current && (
-                          <Box component="span" aria-label="current" sx={{ color: "success.main" }}>
-                            {"● "}
-                          </Box>
-                        )}
-                        {f.stage.stage}: {f.item.name}
-                      </span>
-                    }
-                  />
+                {p.stages.map((s, i) => (
+                  <Tab key={s.stage} value={i} label={stageLabel(s.stage)} />
                 ))}
-                <Tab key={NEW_TAB} value={NEW_TAB} label="New approach" />
               </Tabs>
-              {found ? (
-                <ApproachPanel stage={found.stage} item={found.item} baseHash={p.base_hash} />
-              ) : (
-                <NewApproachPanel p={p} baseHash={p.base_hash} />
-              )}
+              <StageSection stage={p.stages[active]} baseHash={p.base_hash} />
             </>
           );
         }}
