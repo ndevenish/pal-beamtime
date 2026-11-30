@@ -11,7 +11,7 @@ import type { MolviewMessage } from "../molview/main";
 import { JobIdLink } from "./common";
 
 /** The preview's side, in CSS pixels. */
-const SIZE = 200;
+export const DIMPLE_PREVIEW_SIZE = 200;
 // A snapshot that hasn't arrived by then failed (GemmiMol reports load
 // errors only in its own HUD)
 const SNAPSHOT_TIMEOUT_MS = 120_000;
@@ -51,8 +51,8 @@ function snapshot(job: number): Promise<string> {
         position: "fixed",
         left: "0",
         top: "0",
-        width: `${SIZE}px`,
-        height: `${SIZE}px`,
+        width: `${DIMPLE_PREVIEW_SIZE}px`,
+        height: `${DIMPLE_PREVIEW_SIZE}px`,
         border: "0",
         opacity: "0",
         pointerEvents: "none",
@@ -86,8 +86,8 @@ export function DimplePreview({ jobId, title }: { jobId: number; title: string }
         onClick={(e) => setAnchor(e.currentTarget)}
         title={`${title}: open the structure viewer`}
         sx={{
-          width: SIZE,
-          height: SIZE,
+          width: DIMPLE_PREVIEW_SIZE,
+          height: DIMPLE_PREVIEW_SIZE,
           flexShrink: 0,
           bgcolor: "#000",
           color: "#ccc",

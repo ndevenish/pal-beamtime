@@ -1,4 +1,6 @@
 import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
+import StarIcon from "@mui/icons-material/Star";
+import StarBorderIcon from "@mui/icons-material/StarBorder";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import ButtonBase from "@mui/material/ButtonBase";
@@ -31,7 +33,7 @@ import {
   ReduceChip,
   type Dataset,
 } from "../components/datasetParts";
-import { DimplePreview } from "../components/DimplePreview";
+import { DIMPLE_PREVIEW_SIZE as PREVIEW, DimplePreview } from "../components/DimplePreview";
 import { useQueue } from "../components/useQueue";
 import { XesSpectraCompact } from "../components/XesSpectra";
 import { fixed } from "../format";
@@ -40,13 +42,12 @@ import { datasetKind, datasetPath, dimpleProduct, lastActivity, useReduceNow } f
 type Product = Schemas["ProductRow"];
 type Stage = "reduce" | "xes_reduce";
 
-/** The dimple snapshot's side (DimplePreview), which sets the cards' height. */
-const PREVIEW = 200;
 // Card padding, above and below
 const PAD = 16;
 // Things in a card that are clickable themselves sit above the link that
 // covers the rest of it
 const above = { position: "relative", zIndex: 1 } as const;
+const FAVORITES_KEY = "pal.datasets.favorites";
 const SORT_KEY = "pal.datasets.sort";
 const SORTS = ["config", "activity", "images"] as const;
 type Sort = (typeof SORTS)[number];
@@ -58,6 +59,53 @@ function storedSort(): Sort {
   } catch {
     return "config";
   }
+}
+
+function storedFavorites(): Set<string> {
+  try {
+    const names: unknown = JSON.parse(localStorage.getItem(FAVORITES_KEY) ?? "[]");
+    if (Array.isArray(names)) {
+      return new Set(names.filter((name): name is string => typeof name === "string"));
+    }
+  } catch {
+    // The star still works when browser storage is unavailable.
+  }
+  return new Set();
+}
+
+function FavoriteCards({ datasets }: { datasets: Dataset[] }) {
+  return (
+    <Box component="section" aria-labelledby="dataset-favorites-heading" sx={{ mb: 3 }}>
+      <Typography id="dataset-favorites-heading" variant="h2" sx={{ mb: 1 }}>
+        Favorites
+      </Typography>
+      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2 }}>
+        {datasets.map((d) => (
+          <Link
+            key={d.name}
+            to={datasetPath(d.name)}
+            underline="none"
+            color="inherit"
+            sx={{
+              width: PREVIEW * 1.5,
+              maxWidth: "100%",
+              display: "flex",
+              borderRadius: 1,
+              "&:hover > .MuiPaper-root, &:focus-visible > .MuiPaper-root": {
+                bgcolor: "action.hover",
+              },
+            }}
+          >
+            <Paper variant="outlined" sx={{ p: 2, width: "100%", overflowWrap: "anywhere" }}>
+              <Typography variant="body1" sx={{ fontWeight: 600 }}>
+                {d.name}
+              </Typography>
+            </Paper>
+          </Link>
+        ))}
+      </Box>
+    </Box>
+  );
 }
 
 /** One product's headline numbers; clicking shows its Table 1. */
@@ -405,7 +453,17 @@ function Actions({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => void
 
 /** One dataset in the listing: a fixed-height card that opens the dataset's
  * page; its plots, snapshot, links and buttons work on their own. */
-function DatasetTile({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => void }) {
+function DatasetTile({
+  d,
+  favorite,
+  onToggleFavorite,
+  onReduce,
+}: {
+  d: Dataset;
+  favorite: boolean;
+  onToggleFavorite: () => void;
+  onReduce: (stage: Stage) => void;
+}) {
   const runs = d.members.length;
   // Beside the name: the member runs' samples and how many runs
   const summary = [...d.samples, `${runs} run${runs === 1 ? "" : "s"}`].join(", ");
@@ -427,23 +485,38 @@ function DatasetTile({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => 
       }}
     >
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0, minHeight: 0 }}>
-        <Typography variant="h2" sx={{ m: 0 }}>
-          <Link
-            to={datasetPath(d.name)}
-            sx={{
-              color: "inherit",
-              textDecoration: "none",
-              // The link covers the whole card
-              "&::after": { content: '""', position: "absolute", inset: 0 },
-            }}
-          >
-            {d.name}
-          </Link>{" "}
-          <Box component="span" sx={{ fontWeight: "normal" }}>
-            ({summary})
-          </Box>
-          {kind !== "both" && <Muted> · {kind === "xes" ? "XES only" : "diffraction only"}</Muted>}
-        </Typography>
+        <Box sx={{ display: "flex", alignItems: "flex-start", gap: 0.5 }}>
+          <Tooltip title={favorite ? "Remove from favorites" : "Add to favorites"}>
+            <IconButton
+              size="small"
+              aria-label={`Favorite ${d.name}`}
+              aria-pressed={favorite}
+              onClick={onToggleFavorite}
+              sx={{ ...above, flexShrink: 0, ...(favorite && { color: "warning.main" }) }}
+            >
+              {favorite ? <StarIcon fontSize="small" /> : <StarBorderIcon fontSize="small" />}
+            </IconButton>
+          </Tooltip>
+          <Typography variant="h2" sx={{ m: 0 }}>
+            <Link
+              to={datasetPath(d.name)}
+              sx={{
+                color: "inherit",
+                textDecoration: "none",
+                // The link covers the whole card
+                "&::after": { content: '""', position: "absolute", inset: 0 },
+              }}
+            >
+              {d.name}
+            </Link>{" "}
+            <Box component="span" sx={{ fontWeight: "normal" }}>
+              ({summary})
+            </Box>
+            {kind !== "both" && (
+              <Muted> · {kind === "xes" ? "XES only" : "diffraction only"}</Muted>
+            )}
+          </Typography>
+        </Box>
         <Pills d={d} />
         {kind === "both" && d.latest_done && all && (
           <ProductStats jobId={d.latest_done.id} p={all} dense />
@@ -497,6 +570,18 @@ export default function Datasets() {
   const reduce = useReduceNow();
   const [sort, setSort] = useState<Sort>(storedSort);
   const [search, setSearch] = useState("");
+  const [favorites, setFavorites] = useState(storedFavorites);
+  const toggleFavorite = (name: string) => {
+    const next = new Set(favorites);
+    if (next.has(name)) next.delete(name);
+    else next.add(name);
+    setFavorites(next);
+    try {
+      localStorage.setItem(FAVORITES_KEY, JSON.stringify([...next]));
+    } catch {
+      // Favorites still work for this page when browser storage is unavailable.
+    }
+  };
   const changeSort = (value: Sort | null) => {
     if (!value) return;
     setSort(value);
@@ -557,20 +642,29 @@ export default function Datasets() {
                   .some((value) => value.toLocaleLowerCase().includes(query)),
               )
             : shown;
-          return filtered.length ? (
-            filtered.map((d) => (
-              <DatasetTile
-                key={d.name}
-                d={d}
-                onReduce={(stage) => reduce.mutate({ name: d.name, stage })}
-              />
-            ))
-          ) : shown.length ? (
-            <Typography color="text.secondary">No datasets match “{search}”.</Typography>
-          ) : (
-            <Typography color="text.secondary">
-              No datasets defined yet: use Add, or <Link to="/config/datasets">the config</Link>.
-            </Typography>
+          const favoriteDatasets = shown.filter((d) => favorites.has(d.name));
+          return (
+            <>
+              {favoriteDatasets.length > 0 && <FavoriteCards datasets={favoriteDatasets} />}
+              {filtered.length ? (
+                filtered.map((d) => (
+                  <DatasetTile
+                    key={d.name}
+                    d={d}
+                    favorite={favorites.has(d.name)}
+                    onToggleFavorite={() => toggleFavorite(d.name)}
+                    onReduce={(stage) => reduce.mutate({ name: d.name, stage })}
+                  />
+                ))
+              ) : shown.length ? (
+                <Typography color="text.secondary">No datasets match “{search}”.</Typography>
+              ) : (
+                <Typography color="text.secondary">
+                  No datasets defined yet: use Add, or <Link to="/config/datasets">the config</Link>
+                  .
+                </Typography>
+              )}
+            </>
           );
         }}
       </Loaded>
