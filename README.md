@@ -209,6 +209,14 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   A dataset rule with `tags` matches runs with exactly that set of tags,
   in any order. Omit `tags` to match runs regardless of their tags.
 
+  **Space group override** and **Unit cell override** in the dataset editor
+  set `space_group` and `unit_cell` for diffraction. A changed indexing cell
+  needs new integration. A space-group change can reuse a run's result when
+  the indexing constraints agree and the requested group allows only
+  reflections the original group could integrate. The editor identifies the
+  runs that need reintegration. Other datasets can keep using their existing
+  integrations.
+
   ```yaml
   datasets:
     cld_a:    {sample: cld, tags: [A], approaches: {integrate: default-v1}}

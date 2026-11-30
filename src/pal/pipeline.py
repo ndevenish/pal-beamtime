@@ -23,6 +23,12 @@ from typing import Any
 from .approaches import XES_MIXED_REDUCE, XES_PROCESS
 from .binaries import program_version, version_number
 from .config import FROZEN, RUN_STAGES, Approach, Config, DatasetRule
+from .crystal import (
+    check_symmetry,
+    find_space_group,
+    reference_space_group,
+    symmetry_reintegration_reason,
+)
 from .db import Database
 from .geometry import DetectorGeometry, GeometryError, read_refined
 from .ranges import RangeMap
@@ -166,26 +172,54 @@ def run_target(run: int) -> str:
     return f"run:{run}"
 
 
+# A run's alternate integrate inputs, in the output HKL basis.
+type IntegrationCrystal = tuple[str, tuple[float, ...]]
+
+
 def stage_target(
-    config: Config, stage: str, run: int, approach: str | None = None
+    config: Config,
+    stage: str,
+    run: int,
+    approach: str | None = None,
+    crystal: IntegrationCrystal | None = None,
 ) -> str:
-    """The handle for processing a run with an approach in a per-run stage
-    (RUN_STAGES: integrate, xes): `run:N` for the stage's current approach,
-    else `run:N@APPROACH`. Jobs are all recorded against `run:N` (with their
-    approach); the handle is only how the stale list, reprocess and resubmit
-    name one of them."""
-    if approach is None or approach == config.approaches[stage].current:
-        return run_target(run)
-    return f"{run_target(run)}@{approach}"
+    """The handle for one per-run variant. Jobs are recorded against run:N."""
+    current = config.approaches[stage].current
+    approach = approach or current
+    if crystal is not None:
+        group, cell = crystal
+        return f"{run_target(run)}@{approach}@{group}@{','.join(map(str, cell))}"
+    return run_target(run) if approach == current else f"{run_target(run)}@{approach}"
 
 
-def split_stage_target(config: Config, stage: str, target: str) -> tuple[int, str]:
-    """(run, approach) from a per-run stage's handle (stage_target)."""
+def split_stage_target(
+    config: Config, stage: str, target: str
+) -> tuple[int, str, IntegrationCrystal | None]:
     kind, name = parse_target(target)
-    run, _, approach = name.partition("@")
+    run, _, variant = name.partition("@")
     if kind != "run":
         raise ValueError(f"Target {target!r} is not a run")
-    return int(run), approach or config.approaches[stage].current
+    approach, sep, symmetry = variant.partition("@")
+    crystal: IntegrationCrystal | None = None
+    if sep:
+        if stage != "integrate":
+            raise ValueError(f"Target {target!r} has a crystal outside integration")
+        group, _, cell = symmetry.partition("@")
+        crystal = group, tuple(map(float, cell.split(",")))
+    return int(run), approach or config.approaches[stage].current, crystal
+
+
+def job_crystal(job: dict) -> IntegrationCrystal | None:
+    crystal = (job.get("inputs") or {}).get("integration_crystal")
+    return (crystal[0], tuple(crystal[1])) if crystal else None
+
+
+def job_stage_target(config: Config, job: dict) -> str:
+    stage = job["stage"]
+    if stage not in RUN_STAGES:
+        return job["target"]
+    _, run = parse_target(job["target"])
+    return stage_target(config, stage, int(run), job["approach"], job_crystal(job))
 
 
 def dataset_approach(config: Config, rule: DatasetRule, stage: str) -> str:
@@ -319,7 +353,24 @@ def _software_context(config: Config) -> dict[str, Any]:
 
 
 def plan_integrate(
-    config: Config, db: Database, run: int, approach: str | None = None
+    config: Config,
+    db: Database,
+    run: int,
+    approach: str | None = None,
+    crystal: IntegrationCrystal | None = None,
+) -> Plan:
+    return _once(
+        ("integrate", id(config), id(db), run, approach, crystal),
+        lambda: _plan_integrate(config, db, run, approach, crystal),
+    )
+
+
+def _plan_integrate(
+    config: Config,
+    db: Database,
+    run: int,
+    approach: str | None,
+    crystal: IntegrationCrystal | None,
 ) -> Plan:
     """`approach`: the integrate approach to plan with, default the current
     one. The job target is `run:N` whichever it is."""
@@ -345,9 +396,12 @@ def plan_integrate(
 
     approach_name, approach_def = config.approach("integrate", approach)
     hitfind = config.visit.hitfind_path()
+    sample = sample_context(config, sample_key)
+    if crystal is not None:
+        sample.update(space_group=crystal[0], unit_cell=list(crystal[1]))
     context = {
         "run": run,
-        "sample": sample_context(config, sample_key),
+        "sample": sample,
         **data.context,
         "hitfind_dir": str(hitfind / str(run)) if hitfind else None,
         **_software_context(config),
@@ -361,7 +415,13 @@ def plan_integrate(
         **data.hash_inputs,
     }
     return Plan(
-        "integrate", run_target(run), approach_name, approach_def, context, hash_inputs
+        "integrate",
+        run_target(run),
+        approach_name,
+        approach_def,
+        context,
+        hash_inputs,
+        inputs={"integration_crystal": crystal} if crystal is not None else {},
     )
 
 
@@ -714,7 +774,12 @@ class DatasetStatus:
 
 
 def _not_current(
-    config: Config, db: Database, stage: str, run: int, approach: str
+    config: Config,
+    db: Database,
+    stage: str,
+    run: int,
+    approach: str,
+    crystal: IntegrationCrystal | None = None,
 ) -> tuple[str, str | None]:
     """Why a member run has no result of a per-run stage for its current
     inputs, and its handle if that is because its result is stale (which
@@ -729,7 +794,7 @@ def _not_current(
     )
     return (
         f"stale ({why}): waiting to be reprocessed from the Stale page",
-        stage_target(config, stage, run, approach),
+        stage_target(config, stage, run, approach, crystal),
     )
 
 
@@ -784,6 +849,135 @@ def xes_members(config: Config, db: Database, rule: DatasetRule) -> list[int]:
     return out
 
 
+def _crystal_reason(space_group: str, cell: list[float], source: dict) -> str | None:
+    symmetry = symmetry_reintegration_reason(
+        source.get("space_group") or "", space_group
+    )
+    if list(source.get("unit_cell") or []) != cell:
+        return (
+            f"the indexing unit cell changes and {symmetry}"
+            if symmetry
+            else "the indexing unit cell changes"
+        )
+    return symmetry
+
+
+def dataset_crystal_change(config: Config, key: str, rule: DatasetRule) -> str | None:
+    """The override compared with this sample's default integration."""
+    group, cell = rule.crystal(config.samples[key])
+    if problems := check_symmetry(group, cell):
+        raise Unresolvable(problems)
+    return _crystal_reason(group, cell, sample_context(config, key))
+
+
+def _job_sample(job: dict) -> dict:
+    return ((job.get("inputs") or {}).get("context") or {}).get("sample") or {}
+
+
+def dataset_integration(
+    config: Config, db: Database, row: dict, rule: DatasetRule
+) -> tuple[IntegrationCrystal | None, str | None]:
+    """The alternate inputs a dataset needs for a run, and why it needs them.
+
+    A current compatible integration can be shared. Check the producing
+    job's crystal parameters and its hash with today's non-crystal inputs.
+    """
+    key = row.get("sample")
+    if not rule.overrides_crystal or key not in config.samples:
+        return None, None
+    return _once(
+        ("dataset_integration", id(config), id(db), row["run"], id(rule)),
+        lambda: _dataset_integration(config, db, row["run"], key, rule),
+    )
+
+
+def _dataset_integration(
+    config: Config, db: Database, run: int, key: str, rule: DatasetRule
+) -> tuple[IntegrationCrystal | None, str | None]:
+    approach = dataset_approach(config, rule, "integrate")
+    group, cell = rule.crystal(config.samples[key])
+    reason = dataset_crystal_change(config, key, rule)
+    # Prefer the normal inputs when they are compatible and current. In
+    # particular, adding an override to one dataset doesn't stale another.
+    current = None
+    if reason is None:
+        try:
+            standard = plan_integrate(config, db, run, approach)
+            current = _job_for_hash(
+                db, "integrate", standard.target, standard.input_hash
+            )
+        except Unresolvable:
+            pass
+        if current and current["state"] == "done":
+            return None, None
+    earlier_reason = None
+    for job in reversed(_jobs(db, "integrate", run_target(run), states=("done",))):
+        if job["approach"] != approach:
+            continue
+        if incompatible := _crystal_reason(group, cell, _job_sample(job)):
+            earlier_reason = incompatible
+            continue
+        variant = job_crystal(job)
+        try:
+            plan = plan_integrate(config, db, run, approach, variant)
+        except Unresolvable:
+            continue
+        if job["input_hash"] == plan.input_hash:
+            return variant, None
+    return ((group, tuple(cell)), reason) if reason else (None, earlier_reason)
+
+
+def frozen_dataset_integration(
+    config: Config, db: Database, row: dict, rule: DatasetRule
+) -> tuple[dict | None, str | None]:
+    """Use the preferred frozen result, or a compatible older one for an override."""
+    run = row["run"]
+    approach = dataset_approach(config, rule, "integrate")
+    preferred = frozen_integrate(db, run, approach)
+    sample = config.samples.get(row.get("sample") or "")
+    if not (preferred and rule.overrides_crystal and sample):
+        return preferred, None
+    group, cell = rule.crystal(sample)
+    why = _crystal_reason(group, cell, _job_sample(preferred))
+    if not why:
+        return preferred, None
+    candidates = _jobs(db, "integrate", run_target(run), states=("done",))
+    for job in sorted(candidates, key=lambda job: job["approach"] != approach):
+        if _crystal_reason(group, cell, _job_sample(job)) is None:
+            return job, None
+    return None, why
+
+
+def integration_demands(
+    config: Config, db: Database, row: dict
+) -> dict[str, list[str]]:
+    """The integrate handles requested by the datasets that match a run."""
+    demands: dict[str, list[str]] = {}
+    for approach, names in run_demands(config, row, "integrate").items():
+        for name in names:
+            rule = config.datasets[name]
+            try:
+                crystal, _ = dataset_integration(config, db, row, rule)
+            except Unresolvable:
+                continue  # reported on the dataset and its editor
+            handle = stage_target(config, "integrate", row["run"], approach, crystal)
+            demands.setdefault(handle, []).append(name)
+    return demands
+
+
+def run_stage_targets(config: Config, db: Database, row: dict, stage: str) -> list[str]:
+    run = row["run"]
+    if stage == "integrate":
+        demands = integration_demands(config, db, row)
+        current = run_target(run)
+        return (
+            sorted(demands, key=lambda t: (t != current, t)) if demands else [current]
+        )
+    return [
+        stage_target(config, stage, run, a) for a in run_approaches(config, row, stage)
+    ]
+
+
 def dataset_status(config: Config, db: Database, name: str) -> DatasetStatus:
     return _once(
         ("dataset_status", id(config), id(db), name),
@@ -798,21 +992,32 @@ def _dataset_status(config: Config, db: Database, name: str) -> DatasetStatus:
     missing: dict[int, str] = {}
     jobs: dict[int, dict] = {}
     stale: list[str] = []
-    frozen = {r["run"] for r in _runs(db) if r.get("mark") == FROZEN}
+    rows = {r["run"]: r for r in _runs(db)}
     for run in members:
-        if run in frozen:
-            job = frozen_integrate(db, run, approach)
-            assert job is not None  # a member only if it has one
+        row = rows[run]
+        if row.get("mark") == FROZEN:
+            job, why = frozen_dataset_integration(config, db, row, rule)
+            if why:
+                missing[run] = (
+                    f"Frozen run needs reintegration because {why}. Unfreeze it to proceed."
+                )
+                continue
+            assert job is not None  # frozen members have a finished job
             jobs[run] = job
             continue
         try:
-            plan = plan_integrate(config, db, run, approach)
+            crystal, why = dataset_integration(config, db, row, rule)
+            plan = plan_integrate(config, db, run, approach, crystal)
         except Unresolvable as e:
             missing[run] = str(e)
             continue
         job = _job_for_hash(db, "integrate", plan.target, plan.input_hash)
         if job is None:
-            missing[run], handle = _not_current(config, db, "integrate", run, approach)
+            missing[run], handle = _not_current(
+                config, db, "integrate", run, approach, crystal
+            )
+            if why:
+                missing[run] = f"Reintegration required because {why}. {missing[run]}"
             if handle:
                 stale.append(handle)
         elif job["state"] != "done":
@@ -854,18 +1059,41 @@ def plan_reduce(config: Config, db: Database, name: str, partial: bool = False) 
         "reduce", dataset_approach(config, rule, "reduce")
     )
     jobs = [status.integrate_jobs[r] for r in members]
+    sample = sample_context(config, sample_key)
+    sample["space_group"], sample["unit_cell"] = rule.crystal(
+        config.samples[sample_key]
+    )
+    reference = config.samples[sample_key].pdb
+    override_context: dict[str, Any] = {}
+    if rule.space_group:
+        override_context["space_group_override"] = rule.space_group
+        if reference_path := reference:
+            identity = file_identity(reference_path)
+            group = _once(
+                ("reference_symmetry", repr(identity)),
+                lambda: reference_space_group(reference_path),
+            )
+            if find_space_group(
+                group or config.samples[sample_key].space_group
+            ) != find_space_group(rule.space_group):
+                # DIALS' intensity reference must have the same symmetry. Keep
+                # the sample PDB in the recorded context for downstream fitting.
+                reference = None
+                override_context["skip_symmetry_reference"] = True
     context = {
         "dataset": name,
         "members": members,
         "input_dirs": [j["workdir"] for j in jobs],
-        "sample": sample_context(config, sample_key),
+        "sample": sample,
+        **override_context,
         "series_repeat": approach.series_repeat,
         "groups": approach.groups(),
         **_software_context(config),
     }
     hash_inputs: dict[str, Any] = {
         "integrate": sorted([j["id"], j["input_hash"]] for j in jobs),
-        "reference": file_identity(config.samples[sample_key].pdb),
+        "reference": file_identity(reference),
+        **override_context,
     }
     return Plan(
         "reduce",
@@ -1331,9 +1559,16 @@ def plan_for_target(
     if stage == "characterise" and kind == "run":
         return plan_characterise(config, db, int(name), cells)
     if stage in RUN_STAGES and kind == "run":
-        run, named = split_stage_target(config, stage, target)
-        plan = plan_integrate if stage == "integrate" else plan_xes
-        return plan(config, db, run, approach or named)
+        run, named, crystal = split_stage_target(config, stage, target)
+        if stage == "integrate":
+            if crystal is not None:
+                row = _run(db, run)
+                if row is None or target not in integration_demands(config, db, row):
+                    raise Unresolvable(
+                        ["this integration is no longer needed by a dataset"]
+                    )
+            return plan_integrate(config, db, run, approach or named, crystal)
+        return plan_xes(config, db, run, approach or named)
     if stage == "reduce" and kind == "dataset":
         if name not in config.datasets:
             raise Unresolvable([f"unknown dataset {name!r}"])
@@ -1367,10 +1602,13 @@ def target_state(config: Config, db: Database, stage: str, target: str) -> Targe
     approach: judged by its own latest job, so one approach's result doesn't
     make another's look stale."""
     latest_job: dict | None
+    crystal = None
     if stage in RUN_STAGES:
-        run, approach = split_stage_target(config, stage, target)
+        run, approach, crystal = split_stage_target(config, stage, target)
         jobs = _jobs(db, stage, run_target(run))
-        own = [j for j in jobs if j["approach"] == approach]
+        own = [
+            j for j in jobs if j["approach"] == approach and job_crystal(j) == crystal
+        ]
         latest_job = (own or jobs)[0] if jobs else None
     else:
         latest = _jobs(db, stage, target, limit=1)
@@ -1395,6 +1633,12 @@ def target_state(config: Config, db: Database, stage: str, target: str) -> Targe
         or latest_job["approach"] != plan.approach_name
     ):
         why = f"approach changed ({latest_job['approach']} -> {plan.approach_name})"
+    elif stage == "integrate" and crystal is not None:
+        group, cell = crystal
+        why = (
+            _crystal_reason(group, list(cell), _job_sample(latest_job))
+            or "inputs changed"
+        )
     elif stage in ("xes", "xes_reduce") and (
         before := version_number(recorded_xes_version(latest_job))
         or XES_UNTRACKED_VERSION
@@ -1407,10 +1651,10 @@ def target_state(config: Config, db: Database, stage: str, target: str) -> Targe
 
 def all_targets(config: Config, db: Database) -> dict[str, list[str]]:
     integrate = [
-        stage_target(config, "integrate", r["run"], approach)
+        target
         for r in _runs(db)
         if r["confirmed_at"] is not None and not r["bad"]
-        for approach in run_approaches(config, r, "integrate")
+        for target in run_stage_targets(config, db, r, "integrate")
     ]
     reduce = [
         dataset_target(name)

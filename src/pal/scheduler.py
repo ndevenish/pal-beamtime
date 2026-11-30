@@ -62,17 +62,17 @@ from .pipeline import (
     Unresolvable,
     current_products,
     dataset_target,
+    job_stage_target,
     nexus_target,
     plan_characterise,
     plan_downstream,
     plan_for_target,
-    plan_integrate,
     plan_reduce,
     plan_xes,
     plan_xes_reduce,
     run_approaches,
+    run_stage_targets,
     run_target,
-    stage_target,
     target_state,
     xes_processed,
 )
@@ -278,12 +278,12 @@ class Scheduler:
             target = run_target(row["run"])
             if self._has_run_jobs("integrate", target):
                 continue
-            for approach in run_approaches(self.config, row, "integrate"):
+            for handle in run_stage_targets(self.config, self.db, row, "integrate"):
                 try:
-                    plan = plan_integrate(self.config, self.db, row["run"], approach)
+                    plan = plan_for_target(self.config, self.db, "integrate", handle)
                 except Unresolvable as e:
-                    logger.debug("Run %s confirmed but unresolvable: %s", row["run"], e)
-                    break
+                    logger.debug("%s confirmed but unresolvable: %s", handle, e)
+                    continue
                 create_job(self.config, self.db, plan, requested_by="auto")
                 created += 1
 
@@ -400,7 +400,7 @@ class Scheduler:
                     self.config,
                     self.db,
                     job["stage"],
-                    job["target"],
+                    job_stage_target(self.config, job),
                     cells=(job.get("inputs") or {}).get("cells"),
                     partial="partial_of" in (job.get("inputs") or {}),
                     approach=job["approach"] if job["stage"] in RUN_STAGES else None,
@@ -706,11 +706,7 @@ class Scheduler:
                 message=f"removed to retry; was held: {reason}",
                 finished_at=time.time(),
             )
-        target = (
-            stage_target(self.config, job["stage"], _target_run(job), job["approach"])
-            if job["stage"] in RUN_STAGES
-            else job["target"]
-        )
+        target = job_stage_target(self.config, job)
         result = self.request(
             job["stage"],
             [target],

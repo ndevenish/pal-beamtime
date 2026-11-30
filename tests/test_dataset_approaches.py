@@ -429,3 +429,121 @@ def test_kind_and_approaches_must_agree(factory):
     doc = load_doc(text)
     set_dataset("spectra", {"tags": ["A"], "kind": None})(doc)
     assert "kind" not in load_doc(dump_doc(doc))["datasets"]["spectra"]
+
+
+@pytest.mark.parametrize(
+    "before,after,reason",
+    [
+        ("P222", "P212121", None),
+        ("P212121", "P222", "allows reflections"),
+        ("P41", "P43", None),
+        ("C222", "P222", "indexing symmetry constraints"),
+        ("P1", "P222", "indexing symmetry constraints"),
+        ("Pmmm", "Pnnn:2", None),
+        ("Pnnn:2", "Pmmm", "allows reflections"),
+    ],
+)
+def test_space_group_reintegration_rule(before, after, reason):
+    from pal.crystal import symmetry_reintegration_reason
+
+    why = symmetry_reintegration_reason(before, after)
+    if reason is None:
+        assert why is None
+    else:
+        assert why is not None and reason in why
+
+
+def test_dataset_crystal_overrides_plan_independent_results(factory, db, clock):
+    from pal.jobs import render_script
+    from pal.pipeline import plan_reduce
+
+    samples = factory.data["samples"]
+    samples["ctxm"]["space_group"] = "P222"
+    shared = {"sample": "ctxm"}
+    config, scheduler, _ = setup(
+        factory,
+        db,
+        clock,
+        [1, 2],
+        updates={"samples": samples, "datasets": {"base": shared, "trial": shared}},
+    )
+    db.annotate([1, 2], {"sample": "ctxm"})
+    db.confirm([1, 2], "test")
+    run_until_idle(scheduler)
+    initial = plan_reduce(config, db, "trial")
+    assert len(db.jobs(stage="integrate")) == 2
+    assert "reduce_symmetry.py" not in render_script(config, initial)
+
+    factory.write(
+        datasets={
+            "base": shared,
+            "trial": {**shared, "space_group": "P 21 21 21"},
+        }
+    )
+    safe = scheduler.config = factory.load()
+    edited = plan_reduce(safe, db, "trial")
+    assert edited.inputs["integrate_jobs"] == initial.inputs["integrate_jobs"]
+    assert edited.input_hash != initial.input_hash
+    assert edited.fingerprint == initial.fingerprint
+    impact = compute_impact(config, safe, db)
+    assert impact.rerun["integrate"] == []
+    assert [c.target for c in impact.rerun["reduce"]] == ["dataset:trial"]
+    script = render_script(safe, edited)
+    assert "reduce_symmetry.py P212121" in script
+    assert "symmetry.space_group=P212121" in script
+
+    run_until_idle(scheduler)
+    assert len(db.jobs(stage="integrate")) == 2
+    assert target_state(safe, db, "reduce", "dataset:trial").status == "current"
+
+    factory.write(
+        datasets={
+            "base": shared,
+            "trial": {**shared, "space_group": "P212121", "unit_cell": [45, 46, 118]},
+        }
+    )
+    changed = scheduler.config = factory.load()
+    blocked = dataset_status(changed, db, "trial")
+    assert len(blocked.stale) == 2
+    assert "indexing unit cell changes" in blocked.missing[1]
+    assert target_state(changed, db, "reduce", "dataset:base").status == "current"
+    assert set(scheduler.reprocess_stale("integrate", "test")) == set(blocked.stale)
+    # Queued jobs survive replanning with their dataset-specific inputs.
+    run_until_idle(scheduler)
+    complete = dataset_status(changed, db, "trial")
+    assert complete.complete
+    for job in complete.integrate_jobs.values():
+        assert job["state"] == "done"
+        sample = job["inputs"]["context"]["sample"]
+        assert sample["space_group"] == "P212121"
+        assert sample["unit_cell"] == [45, 46, 118, 90, 90, 90]
+    assert len(db.jobs(stage="integrate")) == 4
+
+
+def test_override_reuses_prior_integration_per_run(factory, db, clock):
+    # Both runs were integrated in P212121. Run 1 additionally has a
+    # P222 integration because it belonged to a different dataset.
+    shared = {"sample": "ctxm"}
+    baseline = {"base": shared, "trial": {**shared, "runs": "1", "space_group": "P222"}}
+    old, scheduler, _ = setup(
+        factory, db, clock, [1, 2], updates={"datasets": baseline}
+    )
+    db.annotate([1, 2], {"sample": "ctxm"})
+    db.confirm([1, 2], "test")
+    run_until_idle(scheduler)
+    before = dataset_status(old, db, "trial")
+    assert before.complete
+
+    factory.write(datasets={**baseline, "trial": {**shared, "space_group": "P222"}})
+    edited = scheduler.config = factory.load()
+    state = dataset_status(edited, db, "trial")
+    assert state.integrate_jobs[1]["id"] == before.integrate_jobs[1]["id"]
+    (handle,) = state.stale
+    assert handle.startswith("run:2@") and "@P222@" in handle
+    assert "allows reflections excluded" in state.missing[2]
+    assert target_state(edited, db, "reduce", "dataset:base").status == "current"
+
+    db.set_mark([2], "frozen", "test")
+    frozen = dataset_status(edited, db, "trial")
+    assert not frozen.complete and not frozen.stale
+    assert "Unfreeze" in frozen.missing[2]

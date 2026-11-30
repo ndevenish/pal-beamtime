@@ -1479,6 +1479,8 @@ export interface components {
        * @description the datasets that need the run with this approach (none: no dataset matches, so it is the current approach)
        */
       demanded_by: string[];
+      /** Label */
+      label: string | null;
       state: components["schemas"]["TargetStateOut"];
     };
     /** ApproachSummary */
@@ -1859,11 +1861,15 @@ export interface components {
        * @default
        */
       sample?: string;
+      /** Space Group */
+      space_group?: string | null;
       /**
        * Tags
        * @default
        */
       tags?: string;
+      /** Unit Cell */
+      unit_cell?: string | null;
     };
     /** DatasetOut */
     DatasetOut: {
@@ -2151,14 +2157,15 @@ export interface components {
     };
     /**
      * Integration
-     * @description One of the integrate approaches a run is needed with
-     *     (pipeline.run_approaches).
+     * @description One of the integrations needed by a run's datasets.
      */
     Integration: {
       /** Approach */
       approach: string;
       /** @description its newest job with this approach */
       job: components["schemas"]["Job"] | null;
+      /** Label */
+      label: string | null;
       /** @description its newest finished job with this approach, whose stats the runs table shows */
       latest_done: components["schemas"]["Job"] | null;
       /**
@@ -2319,6 +2326,11 @@ export interface components {
        */
       everything: boolean;
       match: components["schemas"]["Match"] | null;
+      /**
+       * Reintegration
+       * @default []
+       */
+      reintegration: string[];
     };
     /** MergingRow */
     MergingRow: {
@@ -2657,11 +2669,15 @@ export interface components {
        * @default
        */
       sample?: string;
+      /** Space Group */
+      space_group?: string | null;
       /**
        * Tags
        * @default
        */
       tags?: string;
+      /** Unit Cell */
+      unit_cell?: string | null;
     };
     /** Run */
     Run: {

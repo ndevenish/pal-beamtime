@@ -1334,3 +1334,37 @@ def test_notifications_held_jobs_and_events(app_client, tmp_path):
     # A condition goes when it stops applying; an event stays
     engine.db.update_job(job_id, state="queued")
     assert [n["id"] for n in client.get("/api/notifications").json()] == [event["id"]]
+
+
+def test_dataset_space_group_override_warns_before_save(app_client):
+    client, engine = app_client
+    engine.db.annotate([1, 2], {"sample": "ctxm"})
+    engine.db.confirm([1, 2], "test")
+    body = {"sample": "ctxm", "space_group": "P222"}
+    match = client.post("/api/config/datasets/match", json=body)
+    assert match.status_code == 200
+    (warning,) = match.json()["reintegration"]
+    assert "Reintegration required for 1-2" in warning
+    assert "allows reflections excluded" in warning
+
+    response = client.post(
+        "/api/config/datasets/preview",
+        json={**body, "base_hash": _base(engine), "name": "trial"},
+    )
+    assert response.status_code == 200
+    preview = response.json()
+    assert "space_group: P222" in preview["new_text"]
+    assert len(preview["impact"]["rerun"]["integrate"]) == 2
+    assert all("P222" in c["target"] for c in preview["impact"]["rerun"]["integrate"])
+
+    invalid = client.post(
+        "/api/config/datasets/preview",
+        json={
+            **body,
+            "unit_cell": "40, 41, 42, 80, 90, 90",
+            "base_hash": _base(engine),
+            "name": "trial",
+        },
+    )
+    assert invalid.status_code == 400
+    assert "angles 90" in str(invalid.json()["detail"])

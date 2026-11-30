@@ -54,6 +54,7 @@ from ..config_edit import (
     delete_entry,
     load_doc,
     move_datasets,
+    parse_cell,
     range_table,
     sample_usage,
     set_approach,
@@ -90,13 +91,19 @@ from ..jobs import (
     parse_dimple_blobs,
 )
 from ..pipeline import (
+    IntegrationCrystal,
     Suggestion,
     TargetState,
     Unresolvable,
     dataset_approach,
+    dataset_crystal_change,
+    dataset_integration,
     dataset_members,
     dataset_status,
     dataset_target,
+    frozen_dataset_integration,
+    integration_demands,
+    job_stage_target,
     jungfrau_files,
     memoized,
     parse_target,
@@ -109,6 +116,9 @@ from ..pipeline import (
     product_target,
     run_approaches,
     run_demands,
+    run_stage_targets,
+    run_target,
+    split_stage_target,
     stage_target,
     suggest_sample,
     target_state,
@@ -288,10 +298,10 @@ IntegrationStatus = Literal["done", "stale", "none", "active", "failed", "cancel
 
 
 class Integration(Model):
-    """One of the integrate approaches a run is needed with
-    (pipeline.run_approaches)."""
+    """One of the integrations needed by a run's datasets."""
 
     approach: str
+    label: str | None = None
     target: str = Field(description="its handle, `run:N` or `run:N@APPROACH`")
     status: IntegrationStatus = Field(
         description="stale: done, but not with its current inputs; none: no job "
@@ -418,6 +428,7 @@ class ApproachState(Model):
     """A run's processing with one of the approaches it is needed with."""
 
     approach: str
+    label: str | None = None
     state: TargetStateOut
     demanded_by: list[str] = Field(
         default_factory=list,
@@ -1180,6 +1191,8 @@ class DeleteBody(Model):
 
 class RuleFields(Model):
     note: str = ""
+    space_group: str | None = None
+    unit_cell: str | None = None
     sample: str = ""
     chips: str = ""
     runs: str = ""
@@ -1207,6 +1220,7 @@ class Match(Model):
 
 class MatchResult(Model):
     error: str | None = None
+    reintegration: list[str] = []
     everything: bool = False
     match: Match | None = None
 
@@ -1376,8 +1390,13 @@ def _jobs_out(cfg: Any, db: Database, rows: list[dict]) -> list[Job]:
         if row is None:
             return []
         if (run, stage) not in demands:
-            demands[run, stage] = run_demands(cfg, row, stage)
-        return demands[run, stage].get(job["approach"], [])
+            demands[run, stage] = (
+                integration_demands(cfg, db, row)
+                if stage == "integrate"
+                else run_demands(cfg, row, stage)
+            )
+        handle = job_stage_target(cfg, job) if stage == "integrate" else job["approach"]
+        return demands[run, stage].get(handle, [])
 
     return [Job.model_validate({**j, "demanded_by": wanted(j)}) for j in rows]
 
@@ -1875,25 +1894,35 @@ def build_router(engine: Engine) -> APIRouter:
             now=time.time(),
         )
 
+    def integration_label(
+        approach: str, crystal: IntegrationCrystal | None
+    ) -> str | None:
+        if crystal is None:
+            return None
+        group, cell = crystal
+        return f"{approach} ({group}, {', '.join(str(v) for v in cell)})"
+
     def run_integrations() -> dict[int, list[Integration]]:
         """Each confirmed, unmarked run's integrations, from the cached
         stale list (Engine.stale) and every run's newest job per approach."""
         cfg = engine.config
         stale = {s.target for s in engine.stale().get("integrate", [])}
-        newest: dict[tuple[str, str], dict] = {}
-        for j in engine.db.latest_jobs_by_approach("integrate"):
-            newest[(j["target"], j["approach"])] = j
-        done: dict[tuple[str, str], dict] = {}
-        for j in engine.db.latest_jobs_by_approach("integrate", ("done",)):
-            done[(j["target"], j["approach"])] = j
+        newest = {
+            job_stage_target(cfg, j): j
+            for j in engine.db.latest_jobs_by_approach("integrate")
+        }
+        done = {
+            job_stage_target(cfg, j): j
+            for j in engine.db.latest_jobs_by_approach("integrate", ("done",))
+        }
         out: dict[int, list[Integration]] = {}
         for row in engine.db.runs():
             if row["confirmed_at"] is None or row["bad"]:
                 continue
             items = []
-            for approach in run_approaches(cfg, row, "integrate"):
-                target = stage_target(cfg, "integrate", row["run"], approach)
-                job = newest.get((f"run:{row['run']}", approach))
+            for target in run_stage_targets(cfg, engine.db, row, "integrate"):
+                _, approach, crystal = split_stage_target(cfg, "integrate", target)
+                job = newest.get(target)
                 status: IntegrationStatus
                 if target in stale:
                     status = "stale"
@@ -1910,10 +1939,11 @@ def build_router(engine: Engine) -> APIRouter:
                 items.append(
                     Integration(
                         approach=approach,
+                        label=integration_label(approach, crystal),
                         target=target,
                         status=status,
                         job=_job(job),
-                        latest_done=_job(done.get((f"run:{row['run']}", approach))),
+                        latest_done=_job(done.get(target)),
                     )
                 )
             out[row["run"]] = items
@@ -1962,17 +1992,12 @@ def build_router(engine: Engine) -> APIRouter:
                 raise HTTPException(404, f"Run {run} not seen")
         cfg = engine.config
         states = [
-            (
-                a,
-                target_state(
-                    cfg, engine.db, "integrate", stage_target(cfg, "integrate", run, a)
-                ),
-            )
-            for a in run_approaches(cfg, row, "integrate")
+            target_state(cfg, engine.db, "integrate", target)
+            for target in run_stage_targets(cfg, engine.db, row, "integrate")
         ]
-        state = states[0][1]
+        state = states[0]
         try:
-            plan = plan_integrate(cfg, engine.db, run, states[0][0])
+            plan = plan_for_target(cfg, engine.db, "integrate", state.target)
             problems: list[str] = []
         except Unresolvable as e:
             plan, problems = None, e.problems
@@ -1989,7 +2014,7 @@ def build_router(engine: Engine) -> APIRouter:
         except Unresolvable:
             can_characterise = False
         ann = {k: row.get(k) for k in ("sample", "chip", "tags")}
-        wanted = run_demands(cfg, row, "integrate")
+        wanted = integration_demands(cfg, engine.db, row)
         return RunDetail(
             run=Run.model_validate({**row, "tags": row.get("tags") or []}),
             datasets=[
@@ -2005,9 +2030,15 @@ def build_router(engine: Engine) -> APIRouter:
             integrate=_state(state),
             integrations=[
                 ApproachState(
-                    approach=a, state=_state(s), demanded_by=wanted.get(a, [])
+                    approach=approach,
+                    label=integration_label(approach, crystal),
+                    state=_state(s),
+                    demanded_by=wanted.get(s.target, []),
                 )
-                for a, s in states
+                for s in states
+                for _, approach, crystal in [
+                    split_stage_target(cfg, "integrate", s.target)
+                ]
             ],
             plan=_plan_summary(plan, str(cfg.visit.root)) if plan else None,
             context=plan.context if plan else None,
@@ -2546,12 +2577,11 @@ def build_router(engine: Engine) -> APIRouter:
                 cfg = engine.config
                 for r in run_list:
                     row = engine.db.run(r)
-                    targets += [
-                        stage_target(cfg, body.stage, r, a)
-                        for a in (
-                            run_approaches(cfg, row, body.stage) if row else [None]
-                        )
-                    ]
+                    targets += (
+                        run_stage_targets(cfg, engine.db, row, body.stage)
+                        if row
+                        else [run_target(r)]
+                    )
             else:
                 targets += [f"run:{r}" for r in run_list]
         outcome = engine.scheduler.request(
@@ -3197,7 +3227,7 @@ def _config_routes(
         )
 
     def rule_values(body: RuleFields) -> dict[str, Any]:
-        return {
+        values: dict[str, Any] = {
             "note": body.note.strip() or None,
             "sample": body.sample or None,
             "chips": split_list(body.chips) or None,
@@ -3207,6 +3237,12 @@ def _config_routes(
             "kind": None if body.kind == "both" else body.kind,
             "approaches": {k: v for k, v in body.approaches.items() if v},
         }
+        if body.space_group is not None:
+            values["space_group"] = body.space_group.strip() or None
+        if body.unit_cell is not None:
+            cell = body.unit_cell.strip()
+            values["unit_cell"] = parse_cell(cell) if cell else None
+        return values
 
     @api.get("/config/datasets")
     def config_datasets() -> DatasetsPage:
@@ -3241,23 +3277,60 @@ def _config_routes(
     @api.post("/config/datasets/match")
     def dataset_match(body: RuleFields) -> MatchResult:
         """Which runs a dataset rule would match, without saving anything."""
-        values = {k: v for k, v in rule_values(body).items() if v is not None}
         try:
+            values = {k: v for k, v in rule_values(body).items() if v is not None}
             rule = DatasetRule(**values)
         except Exception as e:  # noqa: BLE001
             return MatchResult(error=str(e))
         if not any(getattr(rule, field) for field in DATASET_RULE_FIELDS):
             return MatchResult(everything=True)
-        return MatchResult(match=match_summary(rule))
+        match = match_summary(rule)
+        messages: list[str] = []
+        if rule.overrides_crystal:
+            cfg, db = engine.config, engine.db
+            runs_by_reason: dict[str, list[int]] = {}
+            frozen: list[int] = []
+            try:
+                with memoized(bulk=True):
+                    members = set(dataset_members(cfg, db, rule))
+                    for row in db.runs():
+                        if row["run"] not in members:
+                            continue
+                        if row.get("mark") == FROZEN:
+                            _, reason = frozen_dataset_integration(cfg, db, row, rule)
+                            if reason:
+                                frozen.append(row["run"])
+                        else:
+                            _, reason = dataset_integration(cfg, db, row, rule)
+                        if reason:
+                            runs_by_reason.setdefault(reason, []).append(row["run"])
+                messages = [
+                    f"Reintegration required for {compress_runs(runs)} because {reason}."
+                    for reason, runs in runs_by_reason.items()
+                ]
+                if (
+                    not members
+                    and rule.sample is not None
+                    and rule.sample in cfg.samples
+                ):
+                    reason = dataset_crystal_change(cfg, rule.sample, rule)
+                    if reason:
+                        messages.append(
+                            f"Existing integrations with the sample defaults would need "
+                            f"reintegration because {reason}."
+                        )
+            except Unresolvable as e:
+                return MatchResult(match=match, error=str(e))
+        return MatchResult(match=match, reintegration=messages)
 
     @api.post("/config/datasets/preview")
     def dataset_preview(body: DatasetBody) -> Preview:
         original = body.original or None
         name = body.name.strip()
-        values = rule_values(body)
-        if body.primary is not None:
-            values["primary"] = body.primary or None
         try:
+            values = rule_values(body)
+            if body.primary is not None:
+                values["primary"] = body.primary or None
             edit = set_dataset(name, values, original)
         except EditError as e:
             raise _invalid(e.problems) from e

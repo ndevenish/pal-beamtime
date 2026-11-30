@@ -90,10 +90,13 @@ export default function RunDetail() {
               {d.integrations.length > 1 && (
                 <Box sx={{ mb: 1 }}>
                   {d.integrations.map((i) => (
-                    <Box key={i.approach} sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+                    <Box
+                      key={i.state.target}
+                      sx={{ display: "flex", gap: 1, alignItems: "center" }}
+                    >
                       <StateChip
                         state={i.state.status}
-                        label={`integrate ${i.approach}: ${i.state.status}`}
+                        label={`integrate ${i.label ?? i.approach}: ${i.state.status}`}
                       />
                       <Muted>{i.state.detail}</Muted>
                       <Muted>
@@ -131,7 +134,7 @@ export default function RunDetail() {
                 {d.plan &&
                   d.integrations.map((i) => (
                     <Button
-                      key={i.approach}
+                      key={i.state.target}
                       variant="outlined"
                       onClick={() =>
                         queue({
@@ -145,7 +148,7 @@ export default function RunDetail() {
                       {i.state.status === "current"
                         ? "Rerun integrate"
                         : "Queue integrate with current inputs"}
-                      {d.integrations.length > 1 && ` (${i.approach})`}
+                      {d.integrations.length > 1 && ` (${i.label ?? i.approach})`}
                     </Button>
                   ))}
                 {d.has_images && (

@@ -784,7 +784,7 @@ class Database:
         self, stage: str, states: tuple[str, ...] | None = None
     ) -> list[dict]:
         """The most recent job (of `states`, if given) for every target and
-        approach of a stage."""
+        approach (and crystal override for integration) of a stage."""
         where, args = "stage=?", [stage]
         if states:
             where += f" AND state IN ({','.join('?' * len(states))})"
@@ -792,7 +792,8 @@ class Database:
         with self.connect() as conn:
             rows = conn.execute(
                 "SELECT * FROM jobs WHERE id IN "
-                f"(SELECT MAX(id) FROM jobs WHERE {where} GROUP BY target, approach)",
+                f"(SELECT MAX(id) FROM jobs WHERE {where} GROUP BY target, approach, "
+                "json_extract(inputs, '$.integration_crystal'))",
                 args,
             ).fetchall()
             return [_decode(r, JOB_JSON_FIELDS) for r in rows]

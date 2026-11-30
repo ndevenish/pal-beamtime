@@ -64,8 +64,8 @@ function integrateSummary(r: RunRow): { state: string; approaches: string; title
     return r.job ? { state: r.job.state, approaches: r.job.approach, title: "" } : null;
   }
   const states = items.map(integrationState);
-  const title = items.map((i, n) => `${i.approach}: ${states[n]}`).join("\n");
-  const approaches = items.map((i) => i.approach).join(", ");
+  const title = items.map((i, n) => `${i.label ?? i.approach}: ${states[n]}`).join("\n");
+  const approaches = items.map((i) => i.label ?? i.approach).join(", ");
   const nStale = states.filter((s) => s === "stale").length;
   if (nStale && nStale < states.length) return { state: "partially stale", approaches, title };
   const distinctStates = distinct(states);
@@ -94,7 +94,7 @@ type IntegrateLine = {
 function integrateLines(r: RunRow): IntegrateLine[] {
   if (r.integrations.length) {
     return r.integrations.map((i) => ({
-      approach: i.approach,
+      approach: i.label ?? i.approach,
       state: integrationState(i),
       stats: i.latest_done?.stats,
     }));

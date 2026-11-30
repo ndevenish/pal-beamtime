@@ -65,4 +65,4 @@ ignore_missing_imports = true
 
 [tool.ty.analysis]
 # Only available inside the DIALS environment that jobs run in.
-allowed-unresolved-imports = ["dials.**", "dxtbx.**"]
+allowed-unresolved-imports = ["cctbx.**", "dials.**", "dxtbx.**"]

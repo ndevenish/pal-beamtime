@@ -51,9 +51,41 @@ def render_script(config: Config, plan: Plan) -> str:
         raise ValueError(f"approach for {plan.target} has no script")
     if plan.stage == "xes_reduce" and "calibration_groups" in plan.context:
         template = XES_MIXED_REDUCE
-    body = _env.from_string(template).render(
-        **plan.context, params=plan.approach.params
-    )
+    context = plan.context
+    prelude = ""
+    if plan.stage == "reduce" and (group := context.get("space_group_override")):
+        sources = context["input_dirs"]
+        staging = plan.workdir(config) / "symmetry-inputs"
+        command = [
+            context["dials_python"],
+            "reduce_symmetry.py",
+            group,
+            str(staging),
+            *sources,
+        ]
+        # xia2 can skip symmetry analysis for some lattices. Supply the
+        # requested group both in the models and to cosym when it runs.
+        force = shlex.quote(f"symmetry.space_group={group}")
+        prelude = (
+            f"{shlex.join(command)}\n"
+            f'xia2.ssx_reduce() {{ command xia2.ssx_reduce "$@" {force}; }}'
+        )
+        context = {
+            **context,
+            "input_dirs": [str(staging / str(i)) for i in range(len(sources))],
+        }
+        if context.get("skip_symmetry_reference"):
+            context["sample"] = {**context["sample"], "pdb": None}
+            prelude += "\necho 'Omitting the reference during reduction because its space group differs.'"
+    body = _env.from_string(template).render(**context, params=plan.approach.params)
+    if prelude:
+        # Put the prelude after the module switch used by bundled approaches.
+        first, _, rest = body.strip().partition("\n")
+        body = (
+            f"{first}\n{prelude}\n{rest}"
+            if first.startswith("module load ")
+            else f"{prelude}\n{body}"
+        )
     setup = config.software.setup.strip()
     return "\n".join(
         [

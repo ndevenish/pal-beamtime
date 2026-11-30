@@ -1,3 +1,4 @@
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
@@ -34,6 +35,8 @@ type Values = {
   /** For people: shown on the dataset's card */
   note: string;
   primary: boolean;
+  space_group: string;
+  unit_cell: string;
   kind: Kind;
   /** By stage; empty follows the current approach */
   approaches: Record<string, string>;
@@ -47,6 +50,8 @@ const BLANK: Values = {
   tags: "",
   note: "",
   primary: false,
+  space_group: "",
+  unit_cell: "",
   kind: "both",
   // A new dataset follows the current approaches; pick one to pin it
   approaches: {},
@@ -69,8 +74,9 @@ const RULE_FIELDS = ["sample", "chips", "runs", "tags"] as const;
 
 // eslint-disable-next-line react-refresh/only-export-components
 export function valuesOf(row: Row): Values {
-  const r = row.rule as Record<string, string | string[] | undefined>;
-  const text = (v: string | string[] | undefined) => (Array.isArray(v) ? v.join(", ") : (v ?? ""));
+  const r = row.rule as Record<string, string | (string | number)[] | undefined>;
+  const text = (v: string | (string | number)[] | undefined) =>
+    Array.isArray(v) ? v.join(", ") : (v ?? "");
   return {
     name: row.name,
     sample: text(r.sample),
@@ -79,6 +85,8 @@ export function valuesOf(row: Row): Values {
     tags: text(r.tags),
     note: text(r.note),
     primary: row.rule.primary === true,
+    space_group: text(r.space_group),
+    unit_cell: text(r.unit_cell),
     kind: ((row.rule.kind as Kind | undefined) ?? "both") as Kind,
     approaches: { ...((row.rule.approaches as Record<string, string> | undefined) ?? {}) },
   };
@@ -91,6 +99,13 @@ function MatchPreview({ values }: { values: Values }) {
     chips: values.chips,
     runs: values.runs,
     tags: values.tags,
+    kind: values.kind,
+    space_group: values.kind === "xes" ? "" : values.space_group,
+    unit_cell: values.kind === "xes" ? "" : values.unit_cell,
+    approaches:
+      values.approaches.integrate && values.kind !== "xes"
+        ? { integrate: values.approaches.integrate }
+        : undefined,
   });
   const match = useQuery({
     queryKey: ["config", "dataset-match", rule],
@@ -103,10 +118,17 @@ function MatchPreview({ values }: { values: Values }) {
   if (m.everything) return <Muted>Matches every run: add a rule.</Muted>;
   if (!m.match) return null;
   return (
-    <Muted>
-      {m.match.n} runs match ({m.match.n_confirmed} confirmed)
-      {m.match.runs && `: ${m.match.runs}`}
-    </Muted>
+    <>
+      {m.reintegration.map((message) => (
+        <Alert key={message} severity="warning">
+          {message}
+        </Alert>
+      ))}
+      <Muted>
+        {m.match.n} runs match ({m.match.n_confirmed} confirmed)
+        {m.match.runs && `: ${m.match.runs}`}
+      </Muted>
+    </>
   );
 }
 
@@ -144,6 +166,8 @@ export function DatasetForm({
               client.POST("/api/config/datasets/preview", {
                 body: {
                   ...v,
+                  space_group: v.kind === "xes" ? "" : v.space_group,
+                  unit_cell: v.kind === "xes" ? "" : v.unit_cell,
                   // Only the stages of its kind have an approach
                   approaches: Object.fromEntries(
                     Object.entries(v.approaches).filter(([s]) => usesStage(v.kind, s)),
@@ -232,6 +256,24 @@ export function DatasetForm({
             </MenuItem>
           ))}
         </TextField>
+        {v.kind !== "xes" && (
+          <>
+            <TextField
+              label="Space group override"
+              placeholder="e.g. P212121"
+              value={v.space_group}
+              onChange={set("space_group")}
+              helperText="Leave blank to use the sample’s space group."
+            />
+            <TextField
+              label="Unit cell override"
+              placeholder="a, b, c, α, β, γ"
+              value={v.unit_cell}
+              onChange={set("unit_cell")}
+              helperText="Leave blank to use the sample’s cell. A change to the indexing cell requires reintegration."
+            />
+          </>
+        )}
         {page.stages
           .filter((c) => usesStage(v.kind, c.stage))
           .map((c) => (

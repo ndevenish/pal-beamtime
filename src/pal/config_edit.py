@@ -41,7 +41,7 @@ from .config import (
     config_from_text,
     sample_sequence,
 )
-from .crystal import check_symmetry, space_group_name
+from .crystal import check_symmetry, override_space_group, space_group_name
 from .db import Database
 from .pipeline import (
     TargetState,
@@ -68,6 +68,8 @@ SAMPLE_FIELDS = (
 DATASET_FIELDS = (
     "note",
     "primary",
+    "space_group",
+    "unit_cell",
     "sample",
     "chips",
     "runs",
@@ -277,6 +279,16 @@ def _check_dataset_name(name: str) -> str:
 
 def set_dataset(name: str, values: dict[str, Any], original: str | None = None) -> Edit:
     name = _check_dataset_name(name)
+    if isinstance(values.get("unit_cell"), str):
+        values = {**values, "unit_cell": parse_cell(values["unit_cell"])}
+    if values.get("space_group"):
+        try:
+            values = {
+                **values,
+                "space_group": override_space_group(values["space_group"]),
+            }
+        except ValueError as e:
+            raise EditError(str(e)) from e
     if values.get("runs"):
         try:
             parse_run_list(values["runs"])

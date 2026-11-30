@@ -21,7 +21,7 @@ from pydantic import (
 )
 
 from .approaches import BUILTIN_APPROACHES, BUILTIN_CURRENT
-from .crystal import check_symmetry
+from .crystal import cell_parameters, check_symmetry, override_space_group
 from .ranges import RangeMap, RunRange, parse_run_list
 
 STAGES = (
@@ -461,6 +461,8 @@ LEGACY_APPROACH_KEYS = (("approach", "reduce"), ("integrate_approach", "integrat
 
 
 class DatasetRule(Strict):
+    space_group: str | None = None
+    unit_cell: list[float] | None = None
     # Marks a main experimental target on the Datasets page
     primary: bool = False
     # A note for people, shown on the dataset's card above its buttons; it
@@ -502,6 +504,26 @@ class DatasetRule(Strict):
         data["approaches"] = approaches
         return data
 
+    @field_validator("space_group")
+    @classmethod
+    def _space_group_override(cls, value: str | None) -> str | None:
+        return override_space_group(value) if value is not None else None
+
+    @field_validator("unit_cell")
+    @classmethod
+    def _unit_cell_override(cls, value: list[float] | None) -> list[float] | None:
+        return cell_parameters(value) if value is not None else None
+
+    @property
+    def overrides_crystal(self) -> bool:
+        return self.space_group is not None or self.unit_cell is not None
+
+    def crystal(self, sample: Sample) -> tuple[str, list[float]]:
+        return (
+            self.space_group or sample.space_group,
+            self.unit_cell or sample.unit_cell,
+        )
+
     @field_validator("approaches")
     @classmethod
     def _known_stages(cls, value: dict[str, str]) -> dict[str, str]:
@@ -522,6 +544,12 @@ class DatasetRule(Strict):
 
     @model_validator(mode="after")
     def _approaches_of_its_kind(self) -> DatasetRule:
+        if self.overrides_crystal and not self.uses("integrate"):
+            raise ValueError("crystal overrides require a diffraction dataset")
+        if self.space_group and self.unit_cell:
+            problems = check_symmetry(self.space_group, self.unit_cell)
+            if problems:
+                raise ValueError("; ".join(problems))
         other = [s for s in self.approaches if not self.uses(s)]
         if other:
             raise ValueError(
@@ -635,6 +663,10 @@ class Config(Strict):
                 raise ValueError(
                     f"Dataset {name!r} names unknown sample {rule.sample!r}"
                 )
+            if rule.sample is not None and rule.overrides_crystal:
+                problems = check_symmetry(*rule.crystal(self.samples[rule.sample]))
+                if problems:
+                    raise ValueError(f"Dataset {name!r}: " + "; ".join(problems))
             for stage, approach in rule.approaches.items():
                 if approach not in merged[stage].available:
                     raise ValueError(
