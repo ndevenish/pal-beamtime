@@ -348,9 +348,9 @@ function Actions({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => void
         needed: false,
         run: () => queue({ kind: "resubmit", stage: "reduce", targets: [target], force: true }),
       });
-    else if (d.complete)
+    else if (d.complete && d.reduce.status !== "running")
       actions.push({ label: "Reduce now", needed: true, run: () => onReduce("reduce") });
-    else if (integrated > 0)
+    else if (!d.complete && integrated > 0)
       actions.push({
         label: `Reduce now (${integrated} of ${n})`,
         needed: false,

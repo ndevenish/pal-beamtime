@@ -473,34 +473,32 @@ export function DatasetCard({
               <Muted>{d.reduce.detail}</Muted>
               <StaleWaiting stage="integrate" targets={d.stale} />
               <Box sx={{ flexGrow: 1 }} />
-              {d.complete ? (
-                d.reduce.status === "current" ? (
-                  <Button
-                    variant="outlined"
-                    onClick={() =>
-                      queue({
-                        kind: "resubmit",
-                        stage: "reduce",
-                        targets: [`dataset:${d.name}`],
-                        force: true,
-                      })
-                    }
-                  >
-                    Rerun reduce
-                  </Button>
-                ) : (
+              {d.complete && d.reduce.status === "current" && (
+                <Button
+                  variant="outlined"
+                  onClick={() =>
+                    queue({
+                      kind: "resubmit",
+                      stage: "reduce",
+                      targets: [`dataset:${d.name}`],
+                      force: true,
+                    })
+                  }
+                >
+                  Rerun reduce
+                </Button>
+              )}
+              {d.complete && d.reduce.status !== "current" && d.reduce.status !== "running" && (
+                <Button variant="outlined" onClick={() => onReduce("reduce")}>
+                  Reduce now
+                </Button>
+              )}
+              {!d.complete && integrated > 0 && (
+                <Tooltip title="Reduce the runs integrated so far. The whole dataset is still reduced once every run is.">
                   <Button variant="outlined" onClick={() => onReduce("reduce")}>
-                    Reduce now
+                    Reduce now ({integrated} of {d.members.length} runs)
                   </Button>
-                )
-              ) : (
-                integrated > 0 && (
-                  <Tooltip title="Reduce the runs integrated so far. The whole dataset is still reduced once every run is.">
-                    <Button variant="outlined" onClick={() => onReduce("reduce")}>
-                      Reduce now ({integrated} of {d.members.length} runs)
-                    </Button>
-                  </Tooltip>
-                )
+                </Tooltip>
               )}
             </>
           )}
