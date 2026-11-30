@@ -37,7 +37,9 @@ import {
 import { DIMPLE_PREVIEW_SIZE as PREVIEW, DimplePreview } from "../components/DimplePreview";
 import { useQueue } from "../components/useQueue";
 import { XesSpectraCompact } from "../components/XesSpectra";
+import { saveFavorites, storedFavorites } from "../datasetFavorites";
 import { fixed } from "../format";
+import { useWho } from "../who";
 import { datasetKind, datasetPath, dimpleProduct, lastActivity, useReduceNow } from "./datasetInfo";
 
 type Product = Schemas["ProductRow"];
@@ -48,7 +50,6 @@ const PAD = 16;
 // Things in a card that are clickable themselves sit above the link that
 // covers the rest of it
 const above = { position: "relative", zIndex: 1 } as const;
-const FAVORITES_KEY = "pal.datasets.favorites";
 const SORT_KEY = "pal.datasets.sort";
 const SORTS = ["config", "activity", "images"] as const;
 type Sort = (typeof SORTS)[number];
@@ -60,18 +61,6 @@ function storedSort(): Sort {
   } catch {
     return "config";
   }
-}
-
-function storedFavorites(): Set<string> {
-  try {
-    const names: unknown = JSON.parse(localStorage.getItem(FAVORITES_KEY) ?? "[]");
-    if (Array.isArray(names)) {
-      return new Set(names.filter((name): name is string => typeof name === "string"));
-    }
-  } catch {
-    // The star still works when browser storage is unavailable.
-  }
-  return new Set();
 }
 
 /** One product's headline numbers; clicking shows its Table 1. */
@@ -552,17 +541,16 @@ export default function Datasets() {
   const { sampleLabel } = useSampleDisplays();
   const [sort, setSort] = useState<Sort>(storedSort);
   const [search, setSearch] = useState("");
-  const [favorites, setFavorites] = useState(storedFavorites);
+  const who = useWho().who.trim();
+  const [profile, setProfile] = useState(() => ({ who, favorites: storedFavorites(who) }));
+  if (profile.who !== who) setProfile({ who, favorites: storedFavorites(who) });
+  const { favorites } = profile;
   const toggleFavorite = (name: string) => {
     const next = new Set(favorites);
     if (next.has(name)) next.delete(name);
     else next.add(name);
-    setFavorites(next);
-    try {
-      localStorage.setItem(FAVORITES_KEY, JSON.stringify([...next]));
-    } catch {
-      // Favorites still work for this page when browser storage is unavailable.
-    }
+    setProfile({ who, favorites: next });
+    saveFavorites(who, next);
   };
   const changeSort = (value: Sort | null) => {
     if (!value) return;

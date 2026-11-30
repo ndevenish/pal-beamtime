@@ -7,12 +7,16 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import App from "./App";
 import { NotifyProvider } from "./components/notify";
+import { migrateDatasetFavorites } from "./datasetFavorites";
 import { theme } from "./theme";
-import { WhoProvider } from "./who";
+import { storedWho, WhoProvider } from "./who";
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 2000, retry: 1 } },
 });
+
+const initialWho = storedWho();
+migrateDatasetFavorites(initialWho);
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
@@ -24,7 +28,7 @@ createRoot(document.getElementById("root")!).render(
       />
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
-          <WhoProvider>
+          <WhoProvider initialWho={initialWho}>
             <NotifyProvider>
               <App />
             </NotifyProvider>

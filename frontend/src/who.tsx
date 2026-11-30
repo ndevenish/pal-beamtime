@@ -4,9 +4,10 @@ import { createContext, useCallback, useContext, useState, type ReactNode } from
 
 const KEY = "pal-who";
 
-function load(): string {
+// eslint-disable-next-line react-refresh/only-export-components
+export function storedWho(): string {
   try {
-    return localStorage.getItem(KEY) ?? "";
+    return localStorage.getItem(KEY)?.trim() ?? "";
   } catch {
     return "";
   }
@@ -19,8 +20,8 @@ interface WhoState {
 
 const WhoContext = createContext<WhoState>({ who: "", setWho: () => {} });
 
-export function WhoProvider({ children }: { children: ReactNode }) {
-  const [who, setState] = useState(load);
+export function WhoProvider({ children, initialWho }: { children: ReactNode; initialWho: string }) {
+  const [who, setState] = useState(initialWho);
   const setWho = useCallback((name: string) => {
     setState(name);
     try {
