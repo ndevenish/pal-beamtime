@@ -457,6 +457,27 @@ def test_dataset_match_and_preview(app_client):
     assert delete["impact"]["removed"]["reduce"] == ["dataset:cld_a"]
 
 
+def test_dataset_runs_fold_only_members(app_client, factory):
+    client, engine = app_client
+    factory.add_run(4)
+    factory.add_run(5)
+    engine.watcher.scan()
+    engine.db.annotate([1, 2, 4], {"sample": "cld", "chip": "a", "tags": ["A"]})
+    engine.db.annotate([3], {"sample": "cld", "chip": "a", "tags": ["A", "extra"]})
+    engine.db.annotate([5], {"sample": "cld", "chip": "b", "tags": ["A"]})
+    engine.db.confirm([1, 2, 3, 4, 5], "t")
+
+    response = client.get("/api/datasets/cld_a/runs")
+    assert response.status_code == 200
+    assert response.json() == [
+        {"first": 1, "last": 2, "chip": "a", "sample": "cld", "tags": ["A"]},
+        {"first": 4, "last": 4, "chip": "a", "sample": "cld", "tags": ["A"]},
+        {"first": 5, "last": 5, "chip": "b", "sample": "cld", "tags": ["A"]},
+    ]
+    assert client.get("/api/datasets/cld_split/runs").json() == []
+    assert client.get("/api/datasets/unknown/runs").status_code == 404
+
+
 def test_geometry_split_and_conflict(app_client, factory):
     client, engine = app_client
     geom = factory.root / "g.expt"

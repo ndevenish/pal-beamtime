@@ -177,18 +177,17 @@ export const SUSPECT_ROW_SX: SxProps<Theme> = {
 export function StateChip({
   state,
   label,
-  title,
+  ...props
 }: {
   state: string;
   label?: ReactNode;
-  title?: string;
-}) {
+} & Pick<ChipProps, "title" | "onClick" | "aria-haspopup" | "aria-expanded">) {
   return (
     <Chip
       color={COLOURS[state] ?? "default"}
       label={label ?? state}
-      title={title}
       sx={{ verticalAlign: "baseline" }}
+      {...props}
     />
   );
 }

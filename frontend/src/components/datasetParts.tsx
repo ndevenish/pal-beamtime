@@ -29,6 +29,7 @@ import {
   Muted,
   StateChip,
 } from "./common";
+import { DatasetRunsButton } from "./DatasetRunsButton";
 import { DimplePreview } from "./DimplePreview";
 import { dimpleProduct } from "../pages/datasetInfo";
 import { useQueue } from "./useQueue";
@@ -333,7 +334,12 @@ export function XesSection({ d, onReduce }: { d: Dataset; onReduce: () => void }
           <StateChip state={status} label={`xes reduce: ${status}`} />
         )}
         <Muted>
-          {x.members.length} runs with Jungfrau data
+          <DatasetRunsButton
+            name={d.name}
+            count={x.members.length}
+            xes
+            label={`${x.members.length} runs with Jungfrau data`}
+          />
           {missing.length > 0 && ` · ${missing.length} without current spectra`}
           {status !== "unresolvable" && x.state.detail && ` · ${x.state.detail}`}
           {status === "unresolvable" && x.complete && ` · ${x.state.detail}`}
@@ -514,7 +520,7 @@ export function DatasetCard({
                 `${k} ${k === "sample" && typeof v === "string" ? sampleLabel(v) : ruleValue(v)}`,
             )
             .join(" · ")}{" "}
-          · {d.members.length} runs
+          · <DatasetRunsButton name={d.name} count={d.members.length} />
           {diffraction && missing.length > 0 && ` · ${missing.length} not complete`}
         </Typography>
         {diffraction && missing.length > 0 && (

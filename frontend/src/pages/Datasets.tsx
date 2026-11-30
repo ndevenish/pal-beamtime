@@ -34,6 +34,7 @@ import {
   ReduceChip,
   type Dataset,
 } from "../components/datasetParts";
+import { DatasetRunsButton } from "../components/DatasetRunsButton";
 import { DIMPLE_PREVIEW_SIZE as PREVIEW, DimplePreview } from "../components/DimplePreview";
 import { useQueue } from "../components/useQueue";
 import { XesSpectraCompact } from "../components/XesSpectra";
@@ -215,13 +216,13 @@ function Pills({ d }: { d: Dataset }) {
     const missing = Object.keys(d.missing).length;
     const n = d.members.length;
     pills.push(
-      !n ? (
-        <StateChip key="runs" state="" label="no runs" />
-      ) : missing ? (
-        <StateChip key="runs" state="incomplete" label={`${n - missing} of ${n} runs integrated`} />
-      ) : (
-        <StateChip key="runs" state="complete" label={`${n} runs`} />
-      ),
+      <DatasetRunsButton
+        key="runs"
+        name={d.name}
+        count={n}
+        state={!n ? "" : missing ? "incomplete" : "complete"}
+        label={!n ? "no runs" : missing ? `${n - missing} of ${n} runs integrated` : undefined}
+      />,
       <ReduceChip key="reduce" d={d} />,
     );
     const product = d.products.find((p) => p.label === "all") ?? d.products[0];
@@ -243,17 +244,14 @@ function Pills({ d }: { d: Dataset }) {
     const n = x.members.length;
     if (kind === "xes")
       pills.push(
-        !n ? (
-          <StateChip key="xruns" state="" label="no runs" />
-        ) : missing ? (
-          <StateChip
-            key="xruns"
-            state="incomplete"
-            label={`${n - missing} of ${n} runs with spectra`}
-          />
-        ) : (
-          <StateChip key="xruns" state="complete" label={`${n} runs`} />
-        ),
+        <DatasetRunsButton
+          key="xruns"
+          name={d.name}
+          count={n}
+          xes
+          state={!n ? "" : missing ? "incomplete" : "complete"}
+          label={!n ? "no runs" : missing ? `${n - missing} of ${n} runs with spectra` : undefined}
+        />,
       );
     const { status, detail } = x.state;
     pills.push(
@@ -422,12 +420,7 @@ function DatasetTile({
   sampleLabel: SampleLabel;
   showPreviews?: boolean;
 }) {
-  const runs = d.members.length;
-  // Beside the name: the member runs' samples and how many runs
-  const summary = [
-    ...d.samples.map((key) => sampleLabel(key)),
-    `${runs} run${runs === 1 ? "" : "s"}`,
-  ].join(", ");
+  const samples = d.samples.map((key) => sampleLabel(key)).join(", ");
   const kind = datasetKind(d);
   const all = d.products.find((p) => p.label === "all") ?? d.products[0];
   return (
@@ -474,7 +467,8 @@ function DatasetTile({
               {d.name}
             </Link>{" "}
             <Box component="span" sx={{ fontWeight: "normal" }}>
-              ({summary})
+              ({samples && `${samples}, `}
+              <DatasetRunsButton name={d.name} count={d.members.length} />)
             </Box>
             {kind !== "both" && (
               <Muted> · {kind === "xes" ? "XES only" : "diffraction only"}</Muted>

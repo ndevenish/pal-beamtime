@@ -93,6 +93,7 @@ from ..pipeline import (
     TargetState,
     Unresolvable,
     dataset_approach,
+    dataset_members,
     dataset_status,
     dataset_target,
     jungfrau_files,
@@ -1788,11 +1789,13 @@ def _dataset_output_dirs(engine: Engine, name: str) -> list[tuple[str, Path]]:
     )
 
 
-def run_groups(db: Database, runs: set[int]) -> list[RunGroupOut]:
-    """The fold groups (fold.py, as the Runs page folds) that `runs` are in."""
+def run_groups(
+    db: Database, runs: set[int], *, members_only: bool = False
+) -> list[RunGroupOut]:
+    """Fold the selected runs, optionally including their neighbours."""
     if not runs:
         return []
-    rows = {r["run"]: r for r in db.runs()}
+    rows = {r["run"]: r for r in db.runs() if not members_only or r["run"] in runs}
     groups = fold_groups(rows.values(), db.detector_counts())
     members: dict[int, list[int]] = {}
     for run, group in groups.items():
@@ -2407,6 +2410,24 @@ def build_router(engine: Engine) -> APIRouter:
                 )
             )
         return out
+
+    @api.get("/datasets/{name}/runs")
+    def dataset_runs(name: str, xes: bool = False) -> list[RunGroupOut]:
+        """The dataset's member runs, folded as on the Runs page."""
+        cfg, db = engine.config, engine.db
+        rule = cfg.datasets.get(name)
+        if rule is None:
+            raise HTTPException(404, f"Unknown dataset {name!r}")
+        with memoized(bulk=True):
+            if xes:
+                members = (
+                    xes_dataset_status(cfg, db, name).members
+                    if rule.uses("xes_reduce")
+                    else []
+                )
+            else:
+                members = dataset_members(cfg, db, rule)
+        return run_groups(db, set(members), members_only=True)
 
     @api.post("/datasets/{name}/note")
     def dataset_note(name: str, body: NoteBody, request: Request) -> Committed:

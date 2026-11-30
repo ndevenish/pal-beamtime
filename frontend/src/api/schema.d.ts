@@ -522,6 +522,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/datasets/{name}/runs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Dataset Runs
+     * @description The dataset's member runs, folded as on the Runs page.
+     */
+    get: operations["dataset_runs_api_datasets__name__runs_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/geometry/jobs/{job_id}/apply/preview": {
     parameters: {
       query?: never;
@@ -4331,6 +4351,39 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Outcome"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  dataset_runs_api_datasets__name__runs_get: {
+    parameters: {
+      query?: {
+        xes?: boolean;
+      };
+      header?: never;
+      path: {
+        name: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RunGroupOut"][];
         };
       };
       /** @description Validation Error */
