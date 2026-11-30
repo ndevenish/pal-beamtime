@@ -184,14 +184,6 @@ def _fixed_hkl(op: Op) -> list[Vector]:
     ]
 
 
-def _negated_rotations(group: GroupOps) -> set[tuple[int, ...]]:
-    return {
-        tuple(sign * value for row in op.rot for value in row)
-        for op in group.sym_ops
-        for sign in (1, -1)
-    }
-
-
 def _absence_lost(old: GroupOps, new: GroupOps) -> bool:
     """Whether a reflection excluded by the old group is allowed by the new.
 
@@ -200,6 +192,12 @@ def _absence_lost(old: GroupOps, new: GroupOps) -> bool:
     that fix the whole subspace can forbid every index in a residue class:
     a finite union of lower-dimensional subspaces cannot cover that class.
     """
+    # The target's centring translations must include the source's.
+    # Otherwise the target allows a residue class excluded by the source;
+    # operations fixing only a lower-dimensional subspace can't cover it.
+    if not set(map(tuple, old.cen_ops)) <= set(map(tuple, new.cen_ops)):
+        return True
+
     den = type(old.sym_ops[0]).DEN
     target = [(op.tran, _fixed_hkl(op)) for op in new]
     for op in old.sym_ops:
@@ -208,7 +206,7 @@ def _absence_lost(old: GroupOps, new: GroupOps) -> bool:
         fixed = _fixed_hkl(op)
         normal = next((v for v in fixed if any(v)), None)
         if normal is None:
-            # Identity centring translations already agree.
+            # Centring translations have already been checked.
             continue
         axis = next((_cross(normal, v) for v in fixed if any(_cross(normal, v))), None)
         residues: Iterable[Vector]
@@ -250,10 +248,6 @@ def symmetry_reintegration_reason(before: str, after: str) -> str | None:
     if source.hall == requested.hall:
         return None
     old, new = source.operations(), requested.operations()
-    if not old.has_same_centring(new) or _negated_rotations(old) != _negated_rotations(
-        new
-    ):
-        return "the indexing symmetry constraints change"
     if _absence_lost(old, new):
         return "the new space group allows reflections excluded by the original integration"
     return None

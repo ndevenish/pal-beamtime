@@ -437,8 +437,11 @@ def test_kind_and_approaches_must_agree(factory):
         ("P222", "P212121", None),
         ("P212121", "P222", "allows reflections"),
         ("P41", "P43", None),
-        ("C222", "P222", "indexing symmetry constraints"),
-        ("P1", "P222", "indexing symmetry constraints"),
+        ("P3121", "P31", None),
+        ("P3121", "P3", "allows reflections"),
+        ("C222", "P222", "allows reflections"),
+        ("P222", "C222", None),
+        ("P1", "P222", None),
         ("Pmmm", "Pnnn:2", None),
         ("Pnnn:2", "Pmmm", "allows reflections"),
     ],
@@ -453,12 +456,21 @@ def test_space_group_reintegration_rule(before, after, reason):
         assert why is not None and reason in why
 
 
-def test_dataset_crystal_overrides_plan_independent_results(factory, db, clock):
+@pytest.mark.parametrize(
+    "source_group,target_group,cell,next_cell",
+    [
+        ("P222", "P212121", [44.9, 45.4, 117.6], [45, 46, 118, 90, 90, 90]),
+        ("P3121", "P31", [44.9, 44.9, 117.6, 90, 90, 120], [45, 45, 118, 90, 90, 120]),
+    ],
+)
+def test_dataset_crystal_overrides_plan_independent_results(
+    factory, db, clock, source_group, target_group, cell, next_cell
+):
     from pal.jobs import render_script
     from pal.pipeline import plan_reduce
 
     samples = factory.data["samples"]
-    samples["ctxm"]["space_group"] = "P222"
+    samples["ctxm"].update(space_group=source_group, unit_cell=cell)
     shared = {"sample": "ctxm"}
     config, scheduler, _ = setup(
         factory,
@@ -477,7 +489,7 @@ def test_dataset_crystal_overrides_plan_independent_results(factory, db, clock):
     factory.write(
         datasets={
             "base": shared,
-            "trial": {**shared, "space_group": "P 21 21 21"},
+            "trial": {**shared, "space_group": target_group},
         }
     )
     safe = scheduler.config = factory.load()
@@ -489,8 +501,8 @@ def test_dataset_crystal_overrides_plan_independent_results(factory, db, clock):
     assert impact.rerun["integrate"] == []
     assert [c.target for c in impact.rerun["reduce"]] == ["dataset:trial"]
     script = render_script(safe, edited)
-    assert "reduce_symmetry.py P212121" in script
-    assert "symmetry.space_group=P212121" in script
+    assert f"reduce_symmetry.py {target_group}" in script
+    assert f"symmetry.space_group={target_group}" in script
 
     run_until_idle(scheduler)
     assert len(db.jobs(stage="integrate")) == 2
@@ -499,7 +511,7 @@ def test_dataset_crystal_overrides_plan_independent_results(factory, db, clock):
     factory.write(
         datasets={
             "base": shared,
-            "trial": {**shared, "space_group": "P212121", "unit_cell": [45, 46, 118]},
+            "trial": {**shared, "space_group": target_group, "unit_cell": next_cell},
         }
     )
     changed = scheduler.config = factory.load()
@@ -515,8 +527,8 @@ def test_dataset_crystal_overrides_plan_independent_results(factory, db, clock):
     for job in complete.integrate_jobs.values():
         assert job["state"] == "done"
         sample = job["inputs"]["context"]["sample"]
-        assert sample["space_group"] == "P212121"
-        assert sample["unit_cell"] == [45, 46, 118, 90, 90, 90]
+        assert sample["space_group"] == target_group
+        assert sample["unit_cell"] == next_cell
     assert len(db.jobs(stage="integrate")) == 4
 
 
