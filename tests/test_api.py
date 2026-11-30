@@ -609,6 +609,177 @@ def test_approach_new_and_current(app_client):
     assert r.status_code == 400 and "current" in r.json()["detail"][0]
 
 
+def test_retire_and_restore_builtin_approach(app_client):
+    client, engine = app_client
+    stage, name = "integrate", "pedestal-v1"
+    fingerprint = engine.config.approach(stage, name)[1].fingerprint()
+
+    dataset = {
+        "name": "pinned",
+        "sample": "cld",
+        "runs": "2",
+        "approaches": {stage: name},
+    }
+
+    def save(response):
+        assert response.status_code == 200, response.text
+        preview = response.json()
+        result = client.post(
+            "/api/config/commit",
+            json={key: preview[key] for key in ("new_text", "base_hash", "renames")},
+        )
+        assert result.status_code == 200, result.text
+
+    save(
+        client.post(
+            "/api/config/datasets/preview", json={**dataset, "base_hash": _base(engine)}
+        )
+    )
+    save(
+        client.post(
+            "/api/config/approaches/preview",
+            json={
+                "stage": stage,
+                "name": "derived",
+                "extends": name,
+                "base_hash": _base(engine),
+            },
+        )
+    )
+
+    def retire(retired):
+        response = client.post(
+            "/api/config/approaches/retire/preview",
+            json={
+                "stage": stage,
+                "name": name,
+                "retired": retired,
+                "base_hash": _base(engine),
+            },
+        )
+        assert response.status_code == 200, response.text
+        preview = response.json()
+        assert preview["impact"]["empty"]
+        save(response)
+
+    retire(True)
+    approach = engine.config.approach(stage, name)[1]
+    assert approach.retired and approach.fingerprint() == fingerprint
+    assert name not in client.get("/api/runs/1").json()["integrate_approaches"]
+    stages = client.get("/api/config/datasets").json()["stages"]
+    assert (
+        name not in next(item for item in stages if item["stage"] == stage)["available"]
+    )
+    body = {"stage": stage, "name": name, "base_hash": _base(engine)}
+    assert (
+        client.post("/api/config/approaches/current/preview", json=body).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/config/approaches/preview",
+            json={**body, "name": "derived", "extends": name},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/config/datasets/preview",
+            json={
+                "name": "uses-retired",
+                "base_hash": _base(engine),
+                "approaches": {stage: name},
+            },
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/resubmit",
+            json={"stage": stage, "targets": [f"run:1@{name}"], "force": True},
+        ).status_code
+        == 400
+    )
+
+    assert not engine.config.approach(stage, "derived")[1].retired
+    save(
+        client.post(
+            "/api/config/datasets/preview",
+            json={
+                **dataset,
+                "original": "pinned",
+                "name": "renamed",
+                "base_hash": _base(engine),
+            },
+        )
+    )
+    assert engine.config.datasets["renamed"].approaches[stage] == name
+
+    retire(False)
+    restored = engine.config.approach(stage, name)[1]
+    assert not restored.retired and restored.fingerprint() == fingerprint
+    assert name in client.get("/api/runs/1").json()["integrate_approaches"]
+
+
+@pytest.mark.parametrize("delete_jobs", [False, True])
+def test_delete_approach_with_optional_job_outputs(app_client, delete_jobs):
+    client, engine = app_client
+    stage, name = "integrate", "tuned-v2"
+    body = {"base_hash": _base(engine), "stage": stage, "name": name}
+    response = client.post(
+        "/api/config/approaches/preview", json={**body, "extends": "default-v1"}
+    )
+    assert response.status_code == 200, response.text
+    assert (
+        client.post(
+            "/api/config/commit",
+            json={key: response.json()[key] for key in ("new_text", "base_hash")},
+        ).status_code
+        == 200
+    )
+
+    proc = engine.config.visit.proc_path()
+    workdir = proc / stage / name / "0000001-12345678"
+    workdir.mkdir(parents=True)
+    (workdir / "run.log").write_text("test result")
+    job_id = engine.db.create_job(
+        stage=stage,
+        target="run:1",
+        approach=name,
+        fingerprint="test",
+        input_hash="12345678",
+        inputs={},
+        workdir=str(workdir),
+    )
+    engine.db.update_job(job_id, state="done")
+    response = client.post(
+        "/api/config/approaches/delete/preview",
+        json={**body, "base_hash": _base(engine)},
+    )
+    assert response.status_code == 200, response.text
+    preview = response.json()
+    assert "run:1" in preview["notes"][0]
+    assert preview["delete_approach"]["job_ids"] == [job_id]
+    assert preview["delete_outputs"] == [f"{stage}: {workdir.relative_to(proc)}"]
+    options = {key: preview[key] for key in ("new_text", "base_hash")}
+    if delete_jobs:
+        options.update(
+            {key: preview[key] for key in ("delete_approach", "delete_outputs")}
+        )
+        stale = {
+            **options,
+            "delete_approach": {**preview["delete_approach"], "job_ids": []},
+        }
+        assert client.post("/api/config/commit", json=stale).status_code == 409
+        assert workdir.exists() and engine.db.job(job_id) is not None
+
+    result = client.post("/api/config/commit", json=options)
+    assert result.status_code == 200, result.text
+    assert name not in engine.config.approaches[stage].available
+    assert workdir.exists() is not delete_jobs
+    assert (engine.db.job(job_id) is None) is delete_jobs
+
+
 def test_raw_editor(app_client):
     client, engine = app_client
     raw = client.get("/api/config/raw").json()

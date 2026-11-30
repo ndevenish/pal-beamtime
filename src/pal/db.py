@@ -748,6 +748,7 @@ class Database:
         *,
         stage: str | None = None,
         target: str | None = None,
+        approach: str | None = None,
         states: tuple[str, ...] | None = None,
         limit: int | None = None,
         cleared: bool | None = None,
@@ -760,6 +761,9 @@ class Database:
         if stage:
             clauses.append("stage=?")
             args.append(stage)
+        if approach is not None:
+            clauses.append("approach=?")
+            args.append(approach)
         if target:
             clauses.append("target=?")
             args.append(target)
@@ -876,14 +880,22 @@ class Database:
                     ),
                 ).fetchall()
             ]
-            if not ids:
-                return 0
-            marks = ",".join("?" * len(ids))
-            conn.execute(f"DELETE FROM products WHERE job_id IN ({marks})", ids)
-            conn.execute(f"DELETE FROM notifications WHERE job_id IN ({marks})", ids)
-            conn.execute(f"DELETE FROM jobs WHERE id IN ({marks})", ids)
-            self.bump(conn)
-            return len(ids)
+            return self._delete_jobs(conn, ids)
+
+    def delete_jobs(self, ids: list[int]) -> int:
+        with self.connect() as conn:
+            return self._delete_jobs(conn, ids)
+
+    def _delete_jobs(self, conn: sqlite3.Connection, ids: list[int]) -> int:
+        if not ids:
+            return 0
+        conn.executemany("DELETE FROM products WHERE job_id=?", ((id_,) for id_ in ids))
+        conn.executemany(
+            "DELETE FROM notifications WHERE job_id=?", ((id_,) for id_ in ids)
+        )
+        conn.executemany("DELETE FROM jobs WHERE id=?", ((id_,) for id_ in ids))
+        self.bump(conn)
+        return len(ids)
 
     # Renaming a dataset (rename.py)
 

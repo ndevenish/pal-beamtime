@@ -404,6 +404,7 @@ class Approach(Strict):
     # `note`: what the approach is for, for people. It isn't inherited and,
     # like `extends`, isn't in the fingerprint, so it changes no results.
     note: str | None = None
+    retired: bool = False
     script: str | None = None
     extends: str | None = None
     series_repeat: int | None = None
@@ -420,12 +421,14 @@ class Approach(Strict):
         data["params"] = params
         data["extends"] = self.extends
         data["note"] = self.note
+        data["retired"] = self.retired
         return Approach(**data)
 
     def fingerprint(self) -> str:
         # `extends` is excluded: the resolved fields are what the job runs
         blob = json.dumps(
-            self.model_dump(mode="json", exclude={"extends", "note"}), sort_keys=True
+            self.model_dump(mode="json", exclude={"extends", "note", "retired"}),
+            sort_keys=True,
         )
         return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
@@ -446,6 +449,11 @@ class Approach(Strict):
 class StageApproaches(Strict):
     current: str
     available: dict[str, Approach] = {}
+
+    def selectable(self) -> list[str]:
+        return sorted(
+            name for name, approach in self.available.items() if not approach.retired
+        )
 
 
 # Stages a dataset can pin an approach for: per run (a run is processed with
@@ -794,15 +802,15 @@ def _resolve_extends(
             out = approach
         else:
             base_name = approach.extends
-            if base_name in seen:
-                raise ValueError(
-                    f"{stage} approaches extend in a loop: {' -> '.join((*seen, base_name))}"
-                )
             if base_name == name:
                 # Extending a built-in of the same name: use the built-in itself
                 if name not in builtin:
                     raise ValueError(f"{stage} approach {name!r} extends itself")
                 base = builtin[name]
+            elif base_name in seen:
+                raise ValueError(
+                    f"{stage} approaches extend in a loop: {' -> '.join((*seen, base_name))}"
+                )
             elif base_name in available:
                 base = resolve(base_name, (*seen, name))
             else:

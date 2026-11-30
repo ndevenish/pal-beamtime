@@ -292,6 +292,11 @@ export function DatasetForm({
               <MenuItem value="">
                 <em>(follow current: {c.current})</em>
               </MenuItem>
+              {v.approaches[c.stage] && !c.available.includes(v.approaches[c.stage]) && (
+                <MenuItem value={v.approaches[c.stage]} disabled>
+                  {v.approaches[c.stage]} (retired)
+                </MenuItem>
+              )}
               {c.available.map((a) => (
                 <MenuItem key={a} value={a}>
                   {a}

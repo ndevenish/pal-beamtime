@@ -50,12 +50,14 @@ from ..config_edit import (
     Proposal,
     add_ranges,
     approach_usage,
+    check_retired_selections,
     delete_approach,
     delete_entry,
     load_doc,
     move_datasets,
     parse_cell,
     range_table,
+    retire_approach,
     sample_usage,
     set_approach,
     set_approach_note,
@@ -1124,6 +1126,12 @@ class ImpactOut(Model):
     warnings_removed: list[str]
 
 
+class ApproachDeletion(Model):
+    stage: str
+    name: str
+    job_ids: list[int]
+
+
 class Preview(Model):
     message: str
     base_hash: str
@@ -1141,8 +1149,9 @@ class Preview(Model):
     )
     delete_outputs: list[str] = Field(
         default=[],
-        description="dataset output directories removed by a confirmed deletion",
+        description="job output directories removed by a confirmed deletion",
     )
+    delete_approach: ApproachDeletion | None = None
 
 
 class CommitBody(WhoBody):
@@ -1159,6 +1168,7 @@ class CommitBody(WhoBody):
     delete_outputs: list[str] = Field(
         default=[], description="output directories listed in the deletion preview"
     )
+    delete_approach: ApproachDeletion | None = None
 
 
 class Committed(Model):
@@ -1292,11 +1302,13 @@ class RangesBody(Model):
 class ApproachUsage(Model):
     current: bool
     datasets: list[str]
+    extends: list[str]
     jobs: int
 
 
 class ApproachRow(Model):
     name: str
+    retired: bool
     note: str | None
     fingerprint: str
     extends: str | None
@@ -1358,6 +1370,10 @@ class DeleteApproachBody(Model):
     base_hash: str
     stage: str
     name: str
+
+
+class RetireApproachBody(CurrentApproachBody):
+    retired: bool
 
 
 class RawConfig(Model):
@@ -1805,18 +1821,20 @@ def _save_note(engine: Engine, edit: Edit, message: str, who: str) -> Committed:
     return Committed(new_hash=new_hash)
 
 
-def _dataset_output_dirs(engine: Engine, name: str) -> list[tuple[str, Path]]:
-    """Dataset reduction and downstream workdirs, all constrained to proc/."""
-    jobs = [
+def _dataset_jobs(db: Database, name: str) -> list[dict]:
+    return [
         job
         for stage in ("reduce", "xes_reduce", "downstream")
-        for job in engine.db.jobs(stage=stage)
+        for job in db.jobs(stage=stage)
         if (
             job["target"] == f"dataset:{name}"
             if stage != "downstream"
             else job["target"].startswith(f"product:{name}/")
         )
     ]
+
+
+def _job_output_dirs(engine: Engine, jobs: list[dict]) -> list[tuple[str, Path]]:
     proc = engine.config.visit.proc_path().resolve()
     found: dict[Path, str] = {}
     for job in jobs:
@@ -2066,7 +2084,7 @@ def build_router(engine: Engine) -> APIRouter:
                 ]
             ],
             plan=_plan_summary(plan, str(cfg.visit.root)) if plan else None,
-            integrate_approaches=sorted(cfg.approaches["integrate"].available),
+            integrate_approaches=cfg.approaches["integrate"].selectable(),
             context=plan.context if plan else None,
             problems=problems,
             files=[FileInfo.model_validate(f) for f in engine.db.files(run)],
@@ -2591,31 +2609,51 @@ def build_router(engine: Engine) -> APIRouter:
     @api.post("/resubmit")
     def resubmit(body: TargetsBody, request: Request) -> Outcome:
         """Queue targets with their current inputs, unless already done or active."""
-        check_stage(body.stage)
-        targets = list(body.targets or [])
-        if body.runs:
-            if body.stage not in ("characterise", "integrate", "xes"):
-                raise _invalid(f"{body.stage} targets aren't runs")
-            try:
-                seen = [r["run"] for r in engine.db.runs()]
-                run_list = expand(body.runs, seen)
-            except ValueError as e:
-                raise _invalid(str(e)) from e
+        with engine.lock:
+            check_stage(body.stage)
+            targets = list(body.targets or [])
             if body.stage in RUN_STAGES:
-                # Each run with every approach it is needed with
                 cfg = engine.config
-                for r in run_list:
-                    row = engine.db.run(r)
-                    targets += (
-                        run_stage_targets(cfg, engine.db, row, body.stage)
-                        if row
-                        else [run_target(r)]
-                    )
-            else:
-                targets += [f"run:{r}" for r in run_list]
-        outcome = engine.scheduler.request(
-            body.stage, targets, who(request, body.who), force=body.force
-        )
+                for target in targets:
+                    _, _, selected = target.partition("@")
+                    name = selected.split("@", 1)[0]
+                    approach = cfg.approaches[body.stage].available.get(name)
+                    if approach is not None and approach.retired:
+                        try:
+                            run, _, crystal = split_stage_target(
+                                cfg, body.stage, target
+                            )
+                        except ValueError as e:
+                            raise _invalid(str(e)) from e
+                        handle = stage_target(cfg, body.stage, run, name, crystal)
+                        row = engine.db.run(run)
+                        if row is None or handle not in run_stage_targets(
+                            cfg, engine.db, row, body.stage
+                        ):
+                            raise _invalid(f"{body.stage} approach {name!r} is retired")
+            if body.runs:
+                if body.stage not in ("characterise", "integrate", "xes"):
+                    raise _invalid(f"{body.stage} targets aren't runs")
+                try:
+                    seen = [r["run"] for r in engine.db.runs()]
+                    run_list = expand(body.runs, seen)
+                except ValueError as e:
+                    raise _invalid(str(e)) from e
+                if body.stage in RUN_STAGES:
+                    # Each run with every approach it is needed with
+                    cfg = engine.config
+                    for r in run_list:
+                        row = engine.db.run(r)
+                        targets += (
+                            run_stage_targets(cfg, engine.db, row, body.stage)
+                            if row
+                            else [run_target(r)]
+                        )
+                else:
+                    targets += [f"run:{r}" for r in run_list]
+            outcome = engine.scheduler.request(
+                body.stage, targets, who(request, body.who), force=body.force
+            )
         engine.invalidate()
         return Outcome(stage=body.stage, outcome=outcome)
 
@@ -3070,10 +3108,15 @@ def _config_routes(
     def base_hash() -> str:
         return engine.editor.read()[1]
 
-    def preview(change: Edit | str, message: str, given_hash: str) -> Preview:
+    def preview(
+        change: Edit | str,
+        message: str,
+        given_hash: str,
+        renames: dict[str, str] | None = None,
+    ) -> Preview:
         try:
             proposal = engine.editor.propose(
-                change, given_hash, message, current=engine.config
+                change, given_hash, message, current=engine.config, renames=renames
             )
         except EditError as e:
             raise _invalid(e.problems) from e
@@ -3149,10 +3192,14 @@ def _config_routes(
         background loop, which would otherwise start the new name afresh."""
         with engine.lock:
             before = after = None
-            if body.renames or body.delete_dataset:
+            deletion = body.delete_approach
+            if deletion and (body.delete_dataset or body.renames):
+                raise _invalid("Confirm the approach deletion separately")
+            if body.renames or body.delete_dataset or deletion:
                 try:
                     before = engine.editor.validate(engine.editor.read()[0])
                     after = engine.editor.validate(body.new_text)
+                    check_retired_selections(before, after, body.renames)
                 except EditError as e:
                     raise _invalid(e.problems) from e
                 problems = [
@@ -3164,18 +3211,47 @@ def _config_routes(
                     raise _invalid(problems)
             staged: list[tuple[Path, Path]] = []
             trash: Path | None = None
-            if body.delete_dataset:
-                name = body.delete_dataset
-                if (
-                    before is None
-                    or after is None
-                    or name not in before.datasets
-                    or name in after.datasets
-                ):
-                    raise HTTPException(400, "The preview does not delete this dataset")
+            jobs_to_remove = []
+            if body.delete_dataset or deletion:
                 if engine.editor.read()[1] != body.base_hash:
                     raise HTTPException(409, "The config changed since this preview")
-                outputs = _dataset_output_dirs(engine, name)
+                if deletion:
+                    stage, name = deletion.stage, deletion.name
+                    if (
+                        before is None
+                        or after is None
+                        or stage not in STAGES
+                        or name not in before.approaches[stage].available
+                        or name in after.approaches[stage].available
+                    ):
+                        raise _invalid("The preview does not delete this approach")
+                    jobs_to_remove = engine.db.jobs(stage=stage, approach=name)
+                    if sorted(job["id"] for job in jobs_to_remove) != deletion.job_ids:
+                        raise HTTPException(
+                            409, "Approach jobs changed since the preview"
+                        )
+                    outputs = _job_output_dirs(engine, jobs_to_remove)
+                    expected_parent = (
+                        engine.config.visit.proc_path().resolve() / stage / name
+                    )
+                    if any(path.parent != expected_parent for _, path in outputs):
+                        raise HTTPException(
+                            409, "An output is outside the approach directory"
+                        )
+                else:
+                    assert body.delete_dataset is not None
+                    name = body.delete_dataset
+                    if (
+                        before is None
+                        or after is None
+                        or name not in before.datasets
+                        or name in after.datasets
+                    ):
+                        raise HTTPException(
+                            400, "The preview does not delete this dataset"
+                        )
+                    jobs_to_remove = _dataset_jobs(engine.db, name)
+                    outputs = _job_output_dirs(engine, jobs_to_remove)
                 listed = [
                     f"{stage}: {path.relative_to(engine.config.visit.proc_path().resolve())}"
                     for stage, path in outputs
@@ -3183,18 +3259,11 @@ def _config_routes(
                 if listed != body.delete_outputs:
                     raise HTTPException(
                         409,
-                        "Dataset outputs changed since the preview; check the deletion again",
+                        "Job outputs changed since the preview; check the deletion again",
                     )
-                # Stop matching active work before moving its workdirs out of proc/.
-                for stage in ("reduce", "xes_reduce", "downstream"):
-                    for job in engine.db.jobs(stage=stage):
-                        matches = (
-                            job["target"] == f"dataset:{name}"
-                            if stage != "downstream"
-                            else job["target"].startswith(f"product:{name}/")
-                        )
-                        if matches and job["state"] in ACTIVE_STATES:
-                            engine.scheduler.cancel(job["id"], who(request, body.who))
+                for job in jobs_to_remove:
+                    if job["state"] in ACTIVE_STATES:
+                        engine.scheduler.cancel(job["id"], who(request, body.who))
                 if outputs:
                     trash = Path(
                         tempfile.mkdtemp(
@@ -3212,7 +3281,7 @@ def _config_routes(
                                 shutil.move(str(destination), str(source))
                         shutil.rmtree(trash, ignore_errors=True)
                         raise HTTPException(
-                            500, f"Could not stage dataset outputs: {e}"
+                            500, f"Could not stage job outputs: {e}"
                         ) from e
             try:
                 new_hash = engine.editor.commit(
@@ -3220,6 +3289,7 @@ def _config_routes(
                     body.base_hash,
                     who(request, body.who),
                     body.message or "Config edit",
+                    renames=body.renames,
                 )
             except ConflictError as e:
                 for source, destination in reversed(staged):
@@ -3247,8 +3317,10 @@ def _config_routes(
                     rename_dataset(engine.db, before, after, old, new)
             if body.delete_dataset:
                 engine.db.delete_dataset_jobs(body.delete_dataset)
-                if trash:
-                    shutil.rmtree(trash)
+            elif deletion:
+                engine.db.delete_jobs(deletion.job_ids)
+            if trash:
+                shutil.rmtree(trash)
             engine.maybe_reload(force=True)
         engine.invalidate()
         return Committed(new_hash=new_hash)
@@ -3399,7 +3471,7 @@ def _config_routes(
                     stage=stage,
                     label=label,
                     current=cfg.approaches[stage].current,
-                    available=sorted(cfg.approaches[stage].available),
+                    available=cfg.approaches[stage].selectable(),
                 )
                 for stage, label in DATASET_STAGE_LABELS.items()
                 if cfg.xes.enabled or not stage.startswith("xes")
@@ -3470,8 +3542,10 @@ def _config_routes(
         message = f"{verb} dataset {name}" + (
             f" (was {original})" if original and original != name else ""
         )
-        result = preview(edit, message, body.base_hash)
-        if original and original != name and original in engine.config.datasets:
+        renaming = original and original != name and original in engine.config.datasets
+        renames = {original: name} if original and renaming else None
+        result = preview(edit, message, body.base_hash, renames=renames)
+        if original and renaming:
             moving = {
                 stage: len(engine.db.jobs(stage=stage, target=dataset_target(original)))
                 for stage in ("reduce", "xes_reduce")
@@ -3492,7 +3566,9 @@ def _config_routes(
         )
         result.delete_outputs = [
             f"{stage}: {path.relative_to(engine.config.visit.proc_path().resolve())}"
-            for stage, path in _dataset_output_dirs(engine, body.key)
+            for stage, path in _job_output_dirs(
+                engine, _dataset_jobs(engine.db, body.key)
+            )
         ]
         return result
 
@@ -3733,6 +3809,7 @@ def _config_routes(
                 ApproachRow(
                     name=name,
                     note=a.note,
+                    retired=a.retired,
                     fingerprint=a.fingerprint(),
                     extends=a.extends,
                     script=a.script,
@@ -3761,6 +3838,8 @@ def _config_routes(
         stage, name = body.stage, body.name
         if stage not in STAGES or name not in engine.config.approaches[stage].available:
             raise _invalid(f"Unknown {stage} approach {name!r}")
+        if engine.config.approaches[stage].available[name].retired:
+            raise _invalid(f"{stage} approach {name!r} is retired")
         return preview(
             set_current_approach(stage, name),
             f"Make {name} the current {stage} approach",
@@ -3795,9 +3874,9 @@ def _config_routes(
             raise _invalid("A new approach must extend an existing one")
         if original is not None and original != name:
             usage = approach_usage(engine.config, engine.db, stage, original)
-            if usage["jobs"] or usage["datasets"]:
+            if usage["jobs"] or usage["datasets"] or usage["extends"]:
                 raise _invalid(
-                    f"{original!r} has results or is used by datasets, so it can't "
+                    f"{original!r} has results or is referenced in the config, so it can't "
                     "be renamed. Make a new approach instead."
                 )
         try:
@@ -3847,20 +3926,100 @@ def _config_routes(
             body.base_hash,
         )
 
-    @api.post("/config/approaches/delete/preview")
-    def approach_delete_preview(body: DeleteApproachBody) -> Preview:
-        if body.stage not in STAGES:
-            raise _invalid(f"Unknown stage {body.stage!r}")
-        usage = approach_usage(engine.config, engine.db, body.stage, body.name)
-        if usage["datasets"]:
-            raise _invalid(
-                f"{body.name!r} is used by datasets {', '.join(usage['datasets'])}"
-            )
-        return preview(
-            delete_approach(body.stage, body.name),
-            f"Delete {body.stage} approach {body.name}",
+    @api.post("/config/approaches/retire/preview")
+    def approach_retire_preview(body: RetireApproachBody) -> Preview:
+        stage, name = body.stage, body.name
+        if stage not in STAGES or name not in engine.config.approaches[stage].available:
+            raise _invalid(f"Unknown {stage} approach {name!r}")
+        verb = "Retire" if body.retired else "Restore"
+        result = preview(
+            retire_approach(stage, name, body.retired),
+            f"{verb} {stage} approach {name}",
             body.base_hash,
         )
+        if body.retired:
+            result.notes.append("Existing selections and job results are preserved.")
+        return result
+
+    @api.post("/config/approaches/delete/preview")
+    def approach_delete_preview(body: DeleteApproachBody) -> Preview:
+        stage, name = body.stage, body.name
+        with engine.lock:
+            if (
+                stage not in STAGES
+                or name not in engine.config.approaches[stage].available
+            ):
+                raise _invalid(f"Unknown {stage} approach {name!r}")
+            if name in BUILTIN_APPROACHES.get(stage, {}):
+                raise _invalid("Built-in approaches can be retired")
+            usage = ApproachUsage(
+                **approach_usage(engine.config, engine.db, stage, name)
+            )
+            jobs = engine.db.jobs(stage=stage, approach=name)
+            targets = sorted({job["target"] for job in jobs})
+            summary = (
+                f"{len(jobs)} jobs across {len(targets)} targets"
+                + (f" ({', '.join(targets[:20])})" if targets else "")
+                + (
+                    f" and {len(targets) - 20} more targets"
+                    if len(targets) > 20
+                    else ""
+                )
+            )
+            references = []
+            if usage.current:
+                references.append(f"current {stage} approach")
+            if usage.datasets:
+                references.append(f"datasets {', '.join(usage.datasets)}")
+            if usage.extends:
+                references.append(f"extended by {', '.join(usage.extends)}")
+            if references:
+                raise _invalid(
+                    [
+                        f"Move references before deleting {name} ({', '.join(references)}).",
+                        summary,
+                    ]
+                )
+            result = preview(
+                delete_approach(stage, name),
+                f"Delete {stage} approach {name}",
+                body.base_hash,
+            )
+            result.notes.append(summary)
+            active = sum(job["state"] in ACTIVE_STATES for job in jobs)
+            if active:
+                result.notes.append(
+                    f"Deleting the jobs also cancels {active} active jobs."
+                )
+            job_ids = {job["id"] for job in jobs}
+            consumers = {
+                "integrate": ("reduce", "integrate_jobs"),
+                "xes": ("xes_reduce", "xes_jobs"),
+                "reduce": ("downstream", "reduce_job"),
+            }.get(stage)
+            if job_ids and consumers:
+                consumer_stage, input_key = consumers
+                dependent_jobs = 0
+                for job in engine.db.jobs(stage=consumer_stage):
+                    inputs = (job["inputs"] or {}).get(input_key)
+                    upstream = [inputs] if input_key == "reduce_job" else inputs or []
+                    if job_ids.intersection(upstream):
+                        dependent_jobs += 1
+                if dependent_jobs:
+                    result.notes.append(
+                        f"{dependent_jobs} {consumer_stage} jobs used these results. "
+                        "Their job history and output directories are kept."
+                    )
+            if jobs:
+                result.delete_approach = ApproachDeletion(
+                    stage=stage, name=name, job_ids=sorted(job_ids)
+                )
+                proc = engine.config.visit.proc_path().resolve()
+                result.delete_outputs = [
+                    f"{job_stage}: {path.relative_to(proc)}"
+                    for job_stage, path in _job_output_dirs(engine, jobs)
+                ]
+            return result
 
     # Raw YAML
 

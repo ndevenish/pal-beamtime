@@ -584,6 +584,52 @@ def move_datasets(stage: str, source: str, target: str | None) -> Edit:
     return edit
 
 
+def retire_approach(stage: str, name: str, retired: bool) -> Edit:
+    def edit(doc: CommentedMap) -> None:
+        stage_map = _section(_section(doc, "approaches"), stage)
+        stage_map.setdefault("current", BUILTIN_CURRENT[stage])
+        available = _section(stage_map, "available")
+        if name not in available:
+            available[name] = CommentedMap(extends=name)
+        if retired:
+            available[name]["retired"] = True
+        else:
+            available[name].pop("retired", None)
+            if dict(available[name]) == {"extends": name}:
+                del available[name]
+
+    return edit
+
+
+def check_retired_selections(
+    before: Config, after: Config, renames: dict[str, str] | None = None
+) -> None:
+    """Existing references survive retirement; new selections require an active recipe."""
+
+    def check(stage: str, name: str | None, previous: str | None) -> None:
+        if name is not None and name != previous:
+            approach = after.approaches[stage].available.get(name)
+            if approach is not None and approach.retired:
+                raise EditError(f"{stage} approach {name!r} is retired")
+
+    for stage, choices in after.approaches.items():
+        old = before.approaches[stage]
+        check(stage, choices.current, old.current)
+        for name, approach in choices.available.items():
+            previous = old.available.get(name)
+            if approach.extends != name:  # built-in override
+                check(stage, approach.extends, previous.extends if previous else None)
+    old_names = {new: old for old, new in (renames or {}).items()}
+    for name, rule in after.datasets.items():
+        previous_rule = before.datasets.get(old_names.get(name, name))
+        for stage, approach_name in rule.approaches.items():
+            check(
+                stage,
+                approach_name,
+                previous_rule.approaches.get(stage) if previous_rule else None,
+            )
+
+
 def delete_approach(stage: str, name: str) -> Edit:
     def edit(doc: CommentedMap) -> None:
         stage_map = (doc.get("approaches") or {}).get(stage) or {}
@@ -800,6 +846,7 @@ class ConfigEditor:
         base_hash: str | None,
         message: str,
         current: Config | None = None,
+        renames: dict[str, str] | None = None,
     ) -> Proposal:
         """Apply an edit (or replace the whole text) without saving it."""
         old_text, old_hash = self.read()
@@ -819,13 +866,21 @@ class ConfigEditor:
             old_config = config_from_text(old_text, self.path)
         except Exception:  # noqa: BLE001 - the file on disk is broken: compare to what's running
             old_config = current or new_config
+        check_retired_selections(old_config, new_config, renames)
         impact = compute_impact(old_config, new_config, self.db)
         return Proposal(message, old_hash, old_text, new_text, new_config, impact)
 
-    def commit(self, new_text: str, base_hash: str, who: str, message: str) -> str:
+    def commit(
+        self,
+        new_text: str,
+        base_hash: str,
+        who: str,
+        message: str,
+        renames: dict[str, str] | None = None,
+    ) -> str:
         """Write previewed text, if the file is still what was previewed."""
         new_text = new_text.replace("\r\n", "\n")
-        self.validate(new_text)
+        new_config = self.validate(new_text)
         old_text, old_hash = self.read()
         if old_hash != base_hash:
             raise ConflictError(
@@ -834,6 +889,12 @@ class ConfigEditor:
             )
         if old_text == new_text:
             return old_hash
+        try:
+            old_config = self.validate(old_text)
+        except EditError:
+            pass  # Allow repairing invalid YAML.
+        else:
+            check_retired_selections(old_config, new_config, renames)
         self._backup(old_text)
         self._atomic_write(new_text)
         new_hash = text_hash(new_text)
@@ -946,5 +1007,10 @@ def approach_usage(
     return {
         "current": config.approaches[stage].current == name,
         "datasets": datasets,
+        "extends": sorted(
+            child
+            for child, approach in config.approaches[stage].available.items()
+            if child != name and approach.extends == name
+        ),
         "jobs": n_jobs,
     }

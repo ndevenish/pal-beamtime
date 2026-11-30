@@ -1,6 +1,8 @@
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Checkbox from "@mui/material/Checkbox";
+import FormControlLabel from "@mui/material/FormControlLabel";
 import CircularProgress from "@mui/material/CircularProgress";
 import Dialog from "@mui/material/Dialog";
 import DialogActions from "@mui/material/DialogActions";
@@ -204,6 +206,7 @@ function PreviewDialog({
   const { who, setWho } = useWho();
   const [name, setName] = useState(who);
   const [message, setMessage] = useState(preview.message);
+  const [deleteJobs, setDeleteJobs] = useState(false);
   const notify = useNotify();
   const queryClient = useQueryClient();
   const commit = useMutation({
@@ -217,6 +220,9 @@ function PreviewDialog({
             who: name,
             // A dataset rename moves its results along (rename.py)
             renames: preview.renames,
+            ...(deleteJobs && preview.delete_approach
+              ? { delete_approach: preview.delete_approach, delete_outputs: preview.delete_outputs }
+              : {}),
           },
         }),
       ),
@@ -241,6 +247,27 @@ function PreviewDialog({
               Effect on results
             </Typography>
             <ImpactView impact={preview.impact} notes={preview.notes} />
+            {preview.delete_approach && (
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    checked={deleteJobs}
+                    onChange={(e) => setDeleteJobs(e.target.checked)}
+                  />
+                }
+                label={`Also permanently delete ${preview.delete_approach.job_ids.length} jobs and their outputs`}
+              />
+            )}
+            {deleteJobs && preview.delete_outputs.length > 0 && (
+              <details>
+                <summary>{preview.delete_outputs.length} output directories</summary>
+                <ul>
+                  {preview.delete_outputs.map((path) => (
+                    <li key={path}>{path}</li>
+                  ))}
+                </ul>
+              </details>
+            )}
             <Typography variant="h3" sx={{ mt: 2, mb: 1 }}>
               Change to the config file
             </Typography>

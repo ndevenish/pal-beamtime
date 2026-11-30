@@ -65,11 +65,14 @@ function CurrentForm({ stage, baseHash }: { stage: Stage; baseHash: string }) {
           onChange={(e) => setName(e.target.value)}
           sx={{ minWidth: 220 }}
         >
-          {stage.items.map((it) => (
-            <MenuItem key={it.name} value={it.name}>
-              {it.name}
-            </MenuItem>
-          ))}
+          {stage.items
+            .filter((it) => !it.retired || it.name === stage.current)
+            .map((it) => (
+              <MenuItem key={it.name} value={it.name} disabled={it.retired}>
+                {it.name}
+                {it.retired ? " (retired)" : ""}
+              </MenuItem>
+            ))}
         </TextField>
         <CheckButton checking={edit.checking} disabled={name === stage.current} />
       </Box>
@@ -113,7 +116,10 @@ function ApproachForm({
     : {
         name: "",
         note: "",
-        extends: stage.current,
+        extends:
+          stage.items.find((it) => it.name === stage.current && !it.retired)?.name ??
+          stage.items.find((it) => !it.retired)?.name ??
+          "",
         params: "",
         series_repeat: "",
         group_labels: "",
@@ -179,10 +185,14 @@ function ApproachForm({
         ) : (
           <TextField select label="Extends" value={v.extends} onChange={set("extends")}>
             {stage.items
-              .filter((other) => other.name !== item?.name)
+              .filter(
+                (other) =>
+                  (other.name !== item?.name && !other.retired) || other.name === item?.extends,
+              )
               .map((other) => (
-                <MenuItem key={other.name} value={other.name}>
+                <MenuItem key={other.name} value={other.name} disabled={other.retired}>
                   {other.name}
+                  {other.retired ? " (retired)" : ""}
                 </MenuItem>
               ))}
           </TextField>
@@ -300,13 +310,50 @@ function MoveDatasets({ stage, item, baseHash }: { stage: Stage; item: Item; bas
       >
         <MenuItem value={DEFAULT}>(Default)</MenuItem>
         {stage.items
-          .filter((it) => it.name !== item.name)
+          .filter((it) => it.name !== item.name && !it.retired)
           .map((it) => (
             <MenuItem key={it.name} value={it.name}>
               {it.name}
             </MenuItem>
           ))}
       </TextField>
+      <ErrorAlert error={edit.error} />
+      {edit.dialog}
+    </>
+  );
+}
+
+function RetirementAction({
+  stage,
+  item,
+  baseHash,
+}: {
+  stage: Stage;
+  item: Item;
+  baseHash: string;
+}) {
+  const edit = useConfigEdit();
+  return (
+    <>
+      <Button
+        disabled={edit.checking}
+        onClick={() =>
+          edit.check(() =>
+            call(
+              client.POST("/api/config/approaches/retire/preview", {
+                body: {
+                  base_hash: baseHash,
+                  stage: stage.stage,
+                  name: item.name,
+                  retired: !item.retired,
+                },
+              }),
+            ),
+          )
+        }
+      >
+        {item.retired ? "Restore…" : "Retire…"}
+      </Button>
       <ErrorAlert error={edit.error} />
       {edit.dialog}
     </>
@@ -326,6 +373,7 @@ function ApproachRows({ stage, item, baseHash }: { stage: Stage; item: Item; bas
       <TableRow>
         <TableCell>
           <b>{item.name}</b> {item.name === stage.current && <StateChip state="current" />}
+          {item.retired && <StateChip state="retired" label="Retired" />}
           <Typography variant="body2" color="text.secondary">
             {origin} · {item.fingerprint}
           </Typography>
@@ -376,6 +424,11 @@ function ApproachRows({ stage, item, baseHash }: { stage: Stage; item: Item; bas
         </TableCell>
         <TableCell>
           {item.usage.jobs} jobs
+          {item.usage.extends.length > 0 && (
+            <Typography variant="body2" color="text.secondary">
+              Extended by {item.usage.extends.join(", ")}
+            </Typography>
+          )}
           {item.usage.datasets.length > 0 && (
             <>
               <Typography variant="body2" color="text.secondary">
@@ -386,6 +439,7 @@ function ApproachRows({ stage, item, baseHash }: { stage: Stage; item: Item; bas
           )}
         </TableCell>
         <TableCell>
+          <RetirementAction stage={stage} item={item} baseHash={baseHash} />
           {item.in_file && (
             <Button onClick={() => setOpen(!open)}>{open ? "Close" : "Edit"}</Button>
           )}
@@ -402,7 +456,7 @@ function ApproachRows({ stage, item, baseHash }: { stage: Stage; item: Item; bas
                   item={item}
                   onSaved={() => setOpen(false)}
                 />
-                {!item.usage.datasets.length && item.name !== stage.current && (
+                {!item.builtin && (
                   <DeleteApproach stage={stage.stage} name={item.name} baseHash={baseHash} />
                 )}
               </Box>
@@ -419,7 +473,7 @@ function StageSection({ stage, baseHash }: { stage: Stage; baseHash: string }) {
   return (
     <>
       <SectionTitle>{stage.stage[0].toUpperCase() + stage.stage.slice(1)}</SectionTitle>
-      <CurrentForm key={stage.current} stage={stage} baseHash={baseHash} />
+      <CurrentForm key={baseHash} stage={stage} baseHash={baseHash} />
       <Table>
         <TableHead>
           <TableRow>

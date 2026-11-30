@@ -340,10 +340,16 @@ which confirmed or pending runs it would block, and new file warnings. Saving:
 Renaming a dataset keeps its results: its reduce, XES reduce and dimple
 jobs and products move to the new name, and stay current unless the same
 edit changed what the dataset is made of. (Their directories keep the old
-name.) Samples and approaches that are in use can't be renamed or deleted. Space
-groups and unit cells are checked against each other (gemmi). New approaches
-`extend` an existing one and override its `params`, rather than copying its
-script.
+name.) Samples that are in use can't be renamed or deleted. Space groups and
+unit cells are checked against each other (gemmi). New approaches can
+`extend` an existing one and override its `params`.
+
+On the Approaches page, retire an approach to hide it from new selections.
+Existing dataset assignments, defaults, inherited recipes and job results
+continue to work. Restore it to make it selectable again. Before deleting
+a custom approach, move any references to it. The deletion preview shows
+its job usage and lets you opt into permanently deleting those jobs and
+their output directories. By default, deletion keeps the jobs and files.
 
 ## Optional parts
 

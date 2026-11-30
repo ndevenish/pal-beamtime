@@ -209,6 +209,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/config/approaches/retire/preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Approach Retire Preview */
+    post: operations["approach_retire_preview_api_config_approaches_retire_preview_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/config/commit": {
     parameters: {
       query?: never;
@@ -1457,6 +1474,15 @@ export interface components {
       /** Stage */
       stage: string;
     };
+    /** ApproachDeletion */
+    ApproachDeletion: {
+      /** Job Ids */
+      job_ids: number[];
+      /** Name */
+      name: string;
+      /** Stage */
+      stage: string;
+    };
     /** ApproachNoteBody */
     ApproachNoteBody: {
       /** Name */
@@ -1496,6 +1522,8 @@ export interface components {
       params_yaml: string;
       /** Requires Pdb */
       requires_pdb: boolean;
+      /** Retired */
+      retired: boolean;
       /** Script */
       script: string | null;
       /** Series Repeat */
@@ -1535,6 +1563,8 @@ export interface components {
       current: boolean;
       /** Datasets */
       datasets: string[];
+      /** Extends */
+      extends: string[];
       /** Jobs */
       jobs: number;
     };
@@ -1710,6 +1740,7 @@ export interface components {
     CommitBody: {
       /** Base Hash */
       base_hash: string;
+      delete_approach?: components["schemas"]["ApproachDeletion"] | null;
       /**
        * Delete Dataset
        * @description dataset whose outputs are removed with this config deletion
@@ -2536,9 +2567,10 @@ export interface components {
     Preview: {
       /** Base Hash */
       base_hash: string;
+      delete_approach: components["schemas"]["ApproachDeletion"] | null;
       /**
        * Delete Outputs
-       * @description dataset output directories removed by a confirmed deletion
+       * @description job output directories removed by a confirmed deletion
        * @default []
        */
       delete_outputs: string[];
@@ -2686,6 +2718,17 @@ export interface components {
       label: string;
       /** Wavelength A */
       wavelength_a: number;
+    };
+    /** RetireApproachBody */
+    RetireApproachBody: {
+      /** Base Hash */
+      base_hash: string;
+      /** Name */
+      name: string;
+      /** Retired */
+      retired: boolean;
+      /** Stage */
+      stage: string;
     };
     /** RuleFields */
     RuleFields: {
@@ -3915,6 +3958,39 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["ApproachBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Preview"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  approach_retire_preview_api_config_approaches_retire_preview_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RetireApproachBody"];
       };
     };
     responses: {
