@@ -85,7 +85,11 @@ CREATE TABLE IF NOT EXISTS jobs (
     condor_usage TEXT,
     requested_by TEXT,
     cleared_at REAL,
-    cleared_by TEXT
+    cleared_by TEXT,
+    -- Held by a person (from the Jobs page): not submitted while set, and a
+    -- submitted job is removed from the backend. Always state 'held'
+    held_at REAL,
+    held_by TEXT
 );
 CREATE INDEX IF NOT EXISTS jobs_target ON jobs(stage, target);
 CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state);
@@ -191,6 +195,8 @@ def _add_columns(conn: sqlite3.Connection) -> None:
         ("condor_usage", "TEXT"),
         ("queue_backend", "TEXT"),
         ("promoted_at", "REAL"),
+        ("held_at", "REAL"),
+        ("held_by", "TEXT"),
     ):
         if column not in jobs:
             conn.execute(f"ALTER TABLE jobs ADD COLUMN {column} {kind}")

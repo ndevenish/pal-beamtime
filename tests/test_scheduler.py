@@ -3,6 +3,7 @@ import sqlite3
 import subprocess
 import time
 
+import pytest
 from conftest import FakeBackend
 
 from pal.db import STARTED_FILE, Database
@@ -321,6 +322,120 @@ def test_retry_a_held_job(factory, db, clock):
     assert old["cleared_by"] == "me"
     assert [j["state"] for j in db.jobs(stage="integrate")].count("queued") == 1
     assert scheduler.retry(job["id"], "me") == "not retried: cancelled"
+
+
+def test_hold_a_queued_job_keeps_it_back_until_released(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1])
+    db.annotate([1], {"sample": "cld"})
+    db.confirm([1], "test")
+    scheduler.auto_create()
+    (job,) = db.jobs(stage="integrate")
+    assert job["state"] == "queued"
+
+    scheduler.hold(job["id"], "me")
+    held = db.job(job["id"])
+    assert held["state"] == "held" and held["held_by"] == "me"
+    assert held["held_at"] is not None
+
+    # It is not submitted, and no replacement is made for its target
+    run_until_idle(scheduler)
+    assert backend.submitted == []
+    assert [j["state"] for j in db.jobs(stage="integrate")] == ["held"]
+
+    scheduler.unhold(job["id"], "me")
+    run_until_idle(scheduler)
+    assert len(backend.submitted) == 1
+    assert db.jobs(stage="integrate")[0]["state"] == "done"
+
+
+def test_hold_a_submitted_job_removes_it_from_the_backend(factory, db, clock):
+    class IdleBackend(FakeBackend):
+        """Stays in the queue (never runs); a removed one is gone."""
+
+        def __init__(self):
+            super().__init__()
+            self.removed: list[str] = []
+            self._n = 0
+
+        def submit(self, job, workdir):
+            self.submitted.append(job)
+            self._n += 1
+            return f"idle-{job['id']}-{self._n}"
+
+        def poll(self, jobs):
+            return {
+                j["id"]: (
+                    ("lost", "left the queue")
+                    if j.get("backend_id") in self.removed
+                    else ("submitted", None)
+                )
+                for j in jobs
+            }
+
+        def cancel(self, job):
+            self.removed.append(job["backend_id"])
+
+    backend = IdleBackend()
+    config, scheduler, backend = setup(factory, db, clock, [1], backend=backend)
+    db.annotate([1], {"sample": "cld"})
+    db.confirm([1], "test")
+    run_until_idle(scheduler)
+    (job,) = db.jobs(stage="integrate")
+    assert job["state"] == "submitted"
+
+    scheduler.hold(job["id"], "me")
+    assert backend.removed == [job["backend_id"]]
+    held = db.job(job["id"])
+    assert held["state"] == "held" and held["held_by"] == "me"
+
+    # The backend no longer knows it; that must not fail or move the job
+    scheduler.poll()
+    assert db.job(job["id"])["state"] == "held"
+
+    scheduler.unhold(job["id"], "me")
+    run_until_idle(scheduler)
+    assert len(backend.submitted) == 2
+    again = db.job(job["id"])
+    assert again["state"] == "submitted"
+    assert again["backend_id"] != job["backend_id"] and again["held_by"] is None
+
+
+def test_cannot_hold_a_running_job(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1])
+    db.annotate([1], {"sample": "cld"})
+    db.confirm([1], "test")
+    scheduler.auto_create()
+    (job,) = db.jobs(stage="integrate")
+    db.update_job(job["id"], state="running", submitted_at=1.0)
+
+    with pytest.raises(ValueError, match="running"):
+        scheduler.hold(job["id"], "me")
+    assert db.job(job["id"])["state"] == "running"
+
+
+def test_hold_a_batch_held_job_releases_it_from_condor(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1])
+    db.annotate([1], {"sample": "cld"})
+    db.confirm([1], "test")
+    scheduler.auto_create()
+    (job,) = db.jobs(stage="integrate")
+    db.update_job(job["id"], state="held", message="Permission denied")
+    cancelled = []
+    backend.cancel = cancelled.append
+
+    scheduler.hold(job["id"], "me")
+    assert [j["id"] for j in cancelled] == [job["id"]]
+    held = db.job(job["id"])
+    assert held["state"] == "held" and held["held_by"] == "me"
+    # Holding it again is a no-op
+    scheduler.hold(job["id"], "me")
+    assert [j["id"] for j in cancelled] == [job["id"]]
+
+    scheduler.unhold(job["id"], "me")
+    released = db.job(job["id"])
+    assert released["state"] == "queued" and released["held_by"] is None
+    with pytest.raises(ValueError, match="not held"):
+        scheduler.unhold(job["id"], "me")
 
 
 def test_retry_a_failed_job_clears_it(factory, db, clock):

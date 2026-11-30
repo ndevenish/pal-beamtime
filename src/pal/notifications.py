@@ -129,24 +129,34 @@ def suspect_jobs(db: Database, config: Config, now: float) -> list[Notice]:
 
 @source
 def held_jobs(db: Database, config: Config, now: float) -> list[Notice]:
-    """Jobs the batch system is holding: they won't run until retried."""
-    return [
-        Notice(
-            id=f"held:{job['id']}",
-            severity="warning",
-            title=f"Job {job['id']} is held",
-            text=(
+    """Held jobs: ones a person held (released or retried from the Jobs
+    page), and ones the batch system holds (retried)."""
+    out = []
+    for job in db.jobs(states=("held",)):
+        if job.get("held_by"):
+            text = (
+                f"{_describe(job)} is held by {job['held_by']}. "
+                "It won't run until released or retried (Jobs page, Held)."
+            )
+        else:
+            text = (
                 f"{_describe(job)} is held by the batch system"
                 + (f": {job['message']}" if job.get("message") else "")
                 + ". It won't run until retried (Jobs page, Held)."
-            ),
-            time=job.get("submitted_at") or job["created_at"],
-            job_id=job["id"],
-            link="/jobs?state=held",
-            link_label="held jobs",
+            )
+        out.append(
+            Notice(
+                id=f"held:{job['id']}",
+                severity="warning",
+                title=f"Job {job['id']} is held",
+                text=text,
+                time=job.get("held_at") or job.get("submitted_at") or job["created_at"],
+                job_id=job["id"],
+                link="/jobs?state=held",
+                link_label="held jobs",
+            )
         )
-        for job in db.jobs(states=("held",))
-    ]
+    return out
 
 
 # Events

@@ -144,7 +144,10 @@ class Scheduler:
                     self.db.update_job(job["id"], started_at=started)
             code = read_exit_code(Path(job["workdir"]))
             if code is None:
-                pending_poll.append(job)
+                if not job.get("held_by"):
+                    # A person's hold removed the job from the backend: asking
+                    # about it would say "lost"
+                    pending_poll.append(job)
                 continue
             self._finish(job, code)
             finished += 1
@@ -757,6 +760,40 @@ class Scheduler:
         )
         return True
 
+    def hold(self, job_id: int, who: str | None) -> bool:
+        """Hold an active job at a person's request: it won't be submitted
+        while held, and one that is in the backend's queue (submitted, or held
+        by the batch system) is removed from it. A running job can't be held
+        (its work would be lost): raise for those, and for jobs no longer
+        active. Returns whether it was newly held."""
+        job = self.db.job(job_id)
+        if job is None or job["state"] not in ACTIVE_STATES:
+            raise ValueError(f"not active: {job['state'] if job else 'no such job'}")
+        if job["state"] == "running":
+            raise ValueError("a running job can't be held")
+        if job.get("held_by"):
+            return False  # already held by a person
+        if job["state"] in ("submitted", "held"):
+            self._backend_for(job).cancel(job)
+        self.db.update_job(
+            job_id,
+            state="held",
+            held_at=time.time(),
+            held_by=who or "user",
+        )
+        logger.info("Job %s held by %s", job_id, who or "user")
+        return True
+
+    def unhold(self, job_id: int, who: str | None) -> bool:
+        """Release a job a person held: it goes back to the queue. Raise if it
+        isn't one."""
+        job = self.db.job(job_id)
+        if job is None or job["state"] not in ACTIVE_STATES or not job.get("held_by"):
+            raise ValueError(f"not held: {job['state'] if job else 'no such job'}")
+        self.db.update_job(job_id, state="queued", held_at=None, held_by=None)
+        logger.info("Job %s released from its hold by %s", job_id, who or "user")
+        return True
+
     def retry(self, job_id: int, who: str | None) -> str:
         """Run a held or failed job's target again with its current inputs.
         A held job is removed from the queue first. Unless the target couldn't
@@ -774,6 +811,8 @@ class Scheduler:
                 state="cancelled",
                 message=f"removed to retry; was held: {reason}",
                 finished_at=time.time(),
+                held_at=None,
+                held_by=None,
             )
         target = job_stage_target(self.config, job)
         result = self.request(
