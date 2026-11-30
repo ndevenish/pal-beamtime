@@ -1063,8 +1063,16 @@ def plan_reduce(config: Config, db: Database, name: str, partial: bool = False) 
     sample["space_group"], sample["unit_cell"] = rule.crystal(
         config.samples[sample_key]
     )
-    reference = config.samples[sample_key].pdb
+    sample_config = config.samples[sample_key]
+    reference = sample_config.pdb if sample_config.pdb_in_reduce else None
     override_context: dict[str, Any] = {}
+    if reference is None and sample_config.pdb is not None:
+        # The PDB is for downstream (dimple) only: keep it in the recorded
+        # context, and leave it out of the script and the input hash.
+        override_context["skip_symmetry_reference"] = True
+        override_context["reference_note"] = (
+            "the sample only uses its PDB for downstream"
+        )
     if rule.space_group:
         override_context["space_group_override"] = rule.space_group
         if reference_path := reference:
@@ -1073,13 +1081,16 @@ def plan_reduce(config: Config, db: Database, name: str, partial: bool = False) 
                 ("reference_symmetry", repr(identity)),
                 lambda: reference_space_group(reference_path),
             )
-            if find_space_group(
-                group or config.samples[sample_key].space_group
-            ) != find_space_group(rule.space_group):
+            if find_space_group(group or sample_config.space_group) != find_space_group(
+                rule.space_group
+            ):
                 # DIALS' intensity reference must have the same symmetry. Keep
                 # the sample PDB in the recorded context for downstream fitting.
                 reference = None
                 override_context["skip_symmetry_reference"] = True
+                override_context["reference_note"] = (
+                    "its space group differs from the dataset's"
+                )
     context = {
         "dataset": name,
         "members": members,

@@ -53,6 +53,11 @@ def render_script(config: Config, plan: Plan) -> str:
         template = XES_MIXED_REDUCE
     context = plan.context
     prelude = ""
+    if plan.stage == "reduce" and context.get("skip_symmetry_reference"):
+        # The PDB stays in the recorded context for downstream fitting; the
+        # reduce itself runs without its reference.
+        context = dict(context)
+        context["sample"] = {**context["sample"], "pdb": None}
     if plan.stage == "reduce" and (group := context.get("space_group_override")):
         sources = context["input_dirs"]
         staging = plan.workdir(config) / "symmetry-inputs"
@@ -75,8 +80,10 @@ def render_script(config: Config, plan: Plan) -> str:
             "input_dirs": [str(staging / str(i)) for i in range(len(sources))],
         }
         if context.get("skip_symmetry_reference"):
-            context["sample"] = {**context["sample"], "pdb": None}
-            prelude += "\necho 'Omitting the reference during reduction because its space group differs.'"
+            reason = context.get("reference_note", "its space group differs")
+            prelude += (
+                f"\necho 'Omitting the reference during reduction because {reason}.'"
+            )
     body = _env.from_string(template).render(**context, params=plan.approach.params)
     if prelude:
         # Put the prelude after the module switch used by bundled approaches.

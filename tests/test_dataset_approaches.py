@@ -559,3 +559,46 @@ def test_override_reuses_prior_integration_per_run(factory, db, clock):
     frozen = dataset_status(edited, db, "trial")
     assert not frozen.complete and not frozen.stale
     assert "Unfreeze" in frozen.missing[2]
+
+
+def test_sample_pdb_can_be_downstream_only(factory, db, clock):
+    from pal.jobs import render_script
+    from pal.pipeline import plan_downstream, plan_reduce
+
+    pdb = factory.data["samples"]["cld"]["pdb"]
+    samples = {key: dict(value) for key, value in factory.data["samples"].items()}
+    config, scheduler, _ = setup(factory, db, clock, [1])
+    db.annotate([1], {"sample": "cld", "tags": ["A"]})
+    db.confirm([1], "test")
+    run_until_idle(scheduler)
+
+    # By default xia2 gets the sample's PDB as its reference
+    plan = plan_reduce(config, db, "cld_a")
+    assert plan.hash_inputs["reference"] is not None
+    assert f'reference="{pdb}"' in render_script(config, plan)
+
+    # With the toggle off the reduce runs without the reference, and it is
+    # out of the input hash; the PDB stays in the recorded context
+    samples["cld"]["pdb_in_reduce"] = False
+    factory.write(samples=samples)
+    turned_off = scheduler.config = factory.load()
+    plan_off = plan_reduce(turned_off, db, "cld_a")
+    assert plan_off.hash_inputs["reference"] is None
+    assert "reference=" not in render_script(turned_off, plan_off)
+    assert plan_off.context["sample"]["pdb"] == pdb
+
+    # The finished reduce is now stale, and the preview says so
+    assert target_state(turned_off, db, "reduce", "dataset:cld_a").status == "stale"
+    impact = compute_impact(config, turned_off, db)
+    assert [c.target for c in impact.rerun["reduce"]] == ["dataset:cld_a"]
+
+    # Downstream still fits against the PDB
+    down = plan_downstream(turned_off, db, "cld_a", "all")
+    assert down.context["sample"]["pdb"] == pdb
+    assert f'"{pdb}"' in render_script(turned_off, down)
+
+    # Back on: the earlier result is current again
+    samples["cld"].pop("pdb_in_reduce")
+    factory.write(samples=samples)
+    back_on = scheduler.config = factory.load()
+    assert target_state(back_on, db, "reduce", "dataset:cld_a").status == "current"

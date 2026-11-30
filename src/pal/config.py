@@ -302,6 +302,9 @@ class Sample(Strict):
     space_group: str
     unit_cell: list[float]
     pdb: Path | None = None
+    # Whether the PDB is passed to the reduce approach as xia2's reference,
+    # or kept for downstream (dimple) only.
+    pdb_in_reduce: bool = True
     mtz: Path | None = None
     pdb_code: str | None = None
     sequence: str | None = None

@@ -61,6 +61,7 @@ SAMPLE_FIELDS = (
     "space_group",
     "unit_cell",
     "pdb",
+    "pdb_in_reduce",
     "mtz",
     "pdb_code",
     "sequence",

@@ -1067,6 +1067,7 @@ class SampleSummary(Model):
     space_group: str
     unit_cell: list[float]
     pdb: str | None
+    pdb_in_reduce: bool = True
     mtz: str | None
     pdb_code: str | None
     sequence: str | None
@@ -1198,6 +1199,7 @@ class SampleBody(Model):
     space_group: str = ""
     unit_cell: str = ""
     pdb: str = ""
+    pdb_in_reduce: bool = True
     mtz: str = ""
     pdb_code: str = ""
     sequence: str = ""
@@ -3170,6 +3172,7 @@ def _config_routes(
                     space_group=s.space_group,
                     unit_cell=s.unit_cell,
                     pdb=str(s.pdb) if s.pdb else None,
+                    pdb_in_reduce=s.pdb_in_reduce,
                     mtz=str(s.mtz) if s.mtz else None,
                     pdb_code=s.pdb_code,
                     sequence=s.sequence,
@@ -3361,6 +3364,7 @@ def _config_routes(
                     space_group=s.space_group,
                     unit_cell=s.unit_cell,
                     pdb=str(s.pdb) if s.pdb else None,
+                    pdb_in_reduce=s.pdb_in_reduce,
                     mtz=str(s.mtz) if s.mtz else None,
                     pdb_code=s.pdb_code,
                     sequence=s.sequence,
@@ -3386,6 +3390,8 @@ def _config_routes(
             f: getattr(body, f).strip() or None
             for f in ("name", "space_group", "unit_cell", "pdb", "mtz", "pdb_code")
         }
+        # Only the off state is written, so the default stays out of the YAML
+        values["pdb_in_reduce"] = False if not body.pdb_in_reduce else None
         if "sequence" in body.model_fields_set:
             values["sequence"] = body.sequence
         try:

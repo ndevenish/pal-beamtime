@@ -2980,6 +2980,11 @@ export interface components {
        */
       pdb_code?: string;
       /**
+       * Pdb In Reduce
+       * @default true
+       */
+      pdb_in_reduce?: boolean;
+      /**
        * Sequence
        * @default
        */
@@ -3025,6 +3030,11 @@ export interface components {
       pdb: string | null;
       /** Pdb Code */
       pdb_code: string | null;
+      /**
+       * Pdb In Reduce
+       * @default true
+       */
+      pdb_in_reduce: boolean;
       /** Problems */
       problems: string[];
       /** Sequence */
@@ -3047,6 +3057,11 @@ export interface components {
       pdb: string | null;
       /** Pdb Code */
       pdb_code: string | null;
+      /**
+       * Pdb In Reduce
+       * @default true
+       */
+      pdb_in_reduce: boolean;
       /** Sequence */
       sequence: string | null;
       /** Space Group */

@@ -416,6 +416,54 @@ def test_add_sample_preview_and_commit(app_client):
     assert bad.status_code == 400 and "needs a = b" in " ".join(bad.json()["detail"])
 
 
+def test_sample_pdb_in_reduce_toggle(app_client):
+    client, engine = app_client
+    sample = engine.config.samples["cld"]
+    body = {
+        "base_hash": _base(engine),
+        "original": "cld",
+        "key": "cld",
+        "name": sample.name,
+        "space_group": sample.space_group,
+        "unit_cell": " ".join(str(x) for x in sample.unit_cell),
+        "pdb": str(sample.pdb),
+    }
+    # Off: the toggle is written into the YAML
+    preview = client.post(
+        "/api/config/samples/preview", json={**body, "pdb_in_reduce": False}
+    ).json()
+    assert "pdb_in_reduce: false" in preview["new_text"]
+    client.post(
+        "/api/config/commit",
+        json={
+            "new_text": preview["new_text"],
+            "base_hash": preview["base_hash"],
+            "message": preview["message"],
+            "who": "alice",
+        },
+    )
+    assert engine.config.samples["cld"].pdb_in_reduce is False
+    rows = client.get("/api/config/samples").json()["rows"]
+    assert next(r["pdb_in_reduce"] for r in rows if r["key"] == "cld") is False
+
+    # On again: the default goes back out of the YAML
+    preview = client.post(
+        "/api/config/samples/preview",
+        json={**body, "base_hash": _base(engine), "pdb_in_reduce": True},
+    ).json()
+    assert "pdb_in_reduce:" not in preview["new_text"]
+    client.post(
+        "/api/config/commit",
+        json={
+            "new_text": preview["new_text"],
+            "base_hash": preview["base_hash"],
+            "message": preview["message"],
+            "who": "alice",
+        },
+    )
+    assert engine.config.samples["cld"].pdb_in_reduce is True
+
+
 def test_sample_display_names_use_symmetry_then_cell(factory):
     def sample(group, cell, name="TDO"):
         return {"name": name, "space_group": group, "unit_cell": cell}
