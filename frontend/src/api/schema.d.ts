@@ -2787,6 +2787,8 @@ export interface components {
       has_images: boolean;
       /** @description its integration with the first of `integrations`' approaches */
       integrate: components["schemas"]["TargetStateOut"];
+      /** Integrate Approaches */
+      integrate_approaches: string[];
       /**
        * Integrations
        * @description each integrate approach the run is needed with

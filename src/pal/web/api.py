@@ -707,6 +707,7 @@ class RunDetail(Model):
     integrations: list[ApproachState] = Field(
         description="each integrate approach the run is needed with"
     )
+    integrate_approaches: list[str]
     plan: PlanSummary | None
     context: dict[str, Any] | None
     problems: list[str]
@@ -2064,6 +2065,7 @@ def build_router(engine: Engine) -> APIRouter:
                 ]
             ],
             plan=_plan_summary(plan, str(cfg.visit.root)) if plan else None,
+            integrate_approaches=sorted(cfg.approaches["integrate"].available),
             context=plan.context if plan else None,
             problems=problems,
             files=[FileInfo.model_validate(f) for f in engine.db.files(run)],

@@ -49,6 +49,29 @@ def test_status_and_runs(app_client):
     assert first["tags"] == [] and first["bad"] is False and first["job"] is None
 
 
+def test_run_detail_can_queue_an_explicit_integrate_approach(app_client):
+    client, engine = app_client
+    client.post("/api/annotate", json={"runs": "1", "sample": "cld"})
+    client.post("/api/confirm", json={"runs": [1]})
+
+    detail = client.get("/api/runs/1").json()
+    assert [item["approach"] for item in detail["integrations"]] == ["default-v1"]
+    assert "pedestal-v1" in detail["integrate_approaches"]
+
+    target = "run:1@pedestal-v1"
+    body = {"stage": "integrate", "targets": [target], "force": True, "who": "tester"}
+    result = client.post("/api/resubmit", json=body)
+    assert result.json()["outcome"][target].startswith("queued (job ")
+    result = client.post("/api/resubmit", json=body)
+    assert result.json()["outcome"][target].startswith("already queued (job ")
+
+    jobs = engine.db.jobs(stage="integrate", target="run:1")
+    assert [(job["approach"], job["requested_by"]) for job in jobs] == [
+        ("pedestal-v1", "tester")
+    ]
+    assert engine.config.approaches["integrate"].current == "default-v1"
+
+
 def test_annotated_run_before_files_arrive(app_client, factory, clock):
     client, engine = app_client
     response = client.post("/api/annotate", json={"runs": "4-5", "chip": "future"})

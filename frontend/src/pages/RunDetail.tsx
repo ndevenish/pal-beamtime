@@ -1,5 +1,7 @@
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Menu from "@mui/material/Menu";
+import MenuItem from "@mui/material/MenuItem";
 import Paper from "@mui/material/Paper";
 import Table from "@mui/material/Table";
 import TableBody from "@mui/material/TableBody";
@@ -8,6 +10,7 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link as RouterLink, useParams } from "react-router";
 import { call, client } from "../api/client";
 import { useSampleDisplays } from "../api/samples";
@@ -39,7 +42,8 @@ export default function RunDetail() {
     queryFn: () => call(client.GET("/api/runs/{run}", { params: { path: { run } } })),
   });
   const { sampleLabel } = useSampleDisplays();
-  const { queue, error } = useQueue();
+  const { queue, pending, error } = useQueue();
+  const [approachAnchor, setApproachAnchor] = useState<HTMLElement | null>(null);
   const { who } = useWho();
   const queryClient = useQueryClient();
   const assign = useMutation({
@@ -151,6 +155,49 @@ export default function RunDetail() {
                       {d.integrations.length > 1 && ` (${i.label ?? i.approach})`}
                     </Button>
                   ))}
+                {d.plan && (
+                  <>
+                    <Button
+                      id="run-integrate-approach-button"
+                      variant="outlined"
+                      aria-haspopup="menu"
+                      aria-expanded={Boolean(approachAnchor)}
+                      aria-controls={approachAnchor ? "run-integrate-approach-menu" : undefined}
+                      disabled={pending}
+                      onClick={(event) => setApproachAnchor(event.currentTarget)}
+                    >
+                      Launch integrate approach…
+                    </Button>
+                    <Menu
+                      anchorEl={approachAnchor}
+                      open={Boolean(approachAnchor)}
+                      onClose={() => setApproachAnchor(null)}
+                      slotProps={{
+                        list: {
+                          id: "run-integrate-approach-menu",
+                          "aria-labelledby": "run-integrate-approach-button",
+                        },
+                      }}
+                    >
+                      {d.integrate_approaches.map((approach) => (
+                        <MenuItem
+                          key={approach}
+                          onClick={() => {
+                            setApproachAnchor(null);
+                            queue({
+                              kind: "resubmit",
+                              stage: "integrate",
+                              targets: [`${target}@${approach}`],
+                              force: true,
+                            });
+                          }}
+                        >
+                          {approach}
+                        </MenuItem>
+                      ))}
+                    </Menu>
+                  </>
+                )}
                 {d.has_images && (
                   <Button variant="outlined" component={RouterLink} to={`/runs/${r.run}/images/1`}>
                     View images
