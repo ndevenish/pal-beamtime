@@ -17,6 +17,7 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
+import { useSearchParams } from "react-router";
 import { call, client, type Schemas } from "../../api/client";
 import {
   DatasetLinks,
@@ -516,7 +517,14 @@ export default function Approaches() {
     queryKey: ["config", "approaches"],
     queryFn: () => call(client.GET("/api/config/approaches")),
   });
-  const [sel, setSel] = useState(0);
+  // The selected stage lives in the URL so the back button restores it.
+  const [params, setParams] = useSearchParams();
+  const selectStage = (stage: string, defaultStage: string) => {
+    const next = new URLSearchParams(params);
+    if (stage === defaultStage) next.delete("stage");
+    else next.set("stage", stage);
+    setParams(next, { replace: true });
+  };
   return (
     <>
       <PageTitle sub="An approach is a named recipe for one stage. Changing an approach, or which one is current, makes the results it affects stale: you'll see how many before saving. To try a variation, make a new approach that extends an existing one with different parameters, rather than editing one that already has results.">
@@ -524,12 +532,14 @@ export default function Approaches() {
       </PageTitle>
       <Loaded query={page}>
         {(p) => {
-          const active = Math.min(sel, p.stages.length - 1);
+          const requested = params.get("stage");
+          const found = requested ? p.stages.findIndex((s) => s.stage === requested) : -1;
+          const active = found >= 0 ? found : 0;
           return (
             <>
               <Tabs
                 value={active}
-                onChange={(_, value) => setSel(value)}
+                onChange={(_, value) => selectStage(p.stages[value].stage, p.stages[0].stage)}
                 variant="scrollable"
                 allowScrollButtonsMobile
                 sx={{ borderBottom: 1, borderColor: "divider", mb: 2 }}
