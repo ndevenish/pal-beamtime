@@ -73,41 +73,6 @@ function storedFavorites(): Set<string> {
   return new Set();
 }
 
-function FavoriteCards({ datasets }: { datasets: Dataset[] }) {
-  return (
-    <Box component="section" aria-labelledby="dataset-favorites-heading" sx={{ mb: 3 }}>
-      <Typography id="dataset-favorites-heading" variant="h2" sx={{ mb: 1 }}>
-        Favorites
-      </Typography>
-      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2 }}>
-        {datasets.map((d) => (
-          <Link
-            key={d.name}
-            to={datasetPath(d.name)}
-            underline="none"
-            color="inherit"
-            sx={{
-              width: PREVIEW * 1.5,
-              maxWidth: "100%",
-              display: "flex",
-              borderRadius: 1,
-              "&:hover > .MuiPaper-root, &:focus-visible > .MuiPaper-root": {
-                bgcolor: "action.hover",
-              },
-            }}
-          >
-            <Paper variant="outlined" sx={{ p: 2, width: "100%", overflowWrap: "anywhere" }}>
-              <Typography variant="body1" sx={{ fontWeight: 600 }}>
-                {d.name}
-              </Typography>
-            </Paper>
-          </Link>
-        ))}
-      </Box>
-    </Box>
-  );
-}
-
 /** One product's headline numbers; clicking shows its Table 1. */
 function ProductStats({ jobId, p, dense = false }: { jobId: number; p: Product; dense?: boolean }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -451,18 +416,19 @@ function Actions({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => void
   );
 }
 
-/** One dataset in the listing: a fixed-height card that opens the dataset's
- * page; its plots, snapshot, links and buttons work on their own. */
+/** A card that opens the dataset's page, with optional plots and snapshot. */
 function DatasetTile({
   d,
   favorite,
   onToggleFavorite,
   onReduce,
+  showPreviews = true,
 }: {
   d: Dataset;
   favorite: boolean;
   onToggleFavorite: () => void;
   onReduce: (stage: Stage) => void;
+  showPreviews?: boolean;
 }) {
   const runs = d.members.length;
   // Beside the name: the member runs' samples and how many runs
@@ -474,18 +440,21 @@ function DatasetTile({
       variant="outlined"
       sx={{
         position: "relative",
-        mb: 2,
         p: `${PAD}px`,
         display: "grid",
-        gridTemplateColumns: { xs: "1fr", lg: "1fr 2fr" },
-        gap: 2,
-        height: { lg: PREVIEW + 2 * PAD },
+        gridTemplateColumns: "minmax(0, 1fr)",
+        ...(showPreviews && {
+          mb: 2,
+          gridTemplateColumns: { xs: "1fr", lg: "1fr 2fr" },
+          gap: 2,
+          height: { lg: PREVIEW + 2 * PAD },
+        }),
         transition: "background-color 120ms",
         "&:hover": { bgcolor: "action.hover" },
       }}
     >
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0, minHeight: 0 }}>
-        <Box sx={{ display: "flex", alignItems: "flex-start", gap: 0.5 }}>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
           <Tooltip title={favorite ? "Remove from favorites" : "Add to favorites"}>
             <IconButton
               size="small"
@@ -497,7 +466,7 @@ function DatasetTile({
               {favorite ? <StarIcon fontSize="small" /> : <StarBorderIcon fontSize="small" />}
             </IconButton>
           </Tooltip>
-          <Typography variant="h2" sx={{ m: 0 }}>
+          <Typography variant="h2" sx={{ m: 0, overflowWrap: "anywhere" }}>
             <Link
               to={datasetPath(d.name)}
               sx={{
@@ -521,6 +490,7 @@ function DatasetTile({
         {kind === "both" && d.latest_done && all && (
           <ProductStats jobId={d.latest_done.id} p={all} dense />
         )}
+        {!showPreviews && kind === "diffraction" && <StatsSummary d={d} />}
         <Box sx={{ mt: "auto", display: "flex", flexDirection: "column", gap: 0.5 }}>
           {typeof d.rule.note === "string" && d.rule.note && (
             <Typography
@@ -528,10 +498,13 @@ function DatasetTile({
               title={d.rule.note}
               sx={{
                 whiteSpace: "pre-line",
-                overflow: "hidden",
-                display: "-webkit-box",
-                WebkitLineClamp: 3,
-                WebkitBoxOrient: "vertical",
+                overflowWrap: "anywhere",
+                ...(showPreviews && {
+                  overflow: "hidden",
+                  display: "-webkit-box",
+                  WebkitLineClamp: 3,
+                  WebkitBoxOrient: "vertical",
+                }),
                 fontStyle: "italic",
               }}
             >
@@ -541,23 +514,25 @@ function DatasetTile({
           <Actions d={d} onReduce={onReduce} />
         </Box>
       </Box>
-      <Box
-        sx={{
-          display: "flex",
-          gap: 2,
-          minWidth: 0,
-          flexWrap: { xs: "wrap", lg: "nowrap" },
-          justifyContent: "flex-end",
-        }}
-      >
-        {kind === "diffraction" && (
-          <Box sx={{ flexGrow: 1, minWidth: 0, maxHeight: PREVIEW, display: "flex" }}>
-            <StatsSummary d={d} />
-          </Box>
-        )}
-        {kind !== "diffraction" && <XesSlot d={d} />}
-        {kind !== "xes" && <DimpleSlot d={d} />}
-      </Box>
+      {showPreviews && (
+        <Box
+          sx={{
+            display: "flex",
+            gap: 2,
+            minWidth: 0,
+            flexWrap: { xs: "wrap", lg: "nowrap" },
+            justifyContent: "flex-end",
+          }}
+        >
+          {kind === "diffraction" && (
+            <Box sx={{ flexGrow: 1, minWidth: 0, maxHeight: PREVIEW, display: "flex" }}>
+              <StatsSummary d={d} />
+            </Box>
+          )}
+          {kind !== "diffraction" && <XesSlot d={d} />}
+          {kind !== "xes" && <DimpleSlot d={d} />}
+        </Box>
+      )}
     </Paper>
   );
 }
@@ -645,7 +620,31 @@ export default function Datasets() {
           const favoriteDatasets = shown.filter((d) => favorites.has(d.name));
           return (
             <>
-              {favoriteDatasets.length > 0 && <FavoriteCards datasets={favoriteDatasets} />}
+              {favoriteDatasets.length > 0 && (
+                <Box component="section" aria-labelledby="dataset-favorites-heading" sx={{ mb: 3 }}>
+                  <Typography id="dataset-favorites-heading" variant="h2" sx={{ mb: 1 }}>
+                    Favorites
+                  </Typography>
+                  <Box
+                    sx={{
+                      display: "grid",
+                      gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 300px), 1fr))",
+                      gap: 2,
+                    }}
+                  >
+                    {favoriteDatasets.map((d) => (
+                      <DatasetTile
+                        key={d.name}
+                        d={d}
+                        favorite
+                        onToggleFavorite={() => toggleFavorite(d.name)}
+                        onReduce={(stage) => reduce.mutate({ name: d.name, stage })}
+                        showPreviews={false}
+                      />
+                    ))}
+                  </Box>
+                </Box>
+              )}
               {filtered.length ? (
                 filtered.map((d) => (
                   <DatasetTile
