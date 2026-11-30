@@ -422,11 +422,18 @@ def test_sample_in_use_cannot_be_deleted_or_renamed(app_client):
 def test_dataset_match_and_preview(app_client):
     client, engine = app_client
     engine.db.annotate([1, 2], {"sample": "cld", "tags": ["B"]})
+    engine.db.annotate([3], {"sample": "cld", "tags": ["C", "B"]})
     engine.db.confirm([1], "t")
     m = client.post(
         "/api/config/datasets/match", json={"sample": "cld", "tags": "B"}
     ).json()
     assert m["match"] == {"n": 2, "n_confirmed": 1, "runs": "1-2", "unconfirmed": "2"}
+    m = client.post(
+        "/api/config/datasets/match", json={"sample": "cld", "tags": "B, C"}
+    ).json()
+    assert m["match"]["runs"] == "3"
+    m = client.post("/api/config/datasets/match", json={"sample": "cld"}).json()
+    assert m["match"]["runs"] == "1-3"
     assert client.post("/api/config/datasets/match", json={}).json()["everything"]
     assert client.post("/api/config/datasets/match", json={"runs": "x"}).json()["error"]
 
@@ -442,7 +449,7 @@ def test_dataset_match_and_preview(app_client):
     ).json()
     assert preview["impact"]["added"]["reduce"] == ["dataset:cld_b2"]
     page = client.get("/api/config/datasets").json()
-    assert page["known"]["tags"] == ["B"]
+    assert page["known"]["tags"] == ["B", "C"]
     delete = client.post(
         "/api/config/datasets/delete/preview",
         json={"base_hash": _base(engine), "key": "cld_a"},

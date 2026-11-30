@@ -191,7 +191,7 @@ export function DatasetForm({
           onChange={(tags) => setV({ ...v, tags: tags.join(", ") })}
           options={page.known.tags}
           placeholder="Enter to add"
-          helperText="Runs must have all of these"
+          helperText="Runs must have exactly these tags. Leave blank for any tags."
         />
         <TextField
           label="Note"

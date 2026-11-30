@@ -143,7 +143,7 @@ Reduce gathers many integrated runs, and one reduce job can emit several product
 
 ### Datasets
 
-- A dataset is a named rule over run annotations, for example sample `cld` with tags `NaSCN`, `500mM` and `16ms` (a run must carry every listed tag), or an explicit list of chips.
+- A dataset is a named rule over run annotations, for example sample `cld` with tags `NaSCN`, `500mM` and `16ms` (a run must carry exactly those tags, in any order), or an explicit list of chips.
 - Membership is recomputed when annotations change. Each reduce result records exactly which integrate results it used.
 - Datasets may overlap: per chip and whole condition, as 2024's `do_split_chip.sh` did.
 - In 2024 the condition was recorded as tags in `experiment.db` (`[NaSCN, 500mM, 16ms]`), but the reduce scripts never read them: the chips for each condition were listed by hand in `.htc` files, and the condition name only labelled the output. Now the dataset rule selects runs by those tags.

@@ -206,6 +206,8 @@ raw_data (rsync) ─► watcher ─► run ready ─► pending (needs a person)
   doesn't add its own integrate approach to its runs, so it can group runs
   for XES without reprocessing their diffraction; a diffraction-only one
   likewise leaves XES alone. Its runs are confirmed as any others are.
+  A dataset rule with `tags` matches runs with exactly that set of tags,
+  in any order. Omit `tags` to match runs regardless of their tags.
 
   ```yaml
   datasets:

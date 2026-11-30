@@ -545,7 +545,7 @@ class DatasetRule(Strict):
             run in r for r in parse_run_list(self.runs)
         ):
             return False
-        if self.tags is not None and not set(self.tags) <= set(ann.get("tags") or []):
+        if self.tags is not None and set(self.tags) != set(ann.get("tags") or []):
             return False
         return True
 
