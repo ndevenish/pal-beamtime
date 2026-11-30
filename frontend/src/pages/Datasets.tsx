@@ -628,7 +628,7 @@ export default function Datasets() {
                   <Box
                     sx={{
                       display: "grid",
-                      gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 300px), 1fr))",
+                      gridTemplateColumns: "repeat(auto-fill, min(100%, 250px))",
                       gap: 2,
                     }}
                   >
