@@ -186,8 +186,7 @@ def test_unreadable_cells_fail_the_job(factory, db, clock):
 
 
 def test_cells_fixture_matches_quickens_schema():
-    """The fixture has every field quicken's schema requires, as far as pal
-    reads them. Skipped without a quickening checkout beside this one."""
+    """Check the fields PAL reads against the adjacent Quicken schema."""
     schema_path = (
         Path(__file__).parents[2]
         / "quickening"
@@ -199,9 +198,25 @@ def test_cells_fixture_matches_quickens_schema():
     schema = json.loads(schema_path.read_text())
     data = json.loads((QUICKEN_DATA / "cells.json").read_text())
     assert data["$schema"] == schema["$id"]
-    assert set(schema.get("required", [])) <= set(data)
-    fit = schema["$defs"]["CandidateFit"]["required"]
-    assert all(set(fit) <= set(c) for c in data["candidates"])
+    # The v1 schema can gain fields while this older v1 fixture remains readable.
+    fields = {
+        "$schema",
+        "schema_version",
+        "status",
+        "summary",
+        "warnings",
+        "frames",
+        "best",
+        "runner_up",
+        "ln_bayes_factor",
+        "ln_bayes_factor_bootstrap_5pct",
+        "candidates",
+    }
+    assert fields <= set(schema["required"])
+    assert fields <= set(data)
+    fit_fields = {"name", "posterior", "ln_lr", "implied_unit_cell", "decoy"}
+    assert fit_fields <= set(schema["$defs"]["CandidateFit"]["required"])
+    assert all(fit_fields <= set(c) for c in data["candidates"])
     statuses = {s["const"] for s in schema["$defs"]["Status"]["oneOf"]}
     assert statuses == {
         "decisive",

@@ -199,7 +199,8 @@ def test_propose_shows_impact_and_commit_writes(factory, clock):
     assert [c.target for c in impact.rerun["integrate"]] == ["run:1", "run:2"]
     assert impact.rerun["integrate"][0].after == "stale"
     assert [c.target for c in impact.rerun["reduce"]] == ["dataset:cld_a"]
-    assert impact.rerun["downstream"]  # dimple on the old merge
+    # Dimple stays current for the existing merge until a new one replaces it.
+    assert impact.rerun["downstream"] == []
     assert not impact.blocked
     assert any(line.startswith("+") and "52.7" in line for line in proposal.diff())
     assert factory.path.read_text() == text  # nothing written yet
