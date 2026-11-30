@@ -42,6 +42,7 @@ from .. import auto_annotate, notifications
 from ..approaches import BUILTIN_APPROACHES
 from ..config import FROZEN, RUN_STAGES, STAGES, DatasetRule
 from ..config_edit import (
+    DATASET_RULE_FIELDS,
     ConflictError,
     Edit,
     EditError,
@@ -1191,6 +1192,7 @@ class RuleFields(Model):
 
 
 class DatasetBody(RuleFields):
+    primary: bool | None = None
     base_hash: str
     original: str | None = None
     name: str
@@ -3244,11 +3246,7 @@ def _config_routes(
             rule = DatasetRule(**values)
         except Exception as e:  # noqa: BLE001
             return MatchResult(error=str(e))
-        if not any(
-            v
-            for k, v in rule.model_dump().items()
-            if k not in ("approaches", "kind", "note")
-        ):
+        if not any(getattr(rule, field) for field in DATASET_RULE_FIELDS):
             return MatchResult(everything=True)
         return MatchResult(match=match_summary(rule))
 
@@ -3256,8 +3254,11 @@ def _config_routes(
     def dataset_preview(body: DatasetBody) -> Preview:
         original = body.original or None
         name = body.name.strip()
+        values = rule_values(body)
+        if body.primary is not None:
+            values["primary"] = body.primary or None
         try:
-            edit = set_dataset(name, rule_values(body), original)
+            edit = set_dataset(name, values, original)
         except EditError as e:
             raise _invalid(e.problems) from e
         verb = "Add" if not original else ("Rename" if original != name else "Edit")

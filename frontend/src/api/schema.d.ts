@@ -1847,6 +1847,8 @@ export interface components {
       note?: string;
       /** Original */
       original?: string | null;
+      /** Primary */
+      primary?: boolean | null;
       /**
        * Runs
        * @default

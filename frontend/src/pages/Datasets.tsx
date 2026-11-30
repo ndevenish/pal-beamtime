@@ -4,6 +4,8 @@ import StarBorderIcon from "@mui/icons-material/StarBorder";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import ButtonBase from "@mui/material/ButtonBase";
+import Checkbox from "@mui/material/Checkbox";
+import FormControlLabel from "@mui/material/FormControlLabel";
 import IconButton from "@mui/material/IconButton";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
@@ -14,6 +16,7 @@ import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
+import { blue } from "@mui/material/colors";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { call, client, type Schemas } from "../api/client";
@@ -48,6 +51,7 @@ type Stage = "reduce" | "xes_reduce";
 
 // Card padding, above and below
 const PAD = 16;
+const PRIMARY_STRIPE_WIDTH = 24;
 // Things in a card that are clickable themselves sit above the link that
 // covers the rest of it
 const above = { position: "relative", zIndex: 1 } as const;
@@ -420,6 +424,7 @@ function DatasetTile({
   sampleLabel: SampleLabel;
   showPreviews?: boolean;
 }) {
+  const primary = d.rule.primary === true;
   const samples = d.samples.map((key) => sampleLabel(key)).join(", ");
   const kind = datasetKind(d);
   const all = d.products.find((p) => p.label === "all") ?? d.products[0];
@@ -429,6 +434,7 @@ function DatasetTile({
       sx={{
         position: "relative",
         p: `${PAD}px`,
+        ...(primary && { pl: `${PAD + PRIMARY_STRIPE_WIDTH}px` }),
         display: "grid",
         gridTemplateColumns: "minmax(0, 1fr)",
         ...(showPreviews && {
@@ -441,6 +447,29 @@ function DatasetTile({
         "&:hover": { bgcolor: "action.hover" },
       }}
     >
+      {primary && (
+        <Box
+          sx={{
+            position: "absolute",
+            inset: "0 auto 0 0",
+            width: PRIMARY_STRIPE_WIDTH,
+            borderTopLeftRadius: "inherit",
+            borderBottomLeftRadius: "inherit",
+            bgcolor: blue[800],
+            color: "#fff",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Typography
+            variant="caption"
+            sx={{ transform: "rotate(90deg)", fontWeight: 700, letterSpacing: "0.08em" }}
+          >
+            PRIMARY
+          </Typography>
+        </Box>
+      )}
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0, minHeight: 0 }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
           <Tooltip title={favorite ? "Remove from favorites" : "Add to favorites"}>
@@ -535,6 +564,7 @@ export default function Datasets() {
   const { sampleLabel } = useSampleDisplays();
   const [sort, setSort] = useState<Sort>(storedSort);
   const [search, setSearch] = useState("");
+  const [primaryOnly, setPrimaryOnly] = useState(false);
   const who = useWho().who.trim();
   const [profile, setProfile] = useState(() => ({ who, favorites: storedFavorites(who) }));
   if (profile.who !== who) setProfile({ who, favorites: storedFavorites(who) });
@@ -564,7 +594,7 @@ export default function Datasets() {
           </PageTitle>
         </Box>
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1, alignItems: "flex-end" }}>
-          <Box sx={{ display: "flex", gap: 2, alignItems: "center" }}>
+          <Box sx={{ display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap" }}>
             <ToggleButtonGroup
               size="small"
               exclusive
@@ -576,6 +606,17 @@ export default function Datasets() {
               <ToggleButton value="activity">Recent activity</ToggleButton>
               <ToggleButton value="images">Most images</ToggleButton>
             </ToggleButtonGroup>
+            <FormControlLabel
+              sx={{ m: 0 }}
+              label="Primary"
+              control={
+                <Checkbox
+                  size="small"
+                  checked={primaryOnly}
+                  onChange={(e) => setPrimaryOnly(e.target.checked)}
+                />
+              }
+            />
             <AddDataset />
           </Box>
           <TextField
@@ -599,14 +640,15 @@ export default function Datasets() {
                 ? [...list].sort((a, b) => b.n_images - a.n_images)
                 : [...list].reverse();
           const query = search.trim().toLocaleLowerCase();
+          const targets = primaryOnly ? shown.filter((d) => d.rule.primary === true) : shown;
           const filtered = query
-            ? shown.filter((d) =>
+            ? targets.filter((d) =>
                 [d.name, d.rule.tags, d.rule.note]
                   .filter((value): value is string => typeof value === "string")
                   .some((value) => value.toLocaleLowerCase().includes(query)),
               )
-            : shown;
-          const favoriteDatasets = shown.filter((d) => favorites.has(d.name));
+            : targets;
+          const favoriteDatasets = targets.filter((d) => favorites.has(d.name));
           return (
             <>
               {favoriteDatasets.length > 0 && (
@@ -647,7 +689,11 @@ export default function Datasets() {
                   />
                 ))
               ) : shown.length ? (
-                <Typography color="text.secondary">No datasets match “{search}”.</Typography>
+                <Typography color="text.secondary">
+                  {query
+                    ? `No ${primaryOnly ? "primary " : ""}datasets match “${search}”.`
+                    : "No datasets marked as Primary Target."}
+                </Typography>
               ) : (
                 <Typography color="text.secondary">
                   No datasets defined yet: use Add, or <Link to="/config/datasets">the config</Link>

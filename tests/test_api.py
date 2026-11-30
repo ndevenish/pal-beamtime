@@ -1084,6 +1084,45 @@ def test_api_shows_each_integration_and_pins(app_client, factory):
     assert out["run:1@v2"].startswith("queued")
 
 
+def test_dataset_primary_target(app_client):
+    client, engine = app_client
+    url = "/api/config/datasets/preview"
+    dataset = {"original": "cld_a", "name": "cld_a", "sample": "cld", "tags": "A"}
+
+    def primary():
+        cards = client.get("/api/datasets").json()
+        return next(d["rule"]["primary"] for d in cards if d["name"] == "cld_a")
+
+    assert primary() is False
+    for fields, expected in [
+        ({"primary": True}, True),
+        ({}, True),
+        ({"primary": False}, False),
+    ]:
+        response = client.post(
+            url, json={**dataset, **fields, "base_hash": _base(engine)}
+        )
+        assert response.status_code == 200
+        preview = response.json()
+        assert preview["impact"]["empty"]
+        assert ("primary: true" in preview["new_text"]) is expected
+        response = client.post(
+            "/api/config/commit",
+            json={k: preview[k] for k in ("new_text", "base_hash", "message")},
+        )
+        assert response.status_code == 200
+        assert primary() is expected
+        rows = client.get("/api/config/datasets").json()["rows"]
+        assert (
+            next(d["rule"]["primary"] for d in rows if d["name"] == "cld_a") is expected
+        )
+
+    response = client.post(
+        url, json={"name": "all", "primary": True, "base_hash": _base(engine)}
+    )
+    assert response.status_code == 400
+
+
 def test_dataset_note(app_client):
     client, engine = app_client
     r = client.post(

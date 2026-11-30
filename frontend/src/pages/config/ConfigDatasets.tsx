@@ -1,6 +1,8 @@
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Checkbox from "@mui/material/Checkbox";
 import Collapse from "@mui/material/Collapse";
+import FormControlLabel from "@mui/material/FormControlLabel";
 import MenuItem from "@mui/material/MenuItem";
 import Paper from "@mui/material/Paper";
 import Table from "@mui/material/Table";
@@ -31,6 +33,7 @@ type Values = {
   tags: string;
   /** For people: shown on the dataset's card */
   note: string;
+  primary: boolean;
   kind: Kind;
   /** By stage; empty follows the current approach */
   approaches: Record<string, string>;
@@ -43,6 +46,7 @@ const BLANK: Values = {
   runs: "",
   tags: "",
   note: "",
+  primary: false,
   kind: "both",
   // A new dataset follows the current approaches; pick one to pin it
   approaches: {},
@@ -74,6 +78,7 @@ export function valuesOf(row: Row): Values {
     runs: text(r.runs),
     tags: text(r.tags),
     note: text(r.note),
+    primary: row.rule.primary === true,
     kind: ((row.rule.kind as Kind | undefined) ?? "both") as Kind,
     approaches: { ...((row.rule.approaches as Record<string, string> | undefined) ?? {}) },
   };
@@ -124,7 +129,8 @@ export function DatasetForm({
     onSaved?.(v.name.trim());
   });
   const set =
-    (key: Exclude<keyof Values, "approaches" | "kind">) => (e: { target: { value: string } }) =>
+    (key: Exclude<keyof Values, "approaches" | "kind" | "primary">) =>
+    (e: { target: { value: string } }) =>
       setV({ ...v, [key]: e.target.value });
   const setApproach = (stage: string) => (e: { target: { value: string } }) =>
     setV({ ...v, approaches: { ...v.approaches, [stage]: e.target.value } });
@@ -192,6 +198,15 @@ export function DatasetForm({
           options={page.known.tags}
           placeholder="Enter to add"
           helperText="Runs must have exactly these tags. Leave blank for any tags."
+        />
+        <FormControlLabel
+          label="Primary Target"
+          control={
+            <Checkbox
+              checked={v.primary}
+              onChange={(e) => setV({ ...v, primary: e.target.checked })}
+            />
+          }
         />
         <TextField
           label="Note"
@@ -286,6 +301,7 @@ function DatasetRows({ row, page }: { row: Row; page: Page }) {
       <TableRow>
         <TableCell>
           <b>{row.name}</b>
+          {rule.primary === true && <Typography variant="body2">Primary Target</Typography>}
           {rule.kind != null && rule.kind !== "both" && (
             <Typography variant="body2">
               {KINDS.find(([k]) => k === rule.kind)?.[1] ?? String(rule.kind)}

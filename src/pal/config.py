@@ -461,6 +461,8 @@ LEGACY_APPROACH_KEYS = (("approach", "reduce"), ("integrate_approach", "integrat
 
 
 class DatasetRule(Strict):
+    # Marks a main experimental target on the Datasets page
+    primary: bool = False
     # A note for people, shown on the dataset's card above its buttons; it
     # changes nothing about processing
     note: str | None = None

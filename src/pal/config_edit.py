@@ -65,7 +65,16 @@ SAMPLE_FIELDS = (
     "pdb_code",
     "sequence",
 )
-DATASET_FIELDS = ("note", "sample", "chips", "runs", "tags", "kind", "approaches")
+DATASET_FIELDS = (
+    "note",
+    "primary",
+    "sample",
+    "chips",
+    "runs",
+    "tags",
+    "kind",
+    "approaches",
+)
 DATASET_RULE_FIELDS = ("sample", "chips", "runs", "tags")
 APPROACH_FIELDS = (
     "extends",
