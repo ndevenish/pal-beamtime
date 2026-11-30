@@ -1,6 +1,8 @@
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Checkbox from "@mui/material/Checkbox";
 import Collapse from "@mui/material/Collapse";
+import FormControlLabel from "@mui/material/FormControlLabel";
 import Paper from "@mui/material/Paper";
 import Table from "@mui/material/Table";
 import TableBody from "@mui/material/TableBody";
@@ -25,6 +27,7 @@ const BLANK = {
   space_group: "",
   unit_cell: "",
   pdb: "",
+  pdb_in_reduce: true,
   mtz: "",
   pdb_code: "",
   sequence: "",
@@ -38,6 +41,7 @@ function valuesOf(row: Row): Values {
     space_group: row.space_group,
     unit_cell: row.unit_cell.join(" "),
     pdb: row.pdb ?? "",
+    pdb_in_reduce: row.pdb_in_reduce ?? true,
     mtz: row.mtz ?? "",
     pdb_code: row.pdb_code ?? "",
     sequence: row.sequence ?? "",
@@ -102,6 +106,22 @@ function SampleForm({
           placeholder: "/path/to/model.pdb",
           helperText: "Used as the reduce reference and for dimple.",
         })}
+        <Box>
+          <FormControlLabel
+            control={
+              <Checkbox
+                checked={v.pdb_in_reduce}
+                onChange={(e) => setV({ ...v, pdb_in_reduce: e.target.checked })}
+              />
+            }
+            label="Use the PDB for reduction"
+          />
+          <Box sx={{ pl: 3 }}>
+            <Muted>
+              Off: the PDB is only used for downstream (dimple), not passed to ssx_reduce.
+            </Muted>
+          </Box>
+        </Box>
         {field("mtz", "Reference MTZ")}
         {field("pdb_code", "PDB code")}
         {field("sequence", "Sequence", {
@@ -171,6 +191,12 @@ function SampleRows({ row, baseHash }: { row: Row; baseHash: string }) {
               <>
                 <br />
                 {row.mtz}
+              </>
+            )}
+            {!row.pdb_in_reduce && (
+              <>
+                <br />
+                PDB not used for reduction
               </>
             )}
           </Muted>
