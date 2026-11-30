@@ -8,6 +8,8 @@ declare module "gemmimol/gemmimol.js" {
   export class Viewer {
     constructor(options: Record<string, unknown>);
     renderer: { domElement: HTMLCanvasElement } | null;
+    config: { color_scheme: string };
+    set_colors(): void;
     camera: { zoom: number; right: number };
     controls: { is_moving(): boolean };
     update_camera(): void;

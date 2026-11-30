@@ -805,6 +805,7 @@ class Pending(Model):
 # A reduce product's files the API serves, by name: where each is in the
 # product directory, and for reports, the title to rewrite
 DimpleFile = Literal["final.pdb", "final.mtz"]
+DimplePreviewTheme = Literal["dark", "light"]
 
 
 class DimpleBlob(Model):
@@ -2804,6 +2805,87 @@ def build_router(engine: Engine) -> APIRouter:
             blobs=[DimpleBlob.model_validate(b) for b in parse_dimple_blobs(text)],
             files=[f for f in ("final.pdb", "final.mtz") if (out / f).is_file()],
         )
+
+    @api.get(
+        "/jobs/{job_id}/dimple/previews/{theme}.png",
+        response_class=Response,
+        responses={
+            200: {
+                "content": {
+                    "image/png": {"schema": {"type": "string", "format": "binary"}}
+                }
+            }
+        },
+    )
+    def job_dimple_preview(job_id: int, theme: DimplePreviewTheme) -> Response:
+        with engine.lock:
+            _, out = _dimple_job(job_id)
+            path = out / f"preview-{job_id}-{theme}-v1.png"
+            try:
+                image = path.read_bytes()
+            except FileNotFoundError as e:
+                raise HTTPException(
+                    404, "No saved preview", headers={"Cache-Control": "no-store"}
+                ) from e
+        return Response(
+            image,
+            media_type="image/png",
+            headers={
+                "Cache-Control": "private, max-age=3600",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @api.put(
+        "/jobs/{job_id}/dimple/previews/{theme}.png",
+        status_code=204,
+        response_class=Response,
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "image/png": {"schema": {"type": "string", "format": "binary"}}
+                },
+            },
+        },
+    )
+    async def save_dimple_preview(
+        job_id: int, theme: DimplePreviewTheme, request: Request
+    ) -> Response:
+        if request.headers.get("content-type") != "image/png":
+            raise HTTPException(415, "Expected image/png")
+        image = bytearray()
+        async for chunk in request.stream():
+            if len(image) + len(chunk) > 2 * 1024 * 1024:
+                raise HTTPException(413, "Preview exceeds 2 MiB")
+            image.extend(chunk)
+        if not image.startswith(
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+        ) or not image.endswith(b"\x00\x00\x00\x00IEND\xaeB`\x82"):
+            raise HTTPException(422, "Expected a PNG image")
+
+        def save() -> None:
+            with engine.lock:
+                job, out = _dimple_job(job_id)
+                if job["state"] != "done" or not all(
+                    (out / name).is_file() for name in ("final.pdb", "final.mtz")
+                ):
+                    raise HTTPException(409, "Dimple outputs are incomplete")
+                path = out / f"preview-{job_id}-{theme}-v1.png"
+                if path.is_file():
+                    return
+                with tempfile.NamedTemporaryFile(dir=out, delete=False) as temporary:
+                    staged = Path(temporary.name)
+                    try:
+                        temporary.write(image)
+                        temporary.close()
+                        staged.chmod(0o644)
+                        staged.replace(path)
+                    finally:
+                        staged.unlink(missing_ok=True)
+
+        await run_in_threadpool(save)
+        return Response(status_code=204)
 
     @api.get(
         "/jobs/{job_id}/dimple/{name}",

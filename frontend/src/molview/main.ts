@@ -5,8 +5,8 @@
  * Its own page (molview.html), shown in an iframe: GemmiMol has no way to
  * dispose of a viewer (it keeps window listeners and a WebGL context), and
  * dropping the iframe frees all of it. `?job=ID` is the downstream job;
- * `&blob=N` picks a blob (from 0); `&snapshot` renders one frame without
- * controls and posts it to the parent as a PNG data URL (see
+ * `&blob=N` picks a blob (from 0); `&snapshot` renders light and dark previews without
+ * controls and posts them to the parent as PNG data URLs (see
  * components/DimplePreview.tsx).
  */
 import { load_maps_from_mtz, Viewer } from "gemmimol/gemmimol.js";
@@ -17,10 +17,12 @@ import { limitDictionaryFetches } from "./dictionaryFetch";
 type Dimple = components["schemas"]["DimpleResult"];
 type Num3 = [number, number, number];
 
+export type DimplePreviews = Record<"dark" | "light", string>;
+
 export type MolviewMessage = {
   source: "pal-molview";
   job: number;
-  image?: string;
+  images?: DimplePreviews;
   error?: string;
 };
 
@@ -56,7 +58,7 @@ function blobChooser(viewer: Viewer, d: Dimple) {
   el.append(select);
 }
 
-/** Once the camera has arrived, draw a frame and send it. */
+/** Once the camera has arrived, capture both color schemes. */
 function sendSnapshot(viewer: Viewer) {
   let frames = 0;
   const step = () => {
@@ -66,7 +68,13 @@ function sendSnapshot(viewer: Viewer) {
     }
     // Read straight after drawing, before the browser clears the buffer
     viewer.render();
-    post({ image: viewer.renderer!.domElement.toDataURL("image/png") });
+    const canvas = viewer.renderer!.domElement;
+    const dark = canvas.toDataURL("image/png");
+    viewer.config.color_scheme = "coot light";
+    viewer.set_colors();
+    viewer.render();
+    const light = canvas.toDataURL("image/png");
+    post({ images: { dark, light } });
   };
   requestAnimationFrame(step);
 }

@@ -6,6 +6,7 @@ import pickle
 import subprocess
 import sys
 import time
+from base64 import b64decode
 from pathlib import Path
 
 import pytest
@@ -235,6 +236,31 @@ def test_full_cycle(app_client, factory, sequence):
     assert pdb.status_code == 200 and pdb.text == "END\n"
     assert client.get(f"/api/jobs/{dimple_id}/dimple/final.mtz").status_code == 404
     assert client.get(f"/api/jobs/{dimple_id}/dimple/ini.pdb").status_code == 422
+    preview = f"/api/jobs/{dimple_id}/dimple/previews/dark.png"
+    assert client.get(preview).status_code == 404
+    png = b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8"
+        "/x8AAwMCAO+aR90AAAAASUVORK5CYII="
+    )
+    headers = {"Content-Type": "image/png"}
+    assert client.put(preview, content=png, headers=headers).status_code == 409
+    (fasta.parent / "out" / "final.mtz").touch()
+    assert client.put(preview, content=b"invalid", headers=headers).status_code == 422
+    assert client.put(preview, content=png, headers=headers).status_code == 204
+    saved = client.get(preview)
+    assert saved.status_code == 200
+    assert saved.headers["content-type"] == "image/png"
+    assert saved.content == png
+    assert (
+        fasta.parent / "out" / f"preview-{dimple_id}-dark-v1.png"
+    ).read_bytes() == png
+    light = f"/api/jobs/{dimple_id}/dimple/previews/light.png"
+    assert client.get(light).status_code == 404
+    assert client.put(light, content=png, headers=headers).status_code == 204
+    assert client.get(light).content == png
+    assert (
+        fasta.parent / "out" / f"preview-{dimple_id}-light-v1.png"
+    ).read_bytes() == png
     reduce_id = cld_a["latest_done"]["id"]
     assert client.get(f"/api/jobs/{reduce_id}/dimple").status_code == 400
 

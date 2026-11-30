@@ -7,7 +7,7 @@ import Popover from "@mui/material/Popover";
 import Typography from "@mui/material/Typography";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import type { MolviewMessage } from "../molview/main";
+import type { DimplePreviews, MolviewMessage } from "../molview/main";
 import { JobIdLink } from "./common";
 
 /** The preview's side, in CSS pixels. */
@@ -20,10 +20,10 @@ let pending: Promise<unknown> = Promise.resolve();
 
 /** Render a dimple job's view of its best blob in a hidden molview page,
  * one at a time (each is a WebGL context and a few MB of maps), and
- * resolve with the PNG's data URL. */
-function snapshot(job: number): Promise<string> {
+ * resolve with both PNG data URLs. */
+function snapshot(job: number): Promise<DimplePreviews> {
   const run = () =>
-    new Promise<string>((resolve, reject) => {
+    new Promise<DimplePreviews>((resolve, reject) => {
       const iframe = document.createElement("iframe");
       const done = () => {
         window.removeEventListener("message", onMessage);
@@ -34,7 +34,7 @@ function snapshot(job: number): Promise<string> {
         if (e.origin !== location.origin || e.source !== iframe.contentWindow) return;
         if (e.data?.source !== "pal-molview") return;
         done();
-        if (e.data.image) resolve(e.data.image);
+        if (e.data.images) resolve(e.data.images);
         else reject(new Error(e.data.error ?? "No image"));
       };
       const timer = setTimeout(() => {
@@ -65,13 +65,38 @@ function snapshot(job: number): Promise<string> {
   return result;
 }
 
+async function loadPreviews(job: number): Promise<DimplePreviews> {
+  const url = (theme: keyof DimplePreviews) => `/api/jobs/${job}/dimple/previews/${theme}.png`;
+  const saved = async (theme: keyof DimplePreviews) => {
+    const response = await fetch(url(theme));
+    if (!response.ok) return undefined;
+    await response.blob();
+    return url(theme);
+  };
+  const [dark, light] = await Promise.all([
+    saved("dark").catch(() => undefined),
+    saved("light").catch(() => undefined),
+  ]);
+  if (dark && light) return { dark, light };
+
+  const images = await snapshot(job);
+  for (const theme of ["dark", "light"] as const) {
+    if (theme === "dark" ? dark : light) continue;
+    void fetch(images[theme])
+      .then((response) => response.blob())
+      .then((blob) => fetch(url(theme), { method: "PUT", body: blob }))
+      .catch(() => undefined);
+  }
+  return { dark: dark ?? images.dark, light: light ?? images.light };
+}
+
 /** A square snapshot of a dimple job's best blob, 2mFo-DFc and mFo-DFc
  * maps; clicking it opens the structure viewer in a popover. */
 export function DimplePreview({ jobId, title }: { jobId: number; title: string }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const image = useQuery({
     queryKey: ["dimple-snapshot", jobId],
-    queryFn: () => snapshot(jobId),
+    queryFn: () => loadPreviews(jobId),
     // A job's output never changes
     staleTime: Infinity,
     gcTime: Infinity,
@@ -98,7 +123,7 @@ export function DimplePreview({ jobId, title }: { jobId: number; title: string }
         {image.data ? (
           <Box
             component="img"
-            src={image.data}
+            src={image.data.dark}
             alt={`${title}: dimple's best blob`}
             sx={{ width: "100%", height: "100%", display: "block" }}
           />
