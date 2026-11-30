@@ -1,5 +1,6 @@
 import CancelIcon from "@mui/icons-material/CancelOutlined";
 import ArchiveIcon from "@mui/icons-material/ArchiveOutlined";
+import MoreVertIcon from "@mui/icons-material/MoreVert";
 import ReplayIcon from "@mui/icons-material/Replay";
 import UnarchiveIcon from "@mui/icons-material/UnarchiveOutlined";
 import Alert from "@mui/material/Alert";
@@ -11,12 +12,14 @@ import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import IconButton from "@mui/material/IconButton";
+import Menu from "@mui/material/Menu";
+import MenuItem from "@mui/material/MenuItem";
 import Switch from "@mui/material/Switch";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Tooltip from "@mui/material/Tooltip";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
 import { useSearchParams } from "react-router";
 import { call, client, type Job } from "../api/client";
 import { DataTable, type Column, type Selection } from "../components/DataTable";
@@ -49,6 +52,21 @@ const STAGES = [
   "xes_calibrate",
 ];
 
+type QueueAction = Job["queue_actions"][number];
+
+const QUEUE_ACTIONS: Record<QueueAction, { label: string; success: string }> = {
+  promote: { label: "Promote to top of queue", success: "Job promoted" },
+  boost_condor: {
+    label: "Boost HTCondor priority (+10)",
+    success: "HTCondor priority raised by 10",
+  },
+  move_to_frontend: { label: "Move to PAL and promote", success: "Job moved to PAL and promoted" },
+  move_to_backend: {
+    label: "Move to default backend and promote",
+    success: "Job moved to the default backend and promoted",
+  },
+};
+
 export default function Jobs() {
   const [params, setParams] = useSearchParams();
   const state = params.get("state") ?? "active";
@@ -78,6 +96,21 @@ export default function Jobs() {
   });
   const { who } = useWho();
   const notify = useNotify();
+  const [queueMenu, setQueueMenu] = useState<{ anchor: HTMLElement; id: number } | null>(null);
+  const queueJob = jobs.data?.find((job) => job.id === queueMenu?.id);
+  const openQueue = (event: MouseEvent<HTMLElement>, id: number) =>
+    setQueueMenu({ anchor: event.currentTarget, id });
+  const changeQueue = useMutation({
+    mutationFn: ({ id, action }: { id: number; action: QueueAction }) =>
+      call(
+        client.POST("/api/jobs/{job_id}/queue", {
+          params: { path: { job_id: id } },
+          body: { action, who },
+        }),
+      ),
+    onSuccess: (_, { action }) => notify(QUEUE_ACTIONS[action].success),
+    onSettled: () => queryClient.invalidateQueries(),
+  });
   const clear = useMutation({
     mutationFn: ({ ids, cleared }: { ids: number[]; cleared: boolean }) =>
       call(client.POST("/api/jobs/clear", { body: { ids, cleared, who } })),
@@ -199,7 +232,12 @@ export default function Jobs() {
       field: "state",
       headerName: "State",
       minWidth: 100,
-      render: (row) => <JobStateChip job={row} />,
+      render: (row) => (
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+          <JobStateChip job={row} />
+          {row.state === "queued" && row.promoted_at !== null && <Muted>Promoted</Muted>}
+        </Box>
+      ),
     },
     { field: "approach", headerName: "Approach", minWidth: 100 },
     {
@@ -228,7 +266,16 @@ export default function Jobs() {
       minWidth: 120,
       render: (row) => fmtTime(row.finished_at),
     },
-    { field: "backend", headerName: "Ran on", minWidth: 80 },
+    {
+      field: "backend",
+      headerName: "Backend",
+      minWidth: 90,
+      value: (row) => row.queued_backend ?? row.backend,
+      render: (row) => {
+        const backend = row.queued_backend ?? row.backend;
+        return backend === "frontend" ? "PAL" : backend;
+      },
+    },
     { field: "backend_id", headerName: "Backend id", minWidth: 90 },
     {
       field: "message",
@@ -246,6 +293,20 @@ export default function Jobs() {
       render: (row) => (
         <Box sx={{ display: "flex", gap: 1, alignItems: "center", height: "100%" }}>
           <LogLink jobId={row.id} />
+          {row.queue_actions.length > 0 && (
+            <Tooltip title="Queue actions">
+              <IconButton
+                size="small"
+                aria-label={`Queue actions for job ${row.id}`}
+                aria-haspopup="menu"
+                aria-expanded={queueMenu?.id === row.id}
+                disabled={changeQueue.isPending}
+                onClick={(event) => openQueue(event, row.id)}
+              >
+                <MoreVertIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          )}
           {ACTIVE_JOB_STATES.includes(row.state) && (
             <Tooltip title="Cancel">
               <IconButton size="small" aria-label="Cancel" onClick={() => cancel.mutate(row.id)}>
@@ -421,6 +482,24 @@ export default function Jobs() {
           </Button>
         </DialogActions>
       </Dialog>
+      <Menu
+        anchorEl={queueMenu?.anchor}
+        open={Boolean(queueMenu && queueJob?.queue_actions.length)}
+        onClose={() => setQueueMenu(null)}
+      >
+        {queueJob?.queue_actions.map((action) => (
+          <MenuItem
+            key={action}
+            onClick={() => {
+              setQueueMenu(null);
+              changeQueue.mutate({ id: queueJob.id, action });
+            }}
+          >
+            {QUEUE_ACTIONS[action].label}
+          </MenuItem>
+        ))}
+      </Menu>
+      <ErrorAlert error={changeQueue.error} />
       <ErrorAlert error={cancel.error ?? retry.error ?? cancelMany.error} />
       <ErrorAlert error={jobs.error} title="Not refreshed:" />
       <DataTable

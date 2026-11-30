@@ -465,6 +465,40 @@ class CondorBackend:
                 out[job["id"]] = (state, ad.get("HoldReason"))
         return out
 
+    def boost_priority(self, job: dict) -> None:
+        result = self._queue_command(["condor_prio", "+10", job["backend_id"]])
+        # HTCondor 8.8 reports per-job failures on stderr and still exits zero.
+        if "Couldn't retrieve current priority" in result.stderr or (
+            "Couldn't set new priority" in result.stderr
+        ):
+            raise RuntimeError(f"condor_prio failed: {result.stderr.strip()}")
+
+    def remove_idle(self, job: dict) -> None:
+        cluster, proc = map(int, job["backend_id"].split("."))
+        # Apply the idle check at the schedd in the removal itself. A separate
+        # condor_q check could race with the job starting.
+        constraint = (
+            f"ClusterId == {cluster} && ProcId == {proc} && JobStatus == 1"
+            " && NumJobStarts == 0 && (NumShadowStarts =?= UNDEFINED || NumShadowStarts == 0)"
+        )
+        reply = self._queue_command(["condor_rm", "-constraint", constraint])
+        # Some versions return zero even when the constraint matched no jobs.
+        if "marked for removal" not in reply.stdout:
+            raise RuntimeError(
+                "HTCondor did not confirm removal of a never-started idle job"
+            )
+
+    @staticmethod
+    def _queue_command(args: list[str]) -> subprocess.CompletedProcess[str]:
+        try:
+            result = subprocess.run(args, capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise RuntimeError(f"{args[0]} failed: {e}") from e
+        if result.returncode != 0:
+            detail = result.stderr.strip() or result.stdout.strip()
+            raise RuntimeError(f"{args[0]} failed: {detail or result.returncode}")
+        return result
+
     def cancel(self, job: dict) -> None:
         if job.get("backend_id"):
             subprocess.run(

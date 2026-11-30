@@ -49,6 +49,7 @@ from .fold import fold_groups
 from .jobs import (
     Backend,
     CondorBackend,
+    DryRunBackend,
     collect_results,
     condor_history,
     create_job,
@@ -84,6 +85,8 @@ BUILDING = "waiting for its program to finish building"
 CONDOR_HISTORY_INTERVAL = 30
 CONDOR_HISTORY_LOOKBACK = 7 * 24 * 60 * 60
 
+QueueAction = Literal["promote", "boost_condor", "move_to_frontend", "move_to_backend"]
+
 
 class Listener(Protocol):
     def run_ready(self, run: int) -> None: ...
@@ -108,7 +111,11 @@ class Scheduler:
         self.config = config
         self.db = db
         self.backend = backend or make_backend(config)
-        self.frontend = frontend or make_frontend(config)
+        self.frontend = (
+            self.backend
+            if isinstance(self.backend, DryRunBackend)
+            else frontend or make_frontend(config)
+        )
         # Copies of programs in a build tree (binaries.py)
         self.pinner = Pinner(self._pin_dir())
         self.listeners = listeners or []
@@ -357,6 +364,59 @@ class Scheduler:
 
     # Submission
 
+    def queued_backend(self, job: dict) -> Backend:
+        cluster = job.get("queue_backend") or self.config.cluster_for(job["stage"])
+        return self.frontend if cluster == "frontend" else self.backend
+
+    def queue_actions(self, job: dict) -> list[QueueAction]:
+        separate = self.frontend.name == "frontend" and self.backend.name != "frontend"
+        actions: list[QueueAction]
+        if job["state"] == "queued":
+            actions = ["promote"]
+            if separate:
+                actions.append(
+                    "move_to_backend"
+                    if self.queued_backend(job) is self.frontend
+                    else "move_to_frontend"
+                )
+            return actions
+        if (
+            job["state"] == "submitted"
+            and job.get("backend") == CondorBackend.name
+            and isinstance(self.backend, CondorBackend)
+            and job.get("backend_id")
+        ):
+            actions = ["boost_condor"]
+            if separate and job.get("started_at") is None:
+                actions.append("move_to_frontend")
+            return actions
+        return []
+
+    def change_queue(self, job: dict, action: QueueAction, who: str) -> None:
+        if action not in self.queue_actions(job):
+            raise ValueError("This action is unavailable in the job's current state")
+        if action == "boost_condor":
+            assert isinstance(self.backend, CondorBackend)
+            self.backend.boost_priority(job)
+        elif action == "promote":
+            self.db.update_job(job["id"], promoted_at=time.time())
+        else:
+            destination = "frontend" if action == "move_to_frontend" else "backend"
+            fields: dict = {"queue_backend": destination, "promoted_at": time.time()}
+            if job["state"] == "submitted":
+                assert isinstance(self.backend, CondorBackend)
+                self.backend.remove_idle(job)
+                fields.update(
+                    state="queued",
+                    backend=None,
+                    backend_id=None,
+                    submitted_at=None,
+                    started_at=None,
+                    message=None,
+                )
+            self.db.update_job(job["id"], **fields)
+        logger.info("%s: %s job %s", who, action, job["id"])
+
     def submit_queued(self) -> int:
         front = self.frontend.name
         separate = front != self.backend.name
@@ -373,7 +433,8 @@ class Scheduler:
         for job in queued:
             if slots <= 0 and front_slots <= 0:
                 break
-            on_frontend = self.config.cluster_for(job["stage"]) == "frontend"
+            backend = self.queued_backend(job)
+            on_frontend = separate and backend is self.frontend
             if on_frontend:
                 if front_slots <= 0:
                     continue
@@ -418,9 +479,14 @@ class Scheduler:
                 continue
             if not self._nexus_ready(job, plan):
                 continue
+            if "nproc" in plan.context and (
+                on_frontend or job["stage"] == "characterise"
+            ):
+                plan.context["nproc"] = (
+                    self.config.frontend.nproc if on_frontend else None
+                )
             if not self._program_ready(job, plan):
                 continue
-            backend = self.frontend if on_frontend else self.backend
             try:
                 workdir = prepare_workdir(self.config, plan, job["id"], self.db)
                 backend_id = backend.submit(job, workdir)
@@ -492,7 +558,8 @@ class Scheduler:
         return True
 
     def _queue_order(self, queued: list[dict]) -> list[dict]:
-        """Oldest first, except that jobs of PRIORITY_STAGES go first, and a
+        """Promoted jobs first, most recently promoted first. Otherwise,
+        oldest first within each tier: a job in PRIORITY_STAGES goes first and a
         characterise rerun (of a run that has had one submitted before) waits
         behind every first one, so rerunning old runs never holds up new data."""
         first: dict[str, int] = {}
@@ -502,14 +569,16 @@ class Scheduler:
                     t = job["target"]
                     first[t] = min(first.get(t, job["id"]), job["id"])
 
-        def key(job: dict) -> tuple[int, int]:
+        def key(job: dict) -> tuple[int, float, int]:
+            if (promoted := job.get("promoted_at")) is not None:
+                return -1, -promoted, -job["id"]
             if job["stage"] in PRIORITY_STAGES:
-                return 0, job["id"]
+                return 0, 0, job["id"]
             rerun = (
                 job["stage"] == "characterise"
                 and first.get(job["target"], job["id"]) < job["id"]
             )
-            return 2 if rerun else 1, job["id"]
+            return 2 if rerun else 1, 0, job["id"]
 
         return sorted(queued, key=key)
 

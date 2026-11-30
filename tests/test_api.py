@@ -3,6 +3,7 @@
 import json
 import os
 import pickle
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -11,6 +12,7 @@ import pytest
 from conftest import FakeBackend
 from fastapi.testclient import TestClient
 
+from pal.jobs import CondorBackend
 from pal.web.app import create_app
 
 
@@ -833,6 +835,92 @@ def test_clear_failed_jobs(app_client):
 
     client.post("/api/jobs/clear", json={"ids": [failed["id"]], "cleared": False})
     assert len(client.get("/api/jobs?state=failed").json()) == 1
+
+
+def test_promote_and_move_queued_jobs(app_client, monkeypatch):
+    client, engine = app_client
+    scheduler = engine.scheduler
+    frontend = FakeBackend()
+    monkeypatch.setattr(frontend, "name", "frontend")
+    scheduler.frontend = frontend
+    scheduler.config.backend.max_in_flight = 1
+    client.post("/api/annotate", json={"runs": "1-2", "sample": "cld"})
+    client.post("/api/confirm", json={"runs": [1, 2]})
+    scheduler.auto_create()
+    jobs = client.get("/api/jobs?stage=integrate").json()
+    newest, oldest = sorted(jobs, key=lambda j: j["id"], reverse=True)
+    queue = f"/api/jobs/{newest['id']}/queue"
+
+    assert newest["queue_actions"] == ["promote", "move_to_frontend"]
+    moved = client.post(queue, json={"action": "move_to_frontend"})
+    assert moved.json()["queued_backend"] == "frontend"
+    assert moved.json()["queue_actions"] == ["promote", "move_to_backend"]
+    moved_back = client.post(queue, json={"action": "move_to_backend"})
+    assert moved_back.json()["queued_backend"] == "fake"
+    assert moved_back.json()["promoted_at"] is not None
+
+    # A later promotion takes precedence, even if the other job was moved.
+    promoted = client.post(
+        f"/api/jobs/{oldest['id']}/queue", json={"action": "promote"}
+    )
+    assert promoted.status_code == 200
+    assert scheduler.submit_queued() == 1
+    assert engine.db.job(oldest["id"])["state"] == "submitted"
+    assert engine.db.job(newest["id"])["state"] == "queued"
+
+    # The default backend is full, but PAL can still take the moved job.
+    assert client.post(queue, json={"action": "move_to_frontend"}).status_code == 200
+    assert scheduler.submit_queued() == 1
+    assert frontend.submitted[0]["id"] == newest["id"]
+    assert engine.db.job(newest["id"])["backend"] == "frontend"
+    assert client.post(queue, json={"action": "promote"}).status_code == 409
+
+
+def test_boost_and_move_condor_job(app_client, monkeypatch):
+    client, engine = app_client
+    scheduler = engine.scheduler
+    client.post("/api/annotate", json={"runs": "1", "sample": "cld"})
+    client.post("/api/confirm", json={"runs": [1]})
+    scheduler.auto_create()
+    (job,) = client.get("/api/jobs?stage=integrate").json()
+    jid = job["id"]
+    queue = f"/api/jobs/{jid}/queue"
+    scheduler.backend = CondorBackend(scheduler.config)
+    frontend = FakeBackend()
+    monkeypatch.setattr(frontend, "name", "frontend")
+    scheduler.frontend = frontend
+    engine.db.update_job(jid, state="submitted", backend="condor", backend_id="123.0")
+
+    calls = []
+    removal_confirmed = False
+    priority_error = ""
+
+    def command(args, **kwargs):
+        calls.append(args)
+        out = "Jobs matching constraint marked for removal" if removal_confirmed else ""
+        error = priority_error if args[0] == "condor_prio" else ""
+        return subprocess.CompletedProcess(args, 0, stdout=out, stderr=error)
+
+    monkeypatch.setattr("pal.jobs.subprocess.run", command)
+    boost = client.post(queue, json={"action": "boost_condor"})
+    assert boost.status_code == 200
+    assert calls[-1] == ["condor_prio", "+10", "123.0"]
+    priority_error = "Couldn't retrieve current priority for 123.0."
+    assert client.post(queue, json={"action": "boost_condor"}).status_code == 502
+
+    move = client.post(queue, json={"action": "move_to_frontend"})
+    assert move.status_code == 502
+    assert calls[-1][:2] == ["condor_rm", "-constraint"]
+    assert "ClusterId == 123 && ProcId == 0 && JobStatus == 1" in calls[-1][2]
+    assert "NumJobStarts == 0" in calls[-1][2]
+    assert engine.db.job(jid)["state"] == "submitted"
+    assert engine.db.job(jid)["backend_id"] == "123.0"
+
+    removal_confirmed = True
+    moved = client.post(queue, json={"action": "move_to_frontend"}).json()
+    assert moved["id"] == jid and moved["input_hash"] == job["input_hash"]
+    assert moved["state"] == "queued" and moved["queued_backend"] == "frontend"
+    assert moved["backend_id"] is None and moved["promoted_at"] is not None
 
 
 def _write_indexed(path, frames):

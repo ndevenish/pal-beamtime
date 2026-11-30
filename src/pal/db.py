@@ -72,6 +72,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     state TEXT NOT NULL,
     backend TEXT,
     backend_id TEXT,
+    queue_backend TEXT,
+    promoted_at REAL,
     created_at REAL NOT NULL,
     submitted_at REAL,
     -- When the job script began, from the .started file it writes
@@ -187,6 +189,8 @@ def _add_columns(conn: sqlite3.Connection) -> None:
         ("cleared_at", "REAL"),
         ("cleared_by", "TEXT"),
         ("condor_usage", "TEXT"),
+        ("queue_backend", "TEXT"),
+        ("promoted_at", "REAL"),
     ):
         if column not in jobs:
             conn.execute(f"ALTER TABLE jobs ADD COLUMN {column} {kind}")

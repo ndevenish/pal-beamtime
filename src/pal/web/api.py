@@ -126,7 +126,7 @@ from ..pipeline import (
 )
 from ..ranges import RangeMap, compress_runs, expand, parse_run_list
 from ..rename import check_rename, rename_dataset
-from ..scheduler import active_xes_reduce, xes_reduce_now
+from ..scheduler import QueueAction, Scheduler, active_xes_reduce, xes_reduce_now
 from ..xes import (
     CALIBRATION_FILE,
     PREVIOUS_FILE,
@@ -210,6 +210,9 @@ class Job(Row):
     state: str
     backend: str | None = None
     backend_id: str | None = None
+    queued_backend: str | None = None
+    promoted_at: float | None = None
+    queue_actions: list[QueueAction] = Field(default_factory=list)
     created_at: float
     submitted_at: float | None = None
     started_at: float | None = None
@@ -940,6 +943,10 @@ class CancelJobsBody(Model):
     who: str = ""
 
 
+class JobQueueBody(WhoBody):
+    action: QueueAction
+
+
 class Changed(Model):
     changed: int
 
@@ -1370,8 +1377,10 @@ def _job(row: dict | None) -> Job | None:
     return Job.model_validate(row) if row else None
 
 
-def _jobs_out(cfg: Any, db: Database, rows: list[dict]) -> list[Job]:
-    """Jobs with the datasets that want each."""
+def _jobs_out(
+    cfg: Any, db: Database, rows: list[dict], *, scheduler: Scheduler | None = None
+) -> list[Job]:
+    """Jobs with the datasets that want each and, on Jobs, their queue controls."""
     runs: dict[int, dict | None] = {}
     demands: dict[tuple[int, str], dict[str, list[str]]] = {}
 
@@ -1398,7 +1407,21 @@ def _jobs_out(cfg: Any, db: Database, rows: list[dict]) -> list[Job]:
         handle = job_stage_target(cfg, job) if stage == "integrate" else job["approach"]
         return demands[run, stage].get(handle, [])
 
-    return [Job.model_validate({**j, "demanded_by": wanted(j)}) for j in rows]
+    return [
+        Job.model_validate(
+            {
+                **j,
+                "demanded_by": wanted(j),
+                "queue_actions": scheduler.queue_actions(j) if scheduler else [],
+                "queued_backend": (
+                    scheduler.queued_backend(j).name
+                    if scheduler and j["state"] == "queued"
+                    else None
+                ),
+            }
+        )
+        for j in rows
+    ]
 
 
 def _screen(job: dict | None) -> ScreenSummary | None:
@@ -2484,7 +2507,10 @@ def build_router(engine: Engine) -> APIRouter:
             plan_for_target(engine.config, engine.db, body.stage, target, partial=True)
         except Unresolvable as e:
             raise _invalid(f"Cannot reduce {name}: {e}") from e
-        outcome = engine.scheduler.reduce_now(name, who(request, body.who), body.stage)
+        with engine.lock:
+            outcome = engine.scheduler.reduce_now(
+                name, who(request, body.who), body.stage
+            )
         return Outcome(stage=body.stage, outcome=outcome)
 
     def _product(job_id: int, label: str) -> tuple[dict, Path]:
@@ -2616,6 +2642,7 @@ def build_router(engine: Engine) -> APIRouter:
                 limit=limit,
                 cleared=None if include_cleared else False,
             ),
+            scheduler=engine.scheduler,
         )
 
     @api.post("/jobs/clear")
@@ -2630,7 +2657,8 @@ def build_router(engine: Engine) -> APIRouter:
         """Cancel active jobs; ids of jobs no longer active are skipped.
         Returns how many were cancelled."""
         name = who(request, body.who)
-        changed = sum(engine.scheduler.cancel(i, name) for i in body.ids)
+        with engine.lock:
+            changed = sum(engine.scheduler.cancel(i, name) for i in body.ids)
         return Changed(changed=changed)
 
     @api.get("/jobs/{job_id}")
@@ -2638,7 +2666,25 @@ def build_router(engine: Engine) -> APIRouter:
         job = engine.db.job(job_id)
         if job is None:
             raise HTTPException(404, f"No job {job_id}")
-        return _jobs_out(engine.config, engine.db, [job])[0]
+        return _jobs_out(engine.config, engine.db, [job], scheduler=engine.scheduler)[0]
+
+    @api.post("/jobs/{job_id}/queue")
+    def change_job_queue(job_id: int, body: JobQueueBody, request: Request) -> Job:
+        with engine.lock:
+            row = engine.db.job(job_id)
+            if row is None:
+                raise HTTPException(404, f"No job {job_id}")
+            try:
+                engine.scheduler.change_queue(row, body.action, who(request, body.who))
+            except ValueError as e:
+                raise HTTPException(409, str(e)) from e
+            except RuntimeError as e:
+                raise HTTPException(502, str(e)) from e
+            updated = engine.db.job(job_id)
+            assert updated is not None
+        return _jobs_out(
+            engine.config, engine.db, [updated], scheduler=engine.scheduler
+        )[0]
 
     @api.get("/jobs/{job_id}/spectra")
     def job_spectra(job_id: int, crystals: bool = True) -> XesSpectra:
@@ -2907,22 +2953,24 @@ def build_router(engine: Engine) -> APIRouter:
 
     @api.post("/jobs/{job_id}/cancel")
     def cancel(job_id: int) -> Job:
-        if engine.db.job(job_id) is None:
-            raise HTTPException(404, f"No job {job_id}")
-        engine.scheduler.cancel(job_id)
-        job = _job(engine.db.job(job_id))
-        assert job is not None
-        return job
+        with engine.lock:
+            if engine.db.job(job_id) is None:
+                raise HTTPException(404, f"No job {job_id}")
+            engine.scheduler.cancel(job_id)
+            job = _job(engine.db.job(job_id))
+            assert job is not None
+            return job
 
     @api.post("/jobs/{job_id}/retry")
     def retry(job_id: int, body: WhoBody, request: Request) -> Outcome:
         """Queue a held or failed job's target again with its current inputs,
         first removing a held one from the queue."""
-        job = engine.db.job(job_id)
-        if job is None:
-            raise HTTPException(404, f"No job {job_id}")
-        result = engine.scheduler.retry(job_id, who(request, body.who))
-        engine.invalidate()
+        with engine.lock:
+            job = engine.db.job(job_id)
+            if job is None:
+                raise HTTPException(404, f"No job {job_id}")
+            result = engine.scheduler.retry(job_id, who(request, body.who))
+            engine.invalidate()
         return Outcome(stage=job["stage"], outcome={job["target"]: result})
 
     _config_routes(api, engine, who, characterise_info)

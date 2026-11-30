@@ -292,6 +292,23 @@ size from the MarCCD frame header, beam centre from the file's pyFAI
 calibration, distance from the file header. The wavelength is each frame's.
 The header line says where the distance and beam centre came from.
 
+## Managing the job queue
+
+Open the three-dot menu on a job in **Jobs**.
+
+- **Promote to top of queue** gives a job waiting for submission the next
+  available slot on its backend. The most recently promoted job goes first.
+- **Boost HTCondor priority (+10)** raises a submitted job's priority each
+  time you use it. HTCondor compares that priority within the same owner's
+  jobs submitted from the same machine.
+- **Move to PAL and promote** puts the job at the front of the queue to run
+  on the PAL server. This also works for a submitted HTCondor job that is
+  still idle and has never started. While a job is still queued in PAL, you
+  can move it back to the default backend.
+
+Promoted jobs still wait for their inputs to be ready and for a free slot.
+Jobs running on PAL use the `frontend.max_in_flight` limit.
+
 ## Editing the config in the UI
 
 The Config pages edit `pal.yaml` itself: samples, datasets, the geometry and

@@ -803,6 +803,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/jobs/{job_id}/queue": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Change Job Queue */
+    post: operations["change_job_queue_api_jobs__job_id__queue_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/jobs/{job_id}/retry": {
     parameters: {
       query?: never;
@@ -2225,6 +2242,12 @@ export interface components {
       last_output: number | null;
       /** Message */
       message: string | null;
+      /** Promoted At */
+      promoted_at: number | null;
+      /** Queue Actions */
+      queue_actions: ("promote" | "boost_condor" | "move_to_frontend" | "move_to_backend")[];
+      /** Queued Backend */
+      queued_backend: string | null;
       /** Requested By */
       requested_by: string | null;
       /** Stage */
@@ -2262,6 +2285,19 @@ export interface components {
       refined_path: string;
       /** Run */
       run: number;
+    };
+    /** JobQueueBody */
+    JobQueueBody: {
+      /**
+       * Action
+       * @enum {string}
+       */
+      action: "promote" | "boost_condor" | "move_to_frontend" | "move_to_backend";
+      /**
+       * Who
+       * @default
+       */
+      who?: string;
     };
     /** KnownValues */
     KnownValues: {
@@ -4824,6 +4860,41 @@ export interface operations {
         content: {
           "application/octet-stream": unknown;
           "text/html": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  change_job_queue_api_jobs__job_id__queue_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["JobQueueBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Job"];
         };
       };
       /** @description Validation Error */
