@@ -309,6 +309,12 @@ Open the three-dot menu on a job in **Jobs**.
 Promoted jobs still wait for their inputs to be ready and for a free slot.
 Jobs running on PAL use the `frontend.max_in_flight` limit.
 
+Hold a job with the pause button (queued, submitted, or held-by-condor jobs;
+a running job can't be held): it won't be submitted while held, and a
+submitted one is removed from HTCondor. Release it with the play button to
+put it back in the queue, or retry it as usual. Held jobs count against
+`max_in_flight` while held.
+
 ## Editing the config in the UI
 
 The Config pages edit `pal.yaml` itself: samples, datasets, the geometry and
