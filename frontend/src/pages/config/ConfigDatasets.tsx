@@ -13,7 +13,7 @@ import Typography from "@mui/material/Typography";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
 import { call, client, type Schemas } from "../../api/client";
-import { useConfigOverview } from "../../api/queries";
+import { useSampleDisplays } from "../../api/samples";
 import { ErrorAlert, Loaded, Muted, PageTitle, SectionTitle } from "../../components/common";
 import { CheckButton, useConfigEdit } from "../../components/configEdit";
 import { FormGrid } from "../../components/FormGrid";
@@ -118,7 +118,7 @@ export function DatasetForm({
   onSaved?: (name: string) => void;
 }) {
   const [v, setV] = useState(initial ?? BLANK);
-  const config = useConfigOverview();
+  const { samples } = useSampleDisplays();
   const edit = useConfigEdit(() => {
     if (!original) setV(BLANK);
     onSaved?.(v.name.trim());
@@ -162,9 +162,9 @@ export function DatasetForm({
           <MenuItem value="">
             <em>(any)</em>
           </MenuItem>
-          {config.data?.samples.map((s) => (
-            <MenuItem key={s.key} value={s.key}>
-              {s.key} · {s.name}
+          {[...samples].map(([key, sample]) => (
+            <MenuItem key={key} value={key}>
+              {sample.label}
             </MenuItem>
           ))}
         </TextField>
@@ -278,6 +278,7 @@ function DeleteDataset({ baseHash, name }: { baseHash: string; name: string }) {
 }
 
 function DatasetRows({ row, page }: { row: Row; page: Page }) {
+  const { sampleLabel } = useSampleDisplays();
   const [open, setOpen] = useState(false);
   const rule = row.rule as Record<string, unknown>;
   return (
@@ -302,7 +303,11 @@ function DatasetRows({ row, page }: { row: Row; page: Page }) {
           {RULE_FIELDS.filter((f) => rule[f] != null).map((f) => (
             <div key={f}>
               <Muted>{f}</Muted>{" "}
-              {Array.isArray(rule[f]) ? (rule[f] as string[]).join(", ") : String(rule[f])}
+              {f === "sample" && typeof rule.sample === "string"
+                ? sampleLabel(rule.sample)
+                : Array.isArray(rule[f])
+                  ? (rule[f] as string[]).join(", ")
+                  : String(rule[f])}
             </div>
           ))}
         </TableCell>

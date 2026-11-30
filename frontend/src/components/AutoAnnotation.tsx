@@ -5,6 +5,7 @@ import TextField from "@mui/material/TextField";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { call, client, type Schemas } from "../api/client";
+import { useSampleDisplays } from "../api/samples";
 import { compressRuns, fmtTime } from "../format";
 import { useWho } from "../who";
 import { ErrorAlert } from "./common";
@@ -17,9 +18,9 @@ function minutes(seconds: number | null | undefined): string {
 }
 
 /** What a rule does to each run, e.g. "sample cld · chip A3 · tags +x −y". */
-function describeRule(rule: Rule): string {
+function describeRule(rule: Rule, sampleName: string): string {
   const parts = [];
-  if (rule.sample) parts.push(`sample ${rule.sample}`);
+  if (rule.sample) parts.push(`sample ${sampleName}`);
   if (rule.chip) parts.push(`chip ${rule.chip}`);
   const tags = [...rule.add_tags.map((t) => `+${t}`), ...rule.remove_tags.map((t) => `−${t}`)];
   if (tags.length) parts.push(`tags ${tags.join(" ")}`);
@@ -30,6 +31,7 @@ function describeRule(rule: Rule): string {
 
 /** The annotations being applied to new runs, if any, with a Stop button. */
 export function AutoAnnotationBanner() {
+  const { sampleLabel } = useSampleDisplays();
   const { who } = useWho();
   const queryClient = useQueryClient();
   const status = useQuery({
@@ -84,7 +86,7 @@ export function AutoAnnotationBanner() {
         }
       >
         <b>New runs from {rule.from_run} get: </b>
-        {describeRule(rule)}
+        {describeRule(rule, sampleLabel(rule.sample))}
         {" — "}set by {rule.created_by ?? "?"} at {fmtTime(rule.created_at)}
         {rule.runs.length > 0 ? `; applied to ${compressRuns(rule.runs)}` : "; no new runs yet"}.
         <br />

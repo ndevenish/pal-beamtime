@@ -17,6 +17,7 @@ import Typography from "@mui/material/Typography";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { call, client, type Schemas } from "../api/client";
+import { useSampleDisplays } from "../api/samples";
 import {
   CancelJobButton,
   ErrorAlert,
@@ -442,6 +443,7 @@ export function DatasetCard({
   onPage?: boolean;
 }) {
   const { queue } = useQueue();
+  const { sampleLabel } = useSampleDisplays();
   const missing = Object.entries(d.missing);
   const integrated = d.members.length - missing.length;
   const partialOf = d.latest_done?.inputs.partial_of;
@@ -507,7 +509,10 @@ export function DatasetCard({
           Rule:{" "}
           {Object.entries(d.rule)
             .filter(([k, v]) => k !== "kind" && k !== "note" && ruleValue(v) !== "")
-            .map(([k, v]) => `${k} ${ruleValue(v)}`)
+            .map(
+              ([k, v]) =>
+                `${k} ${k === "sample" && typeof v === "string" ? sampleLabel(v) : ruleValue(v)}`,
+            )
             .join(" · ")}{" "}
           · {d.members.length} runs
           {diffraction && missing.length > 0 && ` · ${missing.length} not complete`}

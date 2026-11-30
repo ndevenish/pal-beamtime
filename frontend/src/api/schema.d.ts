@@ -1080,6 +1080,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/samples": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Sample Displays */
+    get: operations["sample_displays_api_samples_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/stale": {
     parameters: {
       query?: never;
@@ -2840,6 +2857,13 @@ export interface components {
        * @default
        */
       unit_cell?: string;
+    };
+    /** SampleDisplay */
+    SampleDisplay: {
+      /** Label */
+      label: string;
+      /** Space Group */
+      space_group: string;
     };
     /** SampleRef */
     SampleRef: {
@@ -5187,6 +5211,28 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  sample_displays_api_samples_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: components["schemas"]["SampleDisplay"];
+          };
         };
       };
     };

@@ -12,6 +12,7 @@ import Typography from "@mui/material/Typography";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
 import { call, client, type Schemas } from "../../api/client";
+import { useSampleDisplays } from "../../api/samples";
 import { ErrorAlert, Loaded, Muted, PageTitle, SectionTitle } from "../../components/common";
 import { CheckButton, useConfigEdit } from "../../components/configEdit";
 import { FormGrid } from "../../components/FormGrid";
@@ -117,7 +118,15 @@ function SampleForm({
   );
 }
 
-function DeleteSample({ baseHash, sampleKey }: { baseHash: string; sampleKey: string }) {
+function DeleteSample({
+  baseHash,
+  sampleKey,
+  label,
+}: {
+  baseHash: string;
+  sampleKey: string;
+  label: string;
+}) {
   const edit = useConfigEdit();
   return (
     <Box sx={{ mt: 2 }}>
@@ -135,7 +144,7 @@ function DeleteSample({ baseHash, sampleKey }: { baseHash: string; sampleKey: st
           )
         }
       >
-        Delete {sampleKey}…
+        Delete {label}…
       </Button>
       {edit.dialog}
     </Box>
@@ -143,16 +152,17 @@ function DeleteSample({ baseHash, sampleKey }: { baseHash: string; sampleKey: st
 }
 
 function SampleRows({ row, baseHash }: { row: Row; baseHash: string }) {
+  const { samples, sampleLabel } = useSampleDisplays();
+  const label = sampleLabel(row.key, row.name);
   const [open, setOpen] = useState(false);
   const used = row.usage.runs.length > 0 || row.usage.datasets.length > 0;
   return (
     <Fragment>
       <TableRow>
         <TableCell>
-          <b>{row.key}</b>
+          <b>{label}</b>
         </TableCell>
-        <TableCell>{row.name}</TableCell>
-        <TableCell>{row.space_group}</TableCell>
+        <TableCell>{samples.get(row.key)?.space_group ?? row.space_group}</TableCell>
         <TableCell>{row.unit_cell.join(", ")}</TableCell>
         <TableCell>
           <Muted>
@@ -193,7 +203,7 @@ function SampleRows({ row, baseHash }: { row: Row; baseHash: string }) {
         </TableCell>
       </TableRow>
       <TableRow>
-        <TableCell colSpan={8} sx={{ py: 0, borderBottom: open ? undefined : "none" }}>
+        <TableCell colSpan={7} sx={{ py: 0, borderBottom: open ? undefined : "none" }}>
           <Collapse in={open} unmountOnExit>
             <Box sx={{ py: 2 }}>
               <SampleForm
@@ -202,7 +212,7 @@ function SampleRows({ row, baseHash }: { row: Row; baseHash: string }) {
                 initial={valuesOf(row)}
                 onSaved={() => setOpen(false)}
               />
-              {!used && <DeleteSample baseHash={baseHash} sampleKey={row.key} />}
+              {!used && <DeleteSample baseHash={baseHash} sampleKey={row.key} label={label} />}
             </Box>
           </Collapse>
         </TableCell>
@@ -227,7 +237,6 @@ export default function Samples() {
             <Table>
               <TableHead>
                 <TableRow>
-                  <TableCell>Key</TableCell>
                   <TableCell>Name</TableCell>
                   <TableCell>Space group</TableCell>
                   <TableCell>Unit cell</TableCell>
@@ -243,7 +252,7 @@ export default function Samples() {
                 ))}
                 {!p.rows.length && (
                   <TableRow>
-                    <TableCell colSpan={8}>
+                    <TableCell colSpan={7}>
                       <Muted>No samples yet.</Muted>
                     </TableCell>
                   </TableRow>

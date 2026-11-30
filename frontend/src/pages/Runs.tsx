@@ -20,6 +20,7 @@ import SearchIcon from "@mui/icons-material/Search";
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { call, client, type Schemas } from "../api/client";
 import { useConfigOverview } from "../api/queries";
+import { useSampleDisplays, type SampleLabel } from "../api/samples";
 import { AutoAnnotationBanner } from "../components/AutoAnnotation";
 import {
   DataTable,
@@ -215,7 +216,11 @@ const BAD_ROW_SX = {
 };
 
 /** The Runs table's columns; `toggle` folds or unfolds a block. */
-function makeColumns(toggle: (id: string) => void, detectors: Detector[]): Column<DisplayRow>[] {
+function makeColumns(
+  toggle: (id: string) => void,
+  detectors: Detector[],
+  sampleLabel: SampleLabel,
+): Column<DisplayRow>[] {
   // Minimum widths only: every column widens to fit its content (tag pills
   // on one line too) rather than truncating it
   // A column whose value is the run's, or for a block its runs' values: one
@@ -392,7 +397,7 @@ function makeColumns(toggle: (id: string) => void, detectors: Detector[]): Colum
         );
       },
     },
-    shared("sample", "Sample", 100, (r) => r.sample),
+    shared("sample", "Sample", 100, (r) => sampleLabel(r.sample)),
     shared("chip", "Chip", 90, (r) => r.chip),
     {
       ...shared("tags", "Tags", 160, (r) => r.tags.join(", ")),
@@ -567,20 +572,17 @@ export default function Runs() {
   const [search, setSearch] = useState("");
   const rows = useMemo(() => runs.data ?? [], [runs.data]);
   const knownTags = useMemo(() => [...new Set(rows.flatMap((r) => r.tags))].sort(), [rows]);
-  const sampleNames = useMemo(
-    () => new Map(config.data?.samples.map((s) => [s.key, s.name])),
-    [config.data],
-  );
+  const { samples, sampleLabel } = useSampleDisplays();
   const shown = useMemo(() => {
     const inRuns = runFilter(filterText);
     return rows.filter(
       (r) =>
         (!inRuns || inRuns(r.run)) &&
         (!search.trim() ||
-          matchesSearch(search, [
+          matchesSearch(search.normalize("NFKC"), [
             r.run,
             r.sample,
-            r.sample && sampleNames.get(r.sample),
+            sampleLabel(r.sample).normalize("NFKC"),
             r.chip,
             ...r.tags,
             r.notes,
@@ -591,7 +593,7 @@ export default function Runs() {
             ...r.integrations.map((i) => i.approach),
           ])),
     );
-  }, [rows, filterText, search, sampleNames]);
+  }, [rows, filterText, search, sampleLabel]);
 
   // Consecutive runs that look alike fold into one row, in the default order
   // only: sorting by a column shows every run.
@@ -628,8 +630,9 @@ export default function Runs() {
             return next;
           }),
         detectors ?? [],
+        sampleLabel,
       ),
-    [detectors],
+    [detectors, sampleLabel],
   );
   // Ticking a block (or the header) selects all its runs, or clears them if
   // they were all selected already. Runs not shown keep their selection.
@@ -766,9 +769,9 @@ export default function Runs() {
           <MenuItem value={NO_SAMPLE}>
             <em>No sample</em>
           </MenuItem>
-          {config.data?.samples.map((s) => (
-            <MenuItem key={s.key} value={s.key}>
-              {s.key} · {s.name}
+          {[...samples].map(([key, sample]) => (
+            <MenuItem key={key} value={key}>
+              {sample.label}
             </MenuItem>
           ))}
         </TextField>

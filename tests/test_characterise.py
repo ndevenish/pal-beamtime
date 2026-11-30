@@ -362,6 +362,7 @@ def test_pending_page_suggests_and_applies(factory, clock):
         suggestion = items[0]["suggestion"]
         assert suggestion["verdict"] == "suggested" and suggestion["sample"] == "cld"
         assert suggestion["rates"][0] == {"sample": "cld", "fraction": 1.0}
+        assert "Cld: decisive" in suggestion["summary"]
         run = client.get("/api/runs/1").json()
         assert run["characterise_enabled"] and run["suggestion"]["sample"] == "cld"
 

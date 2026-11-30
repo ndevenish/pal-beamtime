@@ -65,7 +65,7 @@ from ..config_edit import (
     split_list,
     split_ranges,
 )
-from ..crystal import check_symmetry
+from ..crystal import check_symmetry, space_group_label
 from ..db import ACTIVE_STATES, Database
 from ..fold import fold_groups
 from ..geometry import GeometryError, read_refined
@@ -130,6 +130,7 @@ from ..xes import (
     row_shift,
     spectra_files,
 )
+from .sample_labels import sample_labels, suggestion_summary
 
 if TYPE_CHECKING:
     from .app import Engine
@@ -356,6 +357,11 @@ class TargetStateOut(Model):
     status: Literal["current", "stale", "running", "failed", "never", "unresolvable"]
     detail: str
     latest_job: Job | None
+
+
+class SampleDisplay(Model):
+    label: str
+    space_group: str
 
 
 class SampleRef(Model):
@@ -1389,14 +1395,18 @@ def _screen(job: dict | None) -> ScreenSummary | None:
     )
 
 
-def _suggestion(s: Suggestion | None) -> SuggestionOut | None:
+def _suggestion(
+    s: Suggestion | None, stats: dict | None, labels: dict[str, str]
+) -> SuggestionOut | None:
     if s is None:
         return None
     return SuggestionOut.model_validate(
         {
             "sample": s.sample,
             "verdict": s.verdict,
-            "summary": s.summary,
+            "summary": suggestion_summary(
+                s.summary, s.rates, (stats or {}).get("cells"), labels
+            ),
             "rates": [{"sample": k, "fraction": f} for k, f in s.rates],
         }
     )
@@ -1963,6 +1973,11 @@ def build_router(engine: Engine) -> APIRouter:
             plan, problems = None, e.problems
         char_jobs = engine.db.jobs(stage="characterise", target=f"run:{run}")
         latest_char = char_jobs[0] if char_jobs else None
+        char_stats = (
+            latest_char["stats"]
+            if latest_char and latest_char["state"] == "done" and not row.get("sample")
+            else None
+        )
         try:
             plan_characterise(cfg, engine.db, run)
             can_characterise = True
@@ -1999,11 +2014,9 @@ def build_router(engine: Engine) -> APIRouter:
             characterise_enabled=cfg.characterise.enabled,
             characterise_jobs=[Job.model_validate(j) for j in char_jobs],
             suggestion=_suggestion(
-                suggest_sample(cfg, latest_char["stats"])
-                if latest_char
-                and latest_char["state"] == "done"
-                and not row.get("sample")
-                else None
+                suggest_sample(cfg, char_stats),
+                char_stats,
+                sample_labels(cfg.samples),
             ),
             can_characterise=can_characterise,
             screen=_screen(latest_char),
@@ -2248,16 +2261,18 @@ def build_router(engine: Engine) -> APIRouter:
     def pending_items() -> list[PendingItem]:
         cfg = engine.config
         characterised = engine.db.latest_jobs("characterise")
+        labels = sample_labels(cfg.samples)
         items = []
         for row in engine.db.runs():
             if row["ready_at"] is None or row["confirmed_at"] is not None or row["bad"]:
                 continue
             char_job = characterised.get(f"run:{row['run']}")
-            suggestion = (
-                suggest_sample(cfg, char_job["stats"])
+            stats = (
+                char_job["stats"]
                 if char_job and char_job["state"] == "done" and not row.get("sample")
                 else None
             )
+            suggestion = suggest_sample(cfg, stats)
             try:
                 plan = plan_integrate(cfg, engine.db, row["run"])
                 summary, problems = _plan_summary(plan, str(cfg.visit.root)), []
@@ -2267,7 +2282,7 @@ def build_router(engine: Engine) -> APIRouter:
                 PendingItem(
                     run=Run.model_validate({**row, "tags": row.get("tags") or []}),
                     characterise_job=_job(char_job),
-                    suggestion=_suggestion(suggestion),
+                    suggestion=_suggestion(suggestion, stats, labels),
                     plan=summary,
                     problems=problems,
                 )
@@ -3061,6 +3076,17 @@ def _config_routes(
 
     # Samples
 
+    @api.get("/samples")
+    def sample_displays() -> dict[str, SampleDisplay]:
+        samples = engine.config.samples
+        labels = sample_labels(samples)
+        return {
+            key: SampleDisplay(
+                label=labels[key], space_group=space_group_label(s.space_group)
+            )
+            for key, s in samples.items()
+        }
+
     @api.get("/config/samples")
     def samples() -> SamplesPage:
         cfg = engine.config
@@ -3095,7 +3121,8 @@ def _config_routes(
             usage = sample_usage(engine.config, engine.db, original)
             if usage["runs"] or usage["datasets"]:
                 raise _invalid(
-                    f"Sample {original!r} is in use ({_usage_text(usage)}), "
+                    f"Sample {sample_labels(engine.config.samples).get(original, 'Unknown sample')!r} "
+                    f"is in use ({_usage_text(usage)}), "
                     "so it can't be renamed. Change its name field instead."
                 )
         values = {
@@ -3109,22 +3136,21 @@ def _config_routes(
         except EditError as e:
             raise _invalid(e.problems) from e
         verb = "Add" if not original else ("Rename" if original != key else "Edit")
-        message = f"{verb} sample {key}" + (
-            f" (was {original})" if original and original != key else ""
-        )
+        message = f"{verb} sample {values['name']}"
         return preview(edit, message, body.base_hash)
 
     @api.post("/config/samples/delete/preview")
     def sample_delete_preview(body: DeleteBody) -> Preview:
         usage = sample_usage(engine.config, engine.db, body.key)
+        label = sample_labels(engine.config.samples).get(body.key, "Unknown sample")
         if usage["runs"] or usage["datasets"]:
             raise _invalid(
-                f"Sample {body.key!r} is in use ({_usage_text(usage)}): "
+                f"Sample {label!r} is in use ({_usage_text(usage)}): "
                 "reassign those runs and datasets first."
             )
         return preview(
             delete_entry("samples", body.key),
-            f"Delete sample {body.key}",
+            f"Delete sample {label}",
             body.base_hash,
         )
 

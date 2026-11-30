@@ -17,6 +17,7 @@ import Typography from "@mui/material/Typography";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { call, client, type Schemas } from "../api/client";
+import { useSampleDisplays, type SampleLabel } from "../api/samples";
 import {
   ErrorAlert,
   JobText,
@@ -422,17 +423,22 @@ function DatasetTile({
   favorite,
   onToggleFavorite,
   onReduce,
+  sampleLabel,
   showPreviews = true,
 }: {
   d: Dataset;
   favorite: boolean;
   onToggleFavorite: () => void;
   onReduce: (stage: Stage) => void;
+  sampleLabel: SampleLabel;
   showPreviews?: boolean;
 }) {
   const runs = d.members.length;
   // Beside the name: the member runs' samples and how many runs
-  const summary = [...d.samples, `${runs} run${runs === 1 ? "" : "s"}`].join(", ");
+  const summary = [
+    ...d.samples.map((key) => sampleLabel(key)),
+    `${runs} run${runs === 1 ? "" : "s"}`,
+  ].join(", ");
   const kind = datasetKind(d);
   const all = d.products.find((p) => p.label === "all") ?? d.products[0];
   return (
@@ -543,6 +549,7 @@ export default function Datasets() {
     queryFn: () => call(client.GET("/api/datasets")),
   });
   const reduce = useReduceNow();
+  const { sampleLabel } = useSampleDisplays();
   const [sort, setSort] = useState<Sort>(storedSort);
   const [search, setSearch] = useState("");
   const [favorites, setFavorites] = useState(storedFavorites);
@@ -638,6 +645,7 @@ export default function Datasets() {
                         d={d}
                         favorite
                         onToggleFavorite={() => toggleFavorite(d.name)}
+                        sampleLabel={sampleLabel}
                         onReduce={(stage) => reduce.mutate({ name: d.name, stage })}
                         showPreviews={false}
                       />
@@ -652,6 +660,7 @@ export default function Datasets() {
                     d={d}
                     favorite={favorites.has(d.name)}
                     onToggleFavorite={() => toggleFavorite(d.name)}
+                    sampleLabel={sampleLabel}
                     onReduce={(stage) => reduce.mutate({ name: d.name, stage })}
                   />
                 ))

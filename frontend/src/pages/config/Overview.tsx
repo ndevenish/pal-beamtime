@@ -5,6 +5,7 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 import { useConfigOverview } from "../../api/queries";
+import { useSampleDisplays } from "../../api/samples";
 import {
   JobText,
   Link,
@@ -18,6 +19,7 @@ import { fmtTime } from "../../format";
 
 export default function Overview() {
   const config = useConfigOverview();
+  const { samples, sampleLabel } = useSampleDisplays();
   return (
     <Loaded query={config}>
       {(c) => {
@@ -117,7 +119,6 @@ export default function Overview() {
             <Table>
               <TableHead>
                 <TableRow>
-                  <TableCell>Key</TableCell>
                   <TableCell>Name</TableCell>
                   <TableCell>Space group</TableCell>
                   <TableCell>Cell</TableCell>
@@ -127,9 +128,8 @@ export default function Overview() {
               <TableBody>
                 {c.samples.map((s) => (
                   <TableRow key={s.key}>
-                    <TableCell>{s.key}</TableCell>
-                    <TableCell>{s.name}</TableCell>
-                    <TableCell>{s.space_group}</TableCell>
+                    <TableCell>{sampleLabel(s.key, s.name)}</TableCell>
+                    <TableCell>{samples.get(s.key)?.space_group ?? s.space_group}</TableCell>
                     <TableCell>{s.unit_cell.join(", ")}</TableCell>
                     <TableCell>
                       <Muted>{s.pdb ?? ""}</Muted>

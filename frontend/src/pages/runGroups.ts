@@ -1,3 +1,4 @@
+import { type SampleLabel } from "../api/samples";
 /**
  * Folding consecutive runs that look alike into one row of the Runs table.
  * src/pal/fold.py mirrors this for the server (characterise.max_per_group):
@@ -90,8 +91,8 @@ export interface RunGroup {
   tags: string[];
 }
 
-export function groupLabel(g: RunGroup): string {
-  const what = g.chip ? `chip ${g.chip}` : (g.sample ?? g.tags.join(", "));
+export function groupLabel(g: RunGroup, sampleLabel: SampleLabel): string {
+  const what = g.chip ? `chip ${g.chip}` : sampleLabel(g.sample) || g.tags.join(", ");
   const runs = g.first === g.last ? `Run ${g.first}` : `Runs ${g.first}–${g.last}`;
   return what ? `${runs} · ${what}` : runs;
 }

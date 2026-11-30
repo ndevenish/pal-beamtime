@@ -335,7 +335,7 @@ def test_add_sample_preview_and_commit(app_client):
         "sequence": ">lyso\nACDE fg\nhikl",
     }
     preview = client.post("/api/config/samples/preview", json=body).json()
-    assert preview["message"] == "Add sample lyso"
+    assert preview["message"] == "Add sample Lysozyme"
     assert any(line.startswith("+  lyso:") for line in preview["diff"])
     assert preview["impact"]["empty"]
     assert "lyso" not in engine.config.samples  # previewing writes nothing
@@ -354,13 +354,47 @@ def test_add_sample_preview_and_commit(app_client):
     rows = client.get("/api/config/samples").json()["rows"]
     assert next(row["sequence"] for row in rows if row["key"] == "lyso") == "ACDEFGHIKL"
     history = client.get("/api/config/history").json()
-    assert history[0]["who"] == "alice" and history[0]["message"] == "Add sample lyso"
+    assert (
+        history[0]["who"] == "alice" and history[0]["message"] == "Add sample Lysozyme"
+    )
 
     bad = client.post(
         "/api/config/samples/preview",
         json={**body, "base_hash": _base(engine), "key": "l2", "unit_cell": "79 80 38"},
     )
     assert bad.status_code == 400 and "needs a = b" in " ".join(bad.json()["detail"])
+
+
+def test_sample_display_names_use_symmetry_then_cell(factory):
+    def sample(group, cell, name="TDO"):
+        return {"name": name, "space_group": group, "unit_cell": cell}
+
+    factory.write(
+        samples={
+            "tri": sample("P 31 2 1", [116.2, 116.2, 99.9, 90, 90, 120]),
+            "ortho-a": sample("19", [110, 116.2, 90]),
+            "ortho-b": sample("P212121", [110, 117.2, 90]),
+            "ortho-copy": sample("P 21 21 21", [110, 117.2, 90]),
+            "unique-key": sample("P 1 21 1", [40, 50, 60, 90, 95, 90], "Control"),
+        },
+        datasets={},
+    )
+    app = create_app(factory.path, backend=FakeBackend(), background=False)
+    with TestClient(app) as client:
+        response = client.get("/api/samples")
+    assert response.json() == {
+        "tri": {"label": "TDO (P3₁21)", "space_group": "P3₁21"},
+        "ortho-a": {"label": "TDO (P2₁2₁2₁, b=116.2)", "space_group": "P2₁2₁2₁"},
+        "ortho-b": {
+            "label": "TDO (P2₁2₁2₁, b=117.2, variant 1)",
+            "space_group": "P2₁2₁2₁",
+        },
+        "ortho-copy": {
+            "label": "TDO (P2₁2₁2₁, b=117.2, variant 2)",
+            "space_group": "P2₁2₁2₁",
+        },
+        "unique-key": {"label": "Control", "space_group": "P2₁"},
+    }
 
 
 def test_sample_in_use_cannot_be_deleted_or_renamed(app_client):

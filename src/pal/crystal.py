@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 
 try:
@@ -38,6 +39,31 @@ def space_group_name(name: str) -> str:
     find_space_group takes; unknown ones are returned as given."""
     sg = find_space_group(name)
     return sg.short_name() if sg is not None else str(name).strip()
+
+
+_SUBSCRIPTS = str.maketrans("12345", "₁₂₃₄₅")
+
+
+def space_group_label(name: str) -> str:
+    """Format the compact Hermann–Mauguin symbol using Gemmi's axis tokens."""
+    sg = find_space_group(name)
+    if sg is None:
+        return name.strip()
+    _, *axes = sg.hm.split()
+    short = sg.short_name()
+    if "".join(axes) != short[1:]:
+        # The short monoclinic symbol omits the two identity directions.
+        compact = [axis for axis in axes if axis != "1"]
+        if "".join(compact) == short[1:]:
+            axes = compact
+    formatted = [
+        re.sub(r"(?<=^[2346])[1-5]", lambda m: m[0].translate(_SUBSCRIPTS), axis)
+        for axis in axes
+    ]
+    # Numeric extension identifies an origin choice. Gemmi's short lattice
+    # symbol already distinguishes hexagonal and rhombohedral axes (H vs R).
+    origin = f":{sg.ext}" if sg.ext in ("1", "2") else ""
+    return short[0] + "".join(formatted) + origin
 
 
 def check_symmetry(space_group: str, cell: Sequence[float]) -> list[str]:

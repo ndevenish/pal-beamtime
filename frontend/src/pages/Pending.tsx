@@ -10,6 +10,7 @@ import Typography from "@mui/material/Typography";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { call, client, type Schemas } from "../api/client";
+import { useSampleDisplays, type SampleLabel } from "../api/samples";
 import {
   ErrorAlert,
   Link,
@@ -29,15 +30,23 @@ import { common, groupLabel, groupRows } from "./runGroups";
 
 type Item = Schemas["PendingItem"];
 
-function CharacteriseCell({ item, onUse }: { item: Item; onUse: (sample: string) => void }) {
+function CharacteriseCell({
+  item,
+  onUse,
+  sampleLabel,
+}: {
+  item: Item;
+  onUse: (sample: string) => void;
+  sampleLabel: SampleLabel;
+}) {
   const { suggestion: s, characterise_job: job, run } = item;
   if (s) {
     return (
       <>
-        <SuggestionChip suggestion={s} />{" "}
+        <SuggestionChip suggestion={s} sampleName={sampleLabel(s.sample)} />{" "}
         {s.sample && !run.sample && (
           <Button variant="outlined" onClick={() => onUse(s.sample!)}>
-            Use {s.sample}
+            Use {sampleLabel(s.sample)}
           </Button>
         )}
         <Typography variant="body2" color="text.secondary">
@@ -61,6 +70,7 @@ export default function Pending() {
     queryKey: ["pending"],
     queryFn: () => call(client.GET("/api/pending")),
   });
+  const { samples, sampleLabel } = useSampleDisplays();
   const { who } = useWho();
   const notify = useNotify();
   const queryClient = useQueryClient();
@@ -97,6 +107,9 @@ export default function Pending() {
   return (
     <Loaded query={pending}>
       {({ items, groups, arriving, characterise: ch }) => {
+        const candidates = ch.candidates.map((key) => sampleLabel(key)).join(", ");
+        const spaceGroup = (s: Schemas["SampleRef"]) =>
+          samples.get(s.key)?.space_group ?? s.space_group;
         const selectable = items.filter((i) => i.plan).map((i) => i.run.run);
         const selected = selectable.filter((r) => !unticked.has(r));
         const nSuggested = items.filter((i) => !i.run.sample && i.suggestion?.sample).length;
@@ -130,16 +143,15 @@ export default function Pending() {
                 <TableCell sx={{ maxWidth: 320 }}>
                   <CharacteriseCell
                     item={item}
+                    sampleLabel={sampleLabel}
                     onUse={(sample) => assignSample.mutate({ run: run.run, sample })}
                   />
                 </TableCell>
               )}
               {plan ? (
                 <>
-                  <TableCell>
-                    {plan.sample.key} · {plan.sample.name}
-                  </TableCell>
-                  <TableCell>{plan.sample.space_group}</TableCell>
+                  <TableCell>{sampleLabel(plan.sample.key, plan.sample.name)}</TableCell>
+                  <TableCell>{spaceGroup(plan.sample)}</TableCell>
                   <TableCell>{plan.sample.unit_cell.join(", ")}</TableCell>
                   <TableCell>
                     <Muted>{plan.geometry ?? "none"}</Muted>
@@ -176,14 +188,13 @@ export default function Pending() {
                   <>
                     Every ready run is screened once with quicken (hits per frame). Runs with no
                     sample then are also matched against the cells of{" "}
-                    {ch.candidates.join(", ") || "no samples (set characterise.samples)"}.
+                    {candidates || "no samples (set characterise.samples)"}.
                   </>
                 ) : (
                   <>
                     Every ready run is characterised once: a subset of {ch.max_images} images is
                     indexed{" "}
-                    {ch.candidates.length > 0 &&
-                      `against ${ch.candidates.join(", ")} for runs with no sample`}
+                    {ch.candidates.length > 0 && `against ${candidates} for runs with no sample`}
                     {ch.index_without_cell &&
                       (ch.candidates.length > 0 ? " and without a cell" : "without a cell")}
                     .
@@ -240,9 +251,7 @@ export default function Pending() {
                     const ticked = runs.filter((r) => !unticked.has(r)).length;
                     const expanded = isOpen(group.first);
                     const plans = rows.map((i) => i.plan);
-                    const sample = common(
-                      plans.map((p) => p && `${p.sample.key} · ${p.sample.name}`),
-                    );
+                    const sample = common(plans.map((p) => p?.sample.key ?? null));
                     const blocked = rows.length - runs.length;
                     const suggested = rows.filter(
                       (i) => !i.run.sample && i.suggestion?.sample,
@@ -267,7 +276,8 @@ export default function Pending() {
                         </TableCell>
                         <TableCell sx={{ whiteSpace: "nowrap" }}>
                           <GroupToggle open={expanded} onClick={() => toggle(group.first)} />
-                          {groupLabel(group)} <Muted>({plural(rows.length, "run")})</Muted>
+                          {groupLabel(group, sampleLabel)}{" "}
+                          <Muted>({plural(rows.length, "run")})</Muted>
                         </TableCell>
                         <TableCell align="right">{frames || ""}</TableCell>
                         {ch.enabled && (
@@ -276,10 +286,14 @@ export default function Pending() {
                           </TableCell>
                         )}
                         <TableCell>
-                          {sample === undefined ? <Muted>various</Muted> : (sample ?? "")}
+                          {sample === undefined ? (
+                            <Muted>various</Muted>
+                          ) : (
+                            sampleLabel(sample, plans[0]?.sample.name)
+                          )}
                         </TableCell>
                         <TableCell>
-                          {show(common(plans.map((p) => p?.sample.space_group ?? null)))}
+                          {show(common(plans.map((p) => (p ? spaceGroup(p.sample) : null))))}
                         </TableCell>
                         <TableCell>
                           {show(common(plans.map((p) => p?.sample.unit_cell.join(", ") ?? null)))}

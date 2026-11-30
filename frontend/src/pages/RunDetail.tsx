@@ -10,6 +10,7 @@ import Typography from "@mui/material/Typography";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link as RouterLink, useParams } from "react-router";
 import { call, client } from "../api/client";
+import { useSampleDisplays } from "../api/samples";
 import {
   ErrorAlert,
   JobIdLink,
@@ -37,6 +38,7 @@ export default function RunDetail() {
     queryKey: ["run", run],
     queryFn: () => call(client.GET("/api/runs/{run}", { params: { path: { run } } })),
   });
+  const { sampleLabel } = useSampleDisplays();
   const { queue, error } = useQueue();
   const { who } = useWho();
   const queryClient = useQueryClient();
@@ -116,8 +118,8 @@ export default function RunDetail() {
                 )}
               </Typography>
               <Typography sx={{ mb: 1 }}>
-                Sample <b>{r.sample ?? "—"}</b> · chip <b>{r.chip ?? "—"}</b> · tags{" "}
-                <TagChips tags={r.tags} />
+                Sample <b>{sampleLabel(r.sample, d.plan?.sample.name) || "—"}</b> · chip{" "}
+                <b>{r.chip ?? "—"}</b> · tags <TagChips tags={r.tags} />
                 {r.notes && ` · ${r.notes}`}
               </Typography>
               {d.problems.length > 0 && (
@@ -162,7 +164,10 @@ export default function RunDetail() {
                 >
                   {d.suggestion ? (
                     <>
-                      <SuggestionChip suggestion={d.suggestion} />
+                      <SuggestionChip
+                        suggestion={d.suggestion}
+                        sampleName={sampleLabel(d.suggestion.sample)}
+                      />
                       <Muted>{d.suggestion.summary}</Muted>
                     </>
                   ) : latestChar ? (
@@ -175,7 +180,7 @@ export default function RunDetail() {
                   )}
                   {d.suggestion?.sample && !r.sample && (
                     <Button variant="outlined" onClick={() => assign.mutate(d.suggestion!.sample!)}>
-                      Use {d.suggestion.sample}
+                      Use {sampleLabel(d.suggestion.sample)}
                     </Button>
                   )}
                   {d.can_characterise && (
@@ -341,9 +346,9 @@ export default function RunDetail() {
                     <TableCell>{l.who ?? ""}</TableCell>
                     <TableCell>{l.field}</TableCell>
                     <TableCell>
-                      <Muted>{l.old ?? ""}</Muted>
+                      <Muted>{l.field === "sample" ? sampleLabel(l.old) : l.old}</Muted>
                     </TableCell>
-                    <TableCell>{l.new ?? ""}</TableCell>
+                    <TableCell>{l.field === "sample" ? sampleLabel(l.new) : l.new}</TableCell>
                   </TableRow>
                 ))}
                 {!d.log.length && (

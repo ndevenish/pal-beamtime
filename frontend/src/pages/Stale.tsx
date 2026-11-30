@@ -11,6 +11,7 @@ import Typography from "@mui/material/Typography";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { call, client, type TargetState } from "../api/client";
+import { useSampleDisplays } from "../api/samples";
 import {
   ErrorAlert,
   JobIdLink,
@@ -48,6 +49,7 @@ function StageTable({
 }) {
   const [unticked, setUnticked] = useState<Set<string>>(new Set());
   const { isOpen, toggle } = useOpenGroups();
+  const { sampleLabel } = useSampleDisplays();
   const all = items.map((s) => s.target);
   const selected = all.filter((t) => !unticked.has(t));
   const setTicked = (targets: string[], ticked: boolean) =>
@@ -134,7 +136,8 @@ function StageTable({
                     </TableCell>
                     <TableCell>
                       <GroupToggle open={expanded} onClick={() => toggle(group.first)} />
-                      {groupLabel(group)} <Muted>({plural(members.length, "run")})</Muted>
+                      {groupLabel(group, sampleLabel)}{" "}
+                      <Muted>({plural(members.length, "run")})</Muted>
                     </TableCell>
                     <TableCell>
                       {reasons.length === 1 ? (
