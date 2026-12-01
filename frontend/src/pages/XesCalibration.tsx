@@ -10,7 +10,7 @@ import TableRow from "@mui/material/TableRow";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useSearchParams } from "react-router";
 import { call, client, type Job, type Schemas } from "../api/client";
 import {
@@ -219,7 +219,18 @@ function ApplyForm({ detail, baseHash }: { detail: Detail; baseHash: string }) {
 }
 
 /** Calibrate the same run again, finding the crystals afresh. */
-function FindAgain({ run, element }: { run: number; element: string }) {
+/** Make another calibration from a run: `findRois` finds the crystals afresh. */
+function CalibrateAgain({
+  run,
+  element,
+  findRois,
+  children,
+}: {
+  run: number;
+  element: string;
+  findRois: boolean;
+  children: ReactNode;
+}) {
   const [, setParams] = useSearchParams();
   const { who } = useWho();
   const notify = useNotify();
@@ -228,7 +239,7 @@ function FindAgain({ run, element }: { run: number; element: string }) {
     mutationFn: () =>
       call(
         client.POST("/api/xes/calibrate", {
-          body: { run, element, find_rois: true, who },
+          body: { run, element, find_rois: findRois, who },
         }),
       ),
     onSuccess: (r) => {
@@ -239,12 +250,20 @@ function FindAgain({ run, element }: { run: number; element: string }) {
   });
   return (
     <Button color="inherit" disabled={start.isPending} onClick={() => start.mutate()}>
-      Find them again
+      {children}
     </Button>
   );
 }
 
-function Calibration({ jobId, baseHash }: { jobId: number; baseHash: string }) {
+function Calibration({
+  jobId,
+  baseHash,
+  xesNow,
+}: {
+  jobId: number;
+  baseHash: string;
+  xesNow: string | null;
+}) {
   const detail = useQuery({
     queryKey: ["xes-calibration", jobId],
     queryFn: () =>
@@ -267,6 +286,7 @@ function Calibration({ jobId, baseHash }: { jobId: number; baseHash: string }) {
                 {d.find_rois
                   ? `crystals found afresh (${d.element})`
                   : "previous crystals refitted"}
+                {d.xes_version && ` · xes ${d.xes_version}`}
               </Muted>
               <LogLink jobId={d.job.id} />
             </Box>
@@ -276,6 +296,20 @@ function Calibration({ jobId, baseHash }: { jobId: number; baseHash: string }) {
               </Alert>
             )}
             {d.error && <Alert severity="error">{d.error}</Alert>}
+            {d.older_xes && (
+              <Alert
+                severity="warning"
+                sx={{ mb: 1 }}
+                action={
+                  <CalibrateAgain run={d.run} element={d.element} findRois={d.find_rois}>
+                    Calibrate again
+                  </CalibrateAgain>
+                }
+              >
+                Made with xes {d.xes_version}, not the current xes {xesNow}. Calibrate again to see
+                whether the new version calibrates it differently.
+              </Alert>
+            )}
             <Typography variant="body2" sx={{ mb: 1 }}>
               Started from{" "}
               {d.previous ? <code>{d.previous}</code> : <Muted>no previous calibration</Muted>}
@@ -294,7 +328,13 @@ function Calibration({ jobId, baseHash }: { jobId: number; baseHash: string }) {
               <Alert
                 severity="warning"
                 sx={{ mb: 1 }}
-                action={!d.find_rois && <FindAgain run={d.run} element={d.element} />}
+                action={
+                  !d.find_rois && (
+                    <CalibrateAgain run={d.run} element={d.element} findRois>
+                      Find them again
+                    </CalibrateAgain>
+                  )
+                }
               >
                 {d.lost.length} crystals the previous calibration had calibrated aren't calibrated
                 here: {d.lost.join(", ")}.
@@ -343,6 +383,7 @@ export default function XesCalibration() {
     <Loaded query={page}>
       {(p) => {
         const selected = Number(params.get("job")) || p.jobs[0]?.id;
+        const older = p.table.filter((t) => t.older_xes);
         return (
           <>
             <PageTitle
@@ -358,6 +399,15 @@ export default function XesCalibration() {
             {!p.enabled && (
               <Alert severity="info" sx={{ mb: 2 }}>
                 XES is not enabled in the config (<code>xes.enabled</code>).
+              </Alert>
+            )}
+            {older.length > 0 && (
+              <Alert severity="warning" sx={{ mb: 2 }}>
+                {older.length === 1 ? "Runs " : "Run ranges "}
+                <b>{older.map((t) => t.range).join(", ")}</b> use{" "}
+                {older.length === 1 ? "a calibration" : "calibrations"} made with an older xes than
+                the current {p.xes_version}. Calibrations don't go stale on their own: calibrate
+                their foil runs again (below) and apply the new ones where they differ.
               </Alert>
             )}
             <Box sx={{ mb: 2 }}>
@@ -390,6 +440,20 @@ export default function XesCalibration() {
                             <code>{t.path}</code>
                           </Link>
                         )}
+                        {t.xes_version && (
+                          <>
+                            {" "}
+                            {t.older_xes ? (
+                              <StateChip
+                                state="stale"
+                                label={`xes ${t.xes_version}`}
+                                title={`Made with xes ${t.xes_version}; now ${p.xes_version}`}
+                              />
+                            ) : (
+                              <Muted>· xes {t.xes_version}</Muted>
+                            )}
+                          </>
+                        )}
                         {!t.exists && (
                           <Typography component="span" color="error" sx={{ fontSize: "inherit" }}>
                             {" "}
@@ -420,6 +484,7 @@ export default function XesCalibration() {
                     <TableCell>State</TableCell>
                     <TableCell>Crystals</TableCell>
                     <TableCell>Made</TableCell>
+                    <TableCell>xes</TableCell>
                     <TableCell>In use for</TableCell>
                   </TableRow>
                 </TableHead>
@@ -427,6 +492,7 @@ export default function XesCalibration() {
                   {p.jobs.map((j) => {
                     const o = options(j);
                     const uses = p.table.filter((t) => t.job_id === j.id).map((t) => t.range);
+                    const made = p.made_with[String(j.id)];
                     const stats = j.stats as { calibrated?: number; crystals?: number } | null;
                     return (
                       <TableRow
@@ -452,6 +518,20 @@ export default function XesCalibration() {
                           {fmtTime(j.created_at)}
                           {j.requested_by && <Muted> by {j.requested_by}</Muted>}
                         </TableCell>
+                        <TableCell>
+                          {made && made !== p.xes_version ? (
+                            <Typography
+                              component="span"
+                              color="warning"
+                              title={`Not the current xes (${p.xes_version})`}
+                              sx={{ fontSize: "inherit" }}
+                            >
+                              {made}
+                            </Typography>
+                          ) : (
+                            made
+                          )}
+                        </TableCell>
                         <TableCell>{uses.join(", ")}</TableCell>
                       </TableRow>
                     );
@@ -463,7 +543,9 @@ export default function XesCalibration() {
                 <Muted>None made here yet.</Muted>
               </Typography>
             )}
-            {selected != null && <Calibration jobId={selected} baseHash={p.base_hash} />}
+            {selected != null && (
+              <Calibration jobId={selected} baseHash={p.base_hash} xesNow={p.xes_version} />
+            )}
           </>
         );
       }}

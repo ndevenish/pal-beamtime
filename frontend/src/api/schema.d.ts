@@ -3281,6 +3281,11 @@ export interface components {
        * @description XES (the Jungfrau) is enabled
        */
       xes: boolean;
+      /**
+       * Xes Calibrations Older
+       * @description run ranges whose calibration was made with another xes version than the configured one
+       */
+      xes_calibrations_older: number;
     };
     /** StopAutoAnnotationBody */
     StopAutoAnnotationBody: {
@@ -3417,6 +3422,11 @@ export interface components {
        */
       offset_rows: number | null;
       /**
+       * Older Xes
+       * @description made with another xes version than the current
+       */
+      older_xes: boolean;
+      /**
        * Previous
        * @description the calibration it started from
        */
@@ -3425,6 +3435,11 @@ export interface components {
       rois: components["schemas"]["XesCalibrationRoi"][];
       /** Run */
       run: number;
+      /**
+       * Xes Version
+       * @description the xes version number it was made with, once done
+       */
+      xes_version: string | null;
     };
     /** XesCalibrationRange */
     XesCalibrationRange: {
@@ -3435,10 +3450,20 @@ export interface components {
        * @description the calibration job it was made by, if one
        */
       job_id: number | null;
+      /**
+       * Older Xes
+       * @description made with another xes version than the current
+       */
+      older_xes: boolean;
       /** Path */
       path: string;
       /** Range */
       range: string;
+      /**
+       * Xes Version
+       * @description the xes version number its job was made with (None without a job)
+       */
+      xes_version: string | null;
     };
     /** XesCalibrationRoi */
     XesCalibrationRoi: {
@@ -3497,8 +3522,20 @@ export interface components {
       jobs: components["schemas"]["Job"][];
       /** Last Run */
       last_run: number | null;
+      /**
+       * Made With
+       * @description each done calibration job's xes version number, by job id
+       */
+      made_with: {
+        [key: string]: string;
+      };
       /** Table */
       table: components["schemas"]["XesCalibrationRange"][];
+      /**
+       * Xes Version
+       * @description the configured xes's version number
+       */
+      xes_version: string | null;
     };
     /**
      * XesDataset

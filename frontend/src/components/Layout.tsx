@@ -119,6 +119,15 @@ export default function Layout() {
                   >
                     Pending
                   </Badge>
+                ) : item.xes && s?.xes_calibrations_older ? (
+                  <Badge
+                    badgeContent={s.xes_calibrations_older}
+                    color="warning"
+                    title={`${s.xes_calibrations_older} run range${s.xes_calibrations_older === 1 ? " uses a calibration" : "s use calibrations"} made with an older xes`}
+                    sx={{ mr: 1.5, "& .MuiBadge-badge": { right: -12 } }}
+                  >
+                    {item.label}
+                  </Badge>
                 ) : (
                   item.label
                 )}
