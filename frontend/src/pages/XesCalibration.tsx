@@ -279,7 +279,11 @@ function Calibration({
               <Typography variant="h2" sx={{ m: 0 }}>
                 From <Link to={`/runs/${d.run}`}>run {d.run}</Link>
               </Typography>
-              <StateChip state={d.job.state} />
+              {d.older_xes ? (
+                <StateChip state="stale" title={`Made with xes ${d.xes_version}, now ${xesNow}`} />
+              ) : (
+                <StateChip state={d.job.state} />
+              )}
               <Muted>
                 job <JobIdLink jobId={d.job.id} /> · {fmtTime(d.job.created_at)}
                 {d.job.requested_by && ` by ${d.job.requested_by}`} ·{" "}
@@ -507,7 +511,14 @@ export default function XesCalibration() {
                         </TableCell>
                         <TableCell>{runOf(j)}</TableCell>
                         <TableCell>
-                          <StateChip state={j.state} />
+                          {made && made !== p.xes_version ? (
+                            <StateChip
+                              state="stale"
+                              title={`Made with xes ${made}, now ${p.xes_version}`}
+                            />
+                          ) : (
+                            <StateChip state={j.state} />
+                          )}
                         </TableCell>
                         <TableCell>
                           {stats?.calibrated != null &&
