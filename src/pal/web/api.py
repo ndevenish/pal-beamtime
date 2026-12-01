@@ -3160,13 +3160,15 @@ def build_router(engine: Engine) -> APIRouter:
     @api.post("/xes/calibrate")
     def xes_calibrate(body: CalibrateBody, request: Request) -> CalibrateOutcome:
         """Queue an XES calibration from a run (or find the one already
-        made from it with these options)."""
-        job_id, outcome = engine.scheduler.request_calibration(
-            body.run,
-            {"find_rois": body.find_rois, "element": body.element.strip()},
-            who(request, body.who),
-            force=body.force,
-        )
+        made from it with these options). A new one goes to the front of
+        the queue and is submitted at once."""
+        with engine.lock:
+            job_id, outcome = engine.scheduler.request_calibration(
+                body.run,
+                {"find_rois": body.find_rois, "element": body.element.strip()},
+                who(request, body.who),
+                force=body.force,
+            )
         engine.invalidate()
         return CalibrateOutcome(job_id=job_id, outcome=outcome)
 

@@ -18,12 +18,16 @@ Automatic rules (anything else needs a person):
     and that has never had a job (it needs no confirmation).
   - xes_reduce (if xes.enabled): like reduce, once every confirmed member
     run with Jungfrau data has a current xes result.
-  - xes_calibrate: never; only on request (the XES calibration page).
-Jobs are created `queued`, and go oldest first, except that xes, xes_reduce
-and reduce jobs (PRIORITY_STAGES: quick, and what people wait for) go before
-all others, and characterise reruns wait behind runs' first characterise
-jobs. Each stage's jobs run on the
-backend or, for characterise with `characterise.cluster: frontend`, on this
+  - xes_calibrate: never; only on request (the XES calibration page). A
+    requested one is promoted to the front of the queue and the queue is
+    submitted at once, so it starts now.
+Jobs are created `queued`, and go oldest first, except that a promoted job
+(one a person brought forward, or a requested XES calibration) goes before
+everything, most recently promoted first; then xes, xes_reduce and reduce
+jobs (PRIORITY_STAGES: quick, and what people wait for) go before all
+others; and characterise reruns wait behind runs' first characterise jobs.
+Each stage's jobs run on the backend or, for characterise with
+`characterise.cluster: frontend`, on this
 machine (jobs.DetachedBackend). Backend jobs are submitted only while fewer
 than `backend.max_in_flight` are active, and characterise ones only while
 fewer than `characterise.max_in_flight` in all, and fewer than
@@ -831,7 +835,9 @@ class Scheduler:
     ) -> tuple[int | None, str]:
         """Queue an XES calibration from a run (options: see
         pipeline.calibrate_options). If one with the same inputs is under
-        way, or done (unless `force`), that one is the answer. Returns (job
+        way, or done (unless `force`), that one is the answer. A new one is
+        a person's request: it goes to the front of the queue (promoted) and
+        the queue is submitted at once, not at the next tick. Returns (job
         id, outcome)."""
         target = run_target(run)
         try:
@@ -850,6 +856,9 @@ class Scheduler:
                 return existing["id"], f"brought back (job {existing['id']})"
             return existing["id"], f"already {existing['state']} (job {existing['id']})"
         job_id = create_job(self.config, self.db, plan, requested_by=who)
+        # Its priority is upped on its own, and the queue goes now
+        self.db.update_job(job_id, promoted_at=time.time())
+        self.submit_queued()
         return job_id, f"queued (job {job_id})"
 
     def reduce_now(

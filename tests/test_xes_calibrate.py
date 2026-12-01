@@ -87,6 +87,24 @@ def test_never_automatic(factory, db, clock):
     assert db.jobs(stage="xes_calibrate") == []
 
 
+def test_a_request_jumps_the_queue_and_starts_now(factory, db, clock):
+    config, scheduler, backend = setup(factory, db, clock, [1, 2])
+    config.backend.max_in_flight = 1
+    scheduler.auto_create()  # the runs' xes jobs, queued and waiting
+    assert [j["stage"] for j in db.jobs(states=("queued",))] == ["xes", "xes"]
+    job_id, outcome = scheduler.request_calibration(
+        1, {"find_rois": True, "element": "Fe"}, "alice"
+    )
+    assert outcome == f"queued (job {job_id})"
+    job = db.job(job_id)
+    # A request is a person's: it is promoted, and the queue is submitted at once
+    assert job["promoted_at"] is not None and job["state"] == "submitted"
+    # It took the one slot; the xes jobs wait behind it
+    assert db.count_active() == 1
+    assert [j["stage"] for j in db.jobs(states=("queued",))] == ["xes", "xes"]
+    assert [j["id"] for j in backend.submitted] == [job_id]
+
+
 def test_calibrate_and_apply(factory, clock):
     xes_config(factory)
     (factory.root / "xes156.toml").write_text(PREVIOUS_TOML)

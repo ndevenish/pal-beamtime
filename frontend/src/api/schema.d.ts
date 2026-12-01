@@ -1320,7 +1320,8 @@ export interface paths {
     /**
      * Xes Calibrate
      * @description Queue an XES calibration from a run (or find the one already
-     *     made from it with these options).
+     *     made from it with these options). A new one goes to the front of
+     *     the queue and is submitted at once.
      */
     post: operations["xes_calibrate_api_xes_calibrate_post"];
     delete?: never;
