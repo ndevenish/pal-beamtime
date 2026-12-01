@@ -1527,6 +1527,8 @@ def plan_xes_calibrate(
     row = _run(db, run)
     if row is None:
         raise Unresolvable([f"run {run} has not been seen"])
+    if not xes_processed(config, row):
+        raise Unresolvable([f"run {run} is marked {row.get('mark') or 'bad'}"])
     problems: list[str] = []
     files = jungfrau_files(config, db, run)
     if not files:

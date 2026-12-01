@@ -325,3 +325,45 @@ def test_foil_runs_and_drop(factory, clock):
         assert 3 not in foils()  # not a foil, and no calibrations left
         again = client.post("/api/xes/calibrate", json={"run": 3}).json()
         assert again == {"job_id": job3, "outcome": f"brought back (job {job3})"}
+
+
+def test_bad_foil_run(factory, clock):
+    """A foil run marked bad (a mark that stops XES) can't be calibrated
+    again, nor its calibrations used; they can still be seen and dropped."""
+    xes_config(factory)
+    (factory.root / "xes156.toml").write_text(PREVIOUS_TOML)
+    factory.write(run_marks=["bad", "non-diffracting"])
+    for run in (1, 2):
+        factory.add_run(run, jungfrau=True)
+    app = create_app(factory.path, backend=FakeBackend(), background=False)
+    engine = app.state.engine
+    engine.watcher.clock = clock
+    engine.watcher.scan()
+    clock.advance(200)
+    engine.watcher.scan()
+    engine.db.annotate([2], {}, add_tags=["Foil"])
+    with TestClient(app) as client:
+        job_id = client.post("/api/xes/calibrate", json={"run": 2}).json()["job_id"]
+        for _ in range(3):
+            engine.scheduler.tick()
+        # Non-diffracting is one of xes.process_marks: still a usable foil
+        engine.db.set_mark([2], "non-diffracting")
+        (foil,) = client.get("/api/xes/calibrations").json()["foils"]
+        assert foil["excluded"] is None
+        engine.db.set_mark([2], "bad")
+        (foil,) = client.get("/api/xes/calibrations").json()["foils"]
+        assert (foil["excluded"], foil["jobs"]) == ("bad", [job_id])
+
+        r = client.post("/api/xes/calibrate", json={"run": 2, "find_rois": True})
+        assert r.json() == {
+            "job_id": None,
+            "outcome": "not queued: run 2 is marked bad",
+        }
+        base = client.get("/api/config/ranges/xes_calibration").json()["base_hash"]
+        r = client.post(
+            f"/api/xes/calibrations/{job_id}/apply/preview",
+            json={"base_hash": base, "start": 2},
+        )
+        assert r.status_code == 400 and "marked bad" in r.text
+        assert client.get(f"/api/xes/calibrations/{job_id}").status_code == 200
+        client.post(f"/api/xes/calibrations/{job_id}/drop", json={}).raise_for_status()

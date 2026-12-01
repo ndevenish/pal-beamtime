@@ -129,6 +129,7 @@ from ..pipeline import (
     suggest_sample,
     target_state,
     xes_dataset_status,
+    xes_processed,
     xes_version,
 )
 from ..ranges import RangeMap, compress_runs, expand, parse_run_list
@@ -670,6 +671,10 @@ class XesFoilRun(Model):
     mark: str | None
     foil: bool = Field(
         description="tagged as a foil (else listed for its calibrations)"
+    )
+    excluded: str | None = Field(
+        description="the mark that stops XES for it (pipeline.xes_processed): its "
+        "calibrations can't be made again or used"
     )
     jobs: list[int] = Field(
         description="its calibrations that haven't been dropped, newest first"
@@ -1817,6 +1822,9 @@ def _foil_runs(cfg: Any, db: Database, jobs: list[dict]) -> list[XesFoilRun]:
                 tags=row.get("tags") or [],
                 mark=row.get("mark"),
                 foil=foil,
+                excluded=(
+                    None if xes_processed(cfg, row) else (row.get("mark") or "bad")
+                ),
                 jobs=by_run.get(row["run"], []),
                 apply_end=after[0] - 1 if after else None,
             )
@@ -3880,6 +3888,11 @@ def _config_routes(
             raise _invalid(f"Job {job_id} is {job['state']}, not done")
         if body.end is not None and body.end < body.start:
             raise _invalid("Runs: end before start")
+        run_row = engine.db.run(int(job["target"].partition(":")[2]))
+        if run_row and not xes_processed(engine.config, run_row):
+            raise _invalid(
+                f"Run {run_row['run']} is marked {run_row.get('mark') or 'bad'}"
+            )
         source = Path(job["workdir"]) / CALIBRATION_FILE
         if not source.is_file():
             raise _invalid(f"Job {job_id} has no {CALIBRATION_FILE}")
