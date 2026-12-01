@@ -433,6 +433,29 @@ function applyEnd(page: Page, jobId: number): number | null {
   return foilOf(page, jobId)?.apply_end ?? null;
 }
 
+/**
+ * The foil runs the calibration table's stale entries were made from (in the
+ * table's order, deduped), with the first one's options: the "Recalibrate
+ * stale" button runs one on each, with one dialog's options.
+ */
+function staleTargets(p: Page): {
+  runs: number[];
+  initial?: { find_rois?: boolean; element?: string };
+} {
+  const byId = new Map(p.jobs.map((j) => [j.id, j]));
+  const runs: number[] = [];
+  let initial: { find_rois?: boolean; element?: string } | undefined;
+  for (const t of p.table) {
+    if (!t.older_xes || t.job_id == null) continue;
+    const job = byId.get(t.job_id);
+    if (job == null) continue;
+    const run = runOf(job);
+    if (!runs.includes(run)) runs.push(run);
+    initial ??= options(job);
+  }
+  return { runs, initial };
+}
+
 // A foil run marked bad: a half-height row, struck through and grey
 const EXCLUDED_ROW = {
   "& > td": {
@@ -603,6 +626,8 @@ function FoilRuns({ page: p, selected }: { page: Page; selected: number | undefi
               {!f.excluded && (
                 <CalibrateButton
                   run={f.run}
+                  // Prefill the options from the last calibration of this run
+                  initial={jobs.length ? options(jobs[0]) : undefined}
                   variant={jobs.length ? "outlined" : "contained"}
                   label={jobs.length ? "Calibrate again" : "Calibrate"}
                   size="small"
@@ -738,6 +763,7 @@ export default function XesCalibration() {
       {(p) => {
         const selected = Number(params.get("job")) || p.foils.find((f) => f.jobs.length)?.jobs[0];
         const older = p.table.filter((t) => t.older_xes);
+        const { runs: staleRuns, initial: staleInitial } = staleTargets(p);
         return (
           <>
             <PageTitle
@@ -829,7 +855,21 @@ export default function XesCalibration() {
               <Link to="/config/ranges/xes_calibration">Edit the table by hand</Link>
             </Typography>
 
-            <SectionTitle>Foil runs</SectionTitle>
+            <SectionTitle
+              right={
+                staleRuns.length > 0 ? (
+                  <CalibrateButton
+                    runs={staleRuns}
+                    initial={staleInitial}
+                    variant="outlined"
+                    size="small"
+                    label="Recalibrate stale"
+                  />
+                ) : undefined
+              }
+            >
+              Foil runs
+            </SectionTitle>
             <FoilRuns page={p} selected={selected} />
             <DroppedCalibrations page={p} />
             {selected != null && (
