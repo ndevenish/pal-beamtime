@@ -867,7 +867,7 @@ function FoilRuns({ page: p, selected }: { page: Page; selected: number | undefi
         </TableBody>
       </Table>
       <ErrorAlert error={edit.error} title="Could not preview calibration replacements." />
-      <Box sx={{ display: "flex", justifyContent: "flex-end", mb: 2 }}>
+      <Box sx={{ mb: 2 }}>
         <Button
           variant="contained"
           disabled={jobIds.length === 0 || edit.checking}
