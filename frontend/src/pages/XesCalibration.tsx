@@ -12,6 +12,7 @@ import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import TextField from "@mui/material/TextField";
+import ToggleButton from "@mui/material/ToggleButton";
 import Typography from "@mui/material/Typography";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
@@ -609,9 +610,12 @@ function FoilRuns({ page: p, selected }: { page: Page; selected: number | undefi
   const byId = new Map(p.jobs.map((j) => [j.id, j]));
   if (!p.foils.length) {
     return (
-      <Typography sx={{ mb: 2 }}>
-        <Muted>No runs are tagged Foil yet.</Muted>
-      </Typography>
+      <>
+        <SectionTitle>Foil runs</SectionTitle>
+        <Typography sx={{ mb: 2 }}>
+          <Muted>No runs are tagged Foil yet.</Muted>
+        </Typography>
+      </>
     );
   }
   const older = (j: Job) => {
@@ -628,13 +632,36 @@ function FoilRuns({ page: p, selected }: { page: Page; selected: number | undefi
     (n, f) => n + all(f).filter((j, i) => i > 0 && older(j)).length,
     0,
   );
+  const { runs: staleRuns, initial: staleInitial } = staleTargets(p);
   return (
     <>
-      {oldCount > 0 && (
-        <Button size="small" color="inherit" sx={{ mb: 1 }} onClick={() => setShowOld(!showOld)}>
-          {showOld ? "Hide old rows" : `Show ${oldCount} old rows`}
-        </Button>
-      )}
+      <SectionTitle
+        right={
+          <>
+            {oldCount > 0 && (
+              <ToggleButton
+                size="small"
+                value="old-calibrations"
+                selected={showOld}
+                onChange={() => setShowOld((visible) => !visible)}
+              >
+                Show old calibrations ({oldCount})
+              </ToggleButton>
+            )}
+            {staleRuns.length > 0 && (
+              <CalibrateButton
+                runs={staleRuns}
+                initial={staleInitial}
+                variant="outlined"
+                size="small"
+                label="Recalibrate stale"
+              />
+            )}
+          </>
+        }
+      >
+        Foil runs
+      </SectionTitle>
       <Table size="small" sx={{ mb: 2 }}>
         <TableHead>
           <TableRow>
@@ -799,7 +826,6 @@ export default function XesCalibration() {
       {(p) => {
         const selected = Number(params.get("job")) || p.foils.find((f) => f.jobs.length)?.jobs[0];
         const older = p.table.filter((t) => t.older_xes);
-        const { runs: staleRuns, initial: staleInitial } = staleTargets(p);
         return (
           <>
             <PageTitle
@@ -891,21 +917,6 @@ export default function XesCalibration() {
               <Link to="/config/ranges/xes_calibration">Edit the table by hand</Link>
             </Typography>
 
-            <SectionTitle
-              right={
-                staleRuns.length > 0 ? (
-                  <CalibrateButton
-                    runs={staleRuns}
-                    initial={staleInitial}
-                    variant="outlined"
-                    size="small"
-                    label="Recalibrate stale"
-                  />
-                ) : undefined
-              }
-            >
-              Foil runs
-            </SectionTitle>
             <FoilRuns page={p} selected={selected} />
             <DroppedCalibrations page={p} />
             {selected != null && (
