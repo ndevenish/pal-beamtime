@@ -28,9 +28,13 @@ export const isFoil = (tags: string[]) => tags.some((t) => t.toLowerCase() === "
 export function CalibrateButton({
   run,
   variant = "contained",
+  label = "Generate XES calibration",
+  size,
 }: {
   run?: number;
   variant?: "contained" | "outlined";
+  label?: string;
+  size?: "small" | "medium";
 }) {
   const [open, setOpen] = useState(false);
   const [runText, setRunText] = useState(run != null ? String(run) : "");
@@ -59,8 +63,8 @@ export function CalibrateButton({
   const notQueued = start.data && start.data.job_id == null ? start.data.outcome : null;
   return (
     <>
-      <Button variant={variant} onClick={() => setOpen(true)}>
-        Generate XES calibration
+      <Button variant={variant} size={size} onClick={() => setOpen(true)}>
+        {label}
       </Button>
       <Dialog open={open} onClose={() => setOpen(false)} maxWidth="sm" fullWidth>
         <form

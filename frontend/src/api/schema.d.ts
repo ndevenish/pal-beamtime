@@ -1393,6 +1393,49 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/xes/calibrations/{job_id}/drop": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Xes Calibration Drop
+     * @description Drop a calibration from the foil runs (it stays in the database),
+     *     or bring it back. One still in use can't be dropped: take it out of
+     *     use first (drop/preview).
+     */
+    post: operations["xes_calibration_drop_api_xes_calibrations__job_id__drop_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/xes/calibrations/{job_id}/drop/preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Xes Calibration Drop Preview
+     * @description Take a calibration out of use: each of its ranges goes to the
+     *     calibration before it (remove_ranges). Drop it after saving.
+     */
+    post: operations["xes_calibration_drop_preview_api_xes_calibrations__job_id__drop_preview_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/xes/calibrations/{job_id}/images/{name}": {
     parameters: {
       query?: never;
@@ -2125,6 +2168,24 @@ export interface components {
       /** Target */
       target: string;
     };
+    /** DropBody */
+    DropBody: {
+      /**
+       * Dropped
+       * @default true
+       */
+      dropped?: boolean;
+      /**
+       * Who
+       * @default
+       */
+      who?: string;
+    };
+    /** DropPreviewBody */
+    DropPreviewBody: {
+      /** Base Hash */
+      base_hash: string;
+    };
     /** Features */
     Features: {
       /** Backend */
@@ -2345,6 +2406,13 @@ export interface components {
        * @description the datasets that want this job: for a reduce, its dataset; for an integrate or xes job, those that need its run with its approach now (none: no dataset matches the run, so it's the current approach)
        */
       demanded_by: string[];
+      /**
+       * Dropped At
+       * @description when a person dropped it (XES calibrations)
+       */
+      dropped_at: number | null;
+      /** Dropped By */
+      dropped_by: string | null;
       /** Exit Code */
       exit_code: number | null;
       /** Fingerprint */
@@ -3518,6 +3586,11 @@ export interface components {
       base_hash: string;
       /** Enabled */
       enabled: boolean;
+      /**
+       * Foils
+       * @description runs tagged as foils, and runs with calibrations, newest first
+       */
+      foils: components["schemas"]["XesFoilRun"][];
       /** Jobs */
       jobs: components["schemas"]["Job"][];
       /** Last Run */
@@ -3582,6 +3655,30 @@ export interface components {
        * @description bytes
        */
       size: number;
+    };
+    /** XesFoilRun */
+    XesFoilRun: {
+      /**
+       * Apply End
+       * @description where a calibration from it would stop by default: before the next calibration in use (None: from it on)
+       */
+      apply_end: number | null;
+      /**
+       * Foil
+       * @description tagged as a foil (else listed for its calibrations)
+       */
+      foil: boolean;
+      /**
+       * Jobs
+       * @description its calibrations that haven't been dropped, newest first
+       */
+      jobs: number[];
+      /** Mark */
+      mark: string | null;
+      /** Run */
+      run: number;
+      /** Tags */
+      tags: string[];
     };
     /** XesFramePeak */
     XesFramePeak: {
@@ -5984,6 +6081,76 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["ApplyCalibrationBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Preview"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  xes_calibration_drop_api_xes_calibrations__job_id__drop_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["DropBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Job"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  xes_calibration_drop_preview_api_xes_calibrations__job_id__drop_preview_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["DropPreviewBody"];
       };
     };
     responses: {

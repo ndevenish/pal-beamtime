@@ -7,6 +7,10 @@ import TableBody from "@mui/material/TableBody";
 import TableCell from "@mui/material/TableCell";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
+import Dialog from "@mui/material/Dialog";
+import DialogActions from "@mui/material/DialogActions";
+import DialogContent from "@mui/material/DialogContent";
+import DialogTitle from "@mui/material/DialogTitle";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -168,9 +172,18 @@ function Images({ detail }: { detail: Detail }) {
   );
 }
 
-function ApplyForm({ detail, baseHash }: { detail: Detail; baseHash: string }) {
+/** `end`: where it stops by default, before the next calibration in use. */
+function ApplyForm({
+  detail,
+  baseHash,
+  end: defaultEnd,
+}: {
+  detail: Detail;
+  baseHash: string;
+  end: number | null;
+}) {
   const [start, setStart] = useState(String(detail.run));
-  const [end, setEnd] = useState("");
+  const [end, setEnd] = useState(defaultEnd == null ? "" : String(defaultEnd));
   const edit = useConfigEdit();
   return (
     <>
@@ -218,7 +231,6 @@ function ApplyForm({ detail, baseHash }: { detail: Detail; baseHash: string }) {
   );
 }
 
-/** Calibrate the same run again, finding the crystals afresh. */
 /** Make another calibration from a run: `findRois` finds the crystals afresh. */
 function CalibrateAgain({
   run,
@@ -259,10 +271,12 @@ function Calibration({
   jobId,
   baseHash,
   xesNow,
+  applyEnd,
 }: {
   jobId: number;
   baseHash: string;
   xesNow: string | null;
+  applyEnd: number | null;
 }) {
   const detail = useQuery({
     queryKey: ["xes-calibration", jobId],
@@ -293,7 +307,15 @@ function Calibration({
                 {d.xes_version && ` · xes ${d.xes_version}`}
               </Muted>
               <LogLink jobId={d.job.id} />
+              <Box sx={{ flexGrow: 1 }} />
+              {d.job.dropped_at == null && <DropButton detail={d} baseHash={baseHash} />}
             </Box>
+            {d.job.dropped_at != null && (
+              <Alert severity="info" sx={{ mb: 1 }} action={<BringBack jobId={d.job.id} />}>
+                Dropped {fmtTime(d.job.dropped_at)}
+                {d.job.dropped_by && ` by ${d.job.dropped_by}`}: it is left off the foil runs.
+              </Alert>
+            )}
             {d.job.message && d.job.state !== "done" && (
               <Alert severity={d.job.state === "failed" ? "error" : "info"} sx={{ mb: 1 }}>
                 {d.job.message}
@@ -353,7 +375,7 @@ function Calibration({
                 <Muted>Its plots appear here as the job writes them.</Muted>
               </Typography>
             )}
-            {done && (
+            {done && d.job.dropped_at == null && (
               <>
                 <Typography variant="h3" sx={{ mt: 2, mb: 1 }}>
                   Use it
@@ -367,7 +389,12 @@ function Calibration({
                   Ranges it overlaps are cut back to make room. You will see which XES results that
                   makes stale before anything is saved.
                 </Typography>
-                <ApplyForm key={d.job.id} detail={d} baseHash={baseHash} />
+                <ApplyForm
+                  key={`${d.job.id}-${applyEnd}`}
+                  detail={d}
+                  baseHash={baseHash}
+                  end={applyEnd}
+                />
               </>
             )}
           </Paper>
@@ -377,8 +404,294 @@ function Calibration({
   );
 }
 
+type Page = Schemas["XesCalibrations"];
+type Foil = Schemas["XesFoilRun"];
+
+/** Where a calibration of this job's run stops by default (null: onwards). */
+function applyEnd(page: Page, jobId: number): number | null {
+  const job = page.jobs.find((j) => j.id === jobId);
+  if (!job) return null;
+  return page.foils.find((f) => f.run === runOf(job))?.apply_end ?? null;
+}
+
+function useDrop(jobId: number, dropped: boolean, onDone?: () => void) {
+  const { who } = useWho();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      call(
+        client.POST("/api/xes/calibrations/{job_id}/drop", {
+          params: { path: { job_id: jobId } },
+          body: { who, dropped },
+        }),
+      ),
+    onSuccess: () => {
+      queryClient.invalidateQueries();
+      onDone?.();
+    },
+  });
+}
+
+function BringBack({ jobId }: { jobId: number }) {
+  const back = useDrop(jobId, false);
+  return (
+    <Button color="inherit" disabled={back.isPending} onClick={() => back.mutate()}>
+      Bring back
+    </Button>
+  );
+}
+
+/**
+ * Drop a calibration from the foil runs. One in use is taken out of use first,
+ * through the usual config preview (the calibration before it carries on over
+ * its runs); it is dropped once that is saved.
+ */
+function DropButton({ detail, baseHash }: { detail: Detail; baseHash: string }) {
+  const [, setParams] = useSearchParams();
+  const [asking, setAsking] = useState(false);
+  const drop = useDrop(detail.job.id, true, () => {
+    setAsking(false);
+    setParams({});
+  });
+  const edit = useConfigEdit(() => drop.mutate());
+  const inUse = detail.applied.length > 0;
+  return (
+    <>
+      <Button color="error" onClick={() => setAsking(true)}>
+        Drop this calibration
+      </Button>
+      <Dialog open={asking} onClose={() => setAsking(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>Drop the calibration from run {detail.run}?</DialogTitle>
+        <DialogContent dividers>
+          <ErrorAlert error={edit.error ?? drop.error} title="Not dropped." />
+          {inUse ? (
+            <Typography>
+              It is in use for runs <b>{detail.applied.join(", ")}</b>. Remove it from the
+              calibrations in use first: the calibration before it will carry on over those runs.
+              You will see which XES results that makes stale before anything is saved.
+            </Typography>
+          ) : (
+            <Typography>It is left off the foil runs, but kept: you can bring it back.</Typography>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setAsking(false)}>Cancel</Button>
+          {inUse ? (
+            <Button
+              variant="contained"
+              color="error"
+              disabled={edit.checking}
+              onClick={() =>
+                edit.check(() =>
+                  call(
+                    client.POST("/api/xes/calibrations/{job_id}/drop/preview", {
+                      params: { path: { job_id: detail.job.id } },
+                      body: { base_hash: baseHash },
+                    }),
+                  ),
+                )
+              }
+            >
+              {edit.checking ? "Checking…" : "Remove from in use…"}
+            </Button>
+          ) : (
+            <Button
+              variant="contained"
+              color="error"
+              disabled={drop.isPending}
+              onClick={() => drop.mutate()}
+            >
+              Drop
+            </Button>
+          )}
+        </DialogActions>
+      </Dialog>
+      {edit.dialog}
+    </>
+  );
+}
+
+function FoilRunCell({ foil }: { foil: Foil }) {
+  return (
+    <>
+      <Link to={`/runs/${foil.run}`}>{foil.run}</Link>
+      {!foil.foil && (
+        <Muted>
+          <br />
+          not tagged Foil
+        </Muted>
+      )}
+    </>
+  );
+}
+
+/** Each foil run with its calibrations, newest first. */
+function FoilRuns({ page: p, selected }: { page: Page; selected: number | undefined }) {
+  const [, setParams] = useSearchParams();
+  const byId = new Map(p.jobs.map((j) => [j.id, j]));
+  if (!p.foils.length) {
+    return (
+      <Typography sx={{ mb: 2 }}>
+        <Muted>No runs are tagged Foil yet.</Muted>
+      </Typography>
+    );
+  }
+  return (
+    <Table size="small" sx={{ mb: 2 }}>
+      <TableHead>
+        <TableRow>
+          <TableCell>Run</TableCell>
+          <TableCell>Job</TableCell>
+          <TableCell>State</TableCell>
+          <TableCell>Crystals</TableCell>
+          <TableCell>Made</TableCell>
+          <TableCell>xes</TableCell>
+          <TableCell>In use for</TableCell>
+          <TableCell />
+        </TableRow>
+      </TableHead>
+      <TableBody>
+        {p.foils.map((f) => {
+          const jobs = f.jobs.flatMap((id) => byId.get(id) ?? []);
+          const action = (
+            // Its dialog is a portal, whose clicks still reach the row in React
+            <TableCell
+              rowSpan={Math.max(jobs.length, 1)}
+              align="right"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <CalibrateButton
+                run={f.run}
+                variant={jobs.length ? "outlined" : "contained"}
+                label={jobs.length ? "Calibrate again" : "Calibrate"}
+                size="small"
+              />
+            </TableCell>
+          );
+          if (!jobs.length) {
+            return (
+              <TableRow key={f.run}>
+                <TableCell>
+                  <FoilRunCell foil={f} />
+                </TableCell>
+                <TableCell colSpan={6}>
+                  <Muted>Not calibrated</Muted>
+                </TableCell>
+                {action}
+              </TableRow>
+            );
+          }
+          return jobs.map((j, i) => {
+            const o = options(j);
+            const uses = p.table.filter((t) => t.job_id === j.id).map((t) => t.range);
+            const stats = j.stats as { calibrated?: number; crystals?: number } | null;
+            const made = p.made_with[String(j.id)];
+            const olderXes = Boolean(made && p.xes_version && made !== p.xes_version);
+            return (
+              <TableRow
+                key={j.id}
+                hover
+                selected={j.id === selected}
+                onClick={() => setParams({ job: String(j.id) })}
+                sx={{ cursor: "pointer", verticalAlign: "top" }}
+              >
+                {i === 0 && (
+                  <TableCell rowSpan={jobs.length}>
+                    <FoilRunCell foil={f} />
+                  </TableCell>
+                )}
+                <TableCell>
+                  <JobIdLink jobId={j.id} onClick={(e) => e.stopPropagation()} />
+                </TableCell>
+                <TableCell>
+                  {olderXes ? (
+                    <StateChip
+                      state="stale"
+                      title={`Made with xes ${made}, now ${p.xes_version}`}
+                    />
+                  ) : (
+                    <StateChip state={j.state} />
+                  )}
+                </TableCell>
+                <TableCell>
+                  {stats?.calibrated != null &&
+                    `${stats.calibrated} of ${stats.crystals} calibrated · `}
+                  <Muted>{o.find_rois ? `found afresh (${o.element})` : "refitted"}</Muted>
+                </TableCell>
+                <TableCell>
+                  {fmtTime(j.created_at)}
+                  {j.requested_by && <Muted> by {j.requested_by}</Muted>}
+                </TableCell>
+                <TableCell>
+                  {olderXes ? (
+                    <Typography
+                      component="span"
+                      color="warning"
+                      title={`Not the current xes (${p.xes_version})`}
+                      sx={{ fontSize: "inherit" }}
+                    >
+                      {made}
+                    </Typography>
+                  ) : (
+                    made
+                  )}
+                </TableCell>
+                <TableCell>{uses.join(", ")}</TableCell>
+                {i === 0 && action}
+              </TableRow>
+            );
+          });
+        })}
+      </TableBody>
+    </Table>
+  );
+}
+
+/** Dropped calibrations, behind a toggle. */
+function DroppedCalibrations({ page: p }: { page: Page }) {
+  const [, setParams] = useSearchParams();
+  const [shown, setShown] = useState(false);
+  const dropped = p.jobs.filter((j) => j.dropped_at != null);
+  if (!dropped.length) return null;
+  return (
+    <Box sx={{ mb: 2 }}>
+      <Button size="small" onClick={() => setShown(!shown)}>
+        {shown ? "Hide" : "Show"} {dropped.length} dropped
+      </Button>
+      {shown && (
+        <Table size="small">
+          <TableBody>
+            {dropped.map((j) => (
+              <TableRow
+                key={j.id}
+                hover
+                onClick={() => setParams({ job: String(j.id) })}
+                sx={{ cursor: "pointer" }}
+              >
+                <TableCell>
+                  run {runOf(j)} · job{" "}
+                  <JobIdLink jobId={j.id} onClick={(e) => e.stopPropagation()} />
+                </TableCell>
+                <TableCell>
+                  <Muted>
+                    dropped {fmtTime(j.dropped_at)}
+                    {j.dropped_by && ` by ${j.dropped_by}`}
+                  </Muted>
+                </TableCell>
+                <TableCell align="right" onClick={(e) => e.stopPropagation()}>
+                  <BringBack jobId={j.id} />
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+    </Box>
+  );
+}
+
 export default function XesCalibration() {
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const page = useQuery({
     queryKey: ["xes-calibrations"],
     queryFn: () => call(client.GET("/api/xes/calibrations")),
@@ -386,15 +699,16 @@ export default function XesCalibration() {
   return (
     <Loaded query={page}>
       {(p) => {
-        const selected = Number(params.get("job")) || p.jobs[0]?.id;
+        const selected = Number(params.get("job")) || p.foils.find((f) => f.jobs.length)?.jobs[0];
         const older = p.table.filter((t) => t.older_xes);
         return (
           <>
             <PageTitle
+              wide
               sub={
                 <>
-                  Calibrations made from reference foil runs, and which runs use each. Start one
-                  from a run tagged <i>Foil</i>, or here.
+                  Calibrations made from reference foil runs (tagged <i>Foil</i>), and which runs
+                  use each. Each one is used from its foil run up to the next one in use.
                 </>
               }
             >
@@ -415,7 +729,7 @@ export default function XesCalibration() {
               </Alert>
             )}
             <Box sx={{ mb: 2 }}>
-              <CalibrateButton variant="outlined" />
+              <CalibrateButton variant="outlined" label="Calibrate another run" />
             </Box>
 
             <SectionTitle>In use</SectionTitle>
@@ -478,85 +792,16 @@ export default function XesCalibration() {
               <Link to="/config/ranges/xes_calibration">Edit the table by hand</Link>
             </Typography>
 
-            <SectionTitle>Calibrations</SectionTitle>
-            {p.jobs.length ? (
-              <Table size="small" sx={{ mb: 2 }}>
-                <TableHead>
-                  <TableRow>
-                    <TableCell>Job</TableCell>
-                    <TableCell>Run</TableCell>
-                    <TableCell>State</TableCell>
-                    <TableCell>Crystals</TableCell>
-                    <TableCell>Made</TableCell>
-                    <TableCell>xes</TableCell>
-                    <TableCell>In use for</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {p.jobs.map((j) => {
-                    const o = options(j);
-                    const uses = p.table.filter((t) => t.job_id === j.id).map((t) => t.range);
-                    const made = p.made_with[String(j.id)];
-                    const olderXes = Boolean(made && p.xes_version && made !== p.xes_version);
-                    const stats = j.stats as { calibrated?: number; crystals?: number } | null;
-                    return (
-                      <TableRow
-                        key={j.id}
-                        hover
-                        selected={j.id === selected}
-                        onClick={() => setParams({ job: String(j.id) })}
-                        sx={{ cursor: "pointer" }}
-                      >
-                        <TableCell>
-                          <JobIdLink jobId={j.id} onClick={(e) => e.stopPropagation()} />
-                        </TableCell>
-                        <TableCell>{runOf(j)}</TableCell>
-                        <TableCell>
-                          {olderXes ? (
-                            <StateChip
-                              state="stale"
-                              title={`Made with xes ${made}, now ${p.xes_version}`}
-                            />
-                          ) : (
-                            <StateChip state={j.state} />
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          {stats?.calibrated != null &&
-                            `${stats.calibrated} of ${stats.crystals} calibrated · `}
-                          <Muted>{o.find_rois ? `found afresh (${o.element})` : "refitted"}</Muted>
-                        </TableCell>
-                        <TableCell>
-                          {fmtTime(j.created_at)}
-                          {j.requested_by && <Muted> by {j.requested_by}</Muted>}
-                        </TableCell>
-                        <TableCell>
-                          {olderXes ? (
-                            <Typography
-                              component="span"
-                              color="warning"
-                              title={`Not the current xes (${p.xes_version})`}
-                              sx={{ fontSize: "inherit" }}
-                            >
-                              {made}
-                            </Typography>
-                          ) : (
-                            made
-                          )}
-                        </TableCell>
-                        <TableCell>{uses.join(", ")}</TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            ) : (
-              <Typography sx={{ mb: 2 }}>
-                <Muted>None made here yet.</Muted>
-              </Typography>
-            )}
+            <SectionTitle>Foil runs</SectionTitle>
+            <FoilRuns page={p} selected={selected} />
+            <DroppedCalibrations page={p} />
             {selected != null && (
-              <Calibration jobId={selected} baseHash={p.base_hash} xesNow={p.xes_version} />
+              <Calibration
+                jobId={selected}
+                baseHash={p.base_hash}
+                xesNow={p.xes_version}
+                applyEnd={applyEnd(p, selected)}
+              />
             )}
           </>
         );
