@@ -91,10 +91,48 @@ def test_reduce_waits_for_every_member(factory, db, clock):
     assert "from 2 runs" in notice["text"] and notice["link"] == "/datasets/cld_a"
 
 
-def test_automatic_reduce_waits_for_other_integrations(factory, db, clock):
+def test_automatic_reduce_waits_for_pending_matching_run(factory, db, clock):
+    _, scheduler, backend = setup(factory, db, clock, [1, 2])
+    db.annotate([1, 2], {"sample": "cld", "tags": ["A"]})
+    db.confirm([1], "test")
+    run_until_idle(scheduler)
+    assert db.jobs(stage="reduce") == []  # run 2 is pending
+
+    # Once run 2 is confirmed and integrated, the dataset completes and reduces by itself
+    db.confirm([2], "test")
+    run_until_idle(scheduler)
+    (reduce_job,) = db.jobs(stage="reduce")
+    assert reduce_job["state"] == "done"
+    assert len(reduce_job["inputs"]["integrate_jobs"]) == 2
+
+
+def test_automatic_reduce_waits_for_an_active_member_integrate(factory, db, clock):
+    _, scheduler, backend = setup(factory, db, clock, [1, 2])
+    db.annotate([1, 2], {"sample": "cld", "tags": ["A"]})
+    db.confirm([1], "test")
+    scheduler.tick()  # Submit run 1.
+    db.confirm([2], "test")
+    scheduler.tick()  # Finish run 1 and submit run 2.
+    assert db.jobs(stage="reduce") == []
+
+
+def test_automatic_reduce_ignores_other_runs_integrating(factory, db, clock):
     _, scheduler, backend = setup(factory, db, clock, [1, 2])
     db.annotate([1], {"sample": "cld", "tags": ["A"]})
-    db.annotate([2], {"sample": "cld"})
+    db.annotate([2], {"sample": "cld"})  # not in cld_a
+    db.confirm([1], "test")
+    db.confirm([2], "test")
+    run_until_idle(scheduler)
+    (reduce_job,) = db.jobs(stage="reduce")
+    assert reduce_job["state"] == "done"
+    assert reduce_job["inputs"]["integrate_jobs"] == [
+        j["id"] for j in db.jobs(stage="integrate") if j["target"] == "run:1"
+    ]
+
+
+def test_reduce_now_bypasses_the_wait(factory, db, clock):
+    _, scheduler, backend = setup(factory, db, clock, [1, 2])
+    db.annotate([1, 2], {"sample": "cld", "tags": ["A"]})
     db.confirm([1], "test")
     scheduler.tick()  # Submit run 1.
     db.confirm([2], "test")
@@ -182,13 +220,14 @@ def test_new_member_triggers_rereduce(factory, db, clock):
     db.annotate([1, 2, 3], {"sample": "cld", "tags": ["A"]})
     db.confirm([1, 2], "test")
     run_until_idle(scheduler)
-    assert len(db.jobs(stage="reduce")) == 1
+    # Run 3 is pending, so the reduce waits instead of reducing a partial dataset
+    assert db.jobs(stage="reduce") == []
 
     db.confirm([3], "test")
     run_until_idle(scheduler)
-    reduces = db.jobs(stage="reduce")
-    assert len(reduces) == 2
-    assert len(reduces[0]["inputs"]["integrate_jobs"]) == 3
+    (reduce_job,) = db.jobs(stage="reduce")
+    assert reduce_job["state"] == "done"
+    assert len(reduce_job["inputs"]["integrate_jobs"]) == 3
 
 
 def test_series_repeat_products(factory, db, clock):

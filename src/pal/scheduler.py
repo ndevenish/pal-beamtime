@@ -10,8 +10,8 @@ Automatic rules (anything else needs a person):
     or those its datasets are pinned to). A run that has had a job and is
     now needed with another approach waits for a person. xes likewise.
   - reduce: a dataset whose member runs are all complete, unless the reduce
-    approach changed since its last job. Automatic reduces wait until the
-    integration queue is idle across all datasets.
+    approach changed since its last job. Automatic reduces wait until no run
+    that would go into the dataset has an integrate job or is pending.
   - downstream: a current reduce product, unless the downstream approach
     changed since its last job.
   - xes (if xes.enabled): a run, not marked (or marked with one of
@@ -302,13 +302,15 @@ class Scheduler:
                 create_job(self.config, self.db, plan, requested_by="auto")
                 created += 1
 
-        if not self._integrations_pending():
-            for name in self.config.datasets:
-                try:
-                    plan = plan_reduce(self.config, self.db, name)
-                except Unresolvable:
-                    continue
-                created += self._auto_create_plan(plan)
+        for name in self.config.datasets:
+            try:
+                plan = plan_reduce(self.config, self.db, name)
+            except Unresolvable:
+                continue
+            if blocked := self._reduce_blocked_for(name):
+                logger.debug("Reduce for %s waits: %s", name, blocked)
+                continue
+            created += self._auto_create_plan(plan)
 
         for dataset, label in current_products(self.config, self.db):
             try:
@@ -318,8 +320,26 @@ class Scheduler:
             created += self._auto_create_plan(plan)
         return created + self._auto_create_xes()
 
-    def _integrations_pending(self) -> bool:
-        return bool(self.db.jobs(stage="integrate", states=ACTIVE_STATES, limit=1))
+    def _reduce_blocked_for(self, name: str) -> str | None:
+        """Why a dataset's automatic reduce should wait: a pending run that
+        would go into it, or an integrate job for a run that would go in."""
+        rule = self.config.datasets[name]
+        active = {
+            int(job["target"].partition(":")[2])
+            for job in self.db.jobs(stage="integrate", states=ACTIVE_STATES)
+            if job["target"].startswith("run:")
+        }
+        for row in self.db.runs():
+            if row["ready_at"] is None or row["bad"]:
+                continue
+            ann = {k: row.get(k) for k in ("sample", "chip", "tags")}
+            if not rule.matches(row["run"], ann):
+                continue
+            if row["confirmed_at"] is None:
+                return f"run {row['run']} pending"
+            if row["run"] in active:
+                return f"run {row['run']} integrating"
+        return None
 
     def _auto_create_xes(self) -> int:
         if not self.config.xes.enabled:
@@ -442,14 +462,14 @@ class Scheduler:
         queued = self._queue_order(self.db.jobs(states=("queued",)))
         group_room = self._characterise_group_room(queued)
         char_room = self._characterise_room()
-        integrations_pending = self._integrations_pending()
+        blockers: dict[str, str | None] = {}
         for job in queued:
-            if (
-                integrations_pending
-                and job["stage"] == "reduce"
-                and job["requested_by"] == "auto"
-            ):
-                continue
+            if job["stage"] == "reduce" and job["requested_by"] == "auto":
+                name = job["target"].partition(":")[2]
+                if name not in blockers:
+                    blockers[name] = self._reduce_blocked_for(name)
+                if blockers[name]:
+                    continue
             if slots <= 0 and front_slots <= 0:
                 break
             backend = self.queued_backend(job)
