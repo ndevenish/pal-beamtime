@@ -18,6 +18,7 @@ import { setSiteTitle } from "../title";
 import { useWho } from "../who";
 import Birthday from "./Birthday";
 import { NotificationBell } from "./Notifications";
+import logo from "../assets/Marv.png";
 
 const NAV = [
   { to: "/", label: "Runs", end: true },
@@ -116,7 +117,13 @@ export default function Layout() {
           variant="dense"
           sx={{ gap: 2, py: 1, flexWrap: "nowrap", whiteSpace: "nowrap", overflowX: "auto" }}
         >
-          <Typography sx={{ fontWeight: 600 }}>pal · {s?.visit ?? "…"}</Typography>
+          <Box
+            component="img"
+            src={logo}
+            alt="pal"
+            sx={{ height: 32, width: 32, flexShrink: 0, borderRadius: 0.5 }}
+          />
+          <Typography sx={{ fontWeight: 600 }}>{s?.visit ?? "…"}</Typography>
           <Box component="nav" sx={{ display: "flex", gap: 0.5, flexShrink: 0 }}>
             {NAV.filter((item) => !item.xes || s?.xes).map((item) => (
               <Button
