@@ -433,11 +433,19 @@ function applyEnd(page: Page, jobId: number): number | null {
   return foilOf(page, jobId)?.apply_end ?? null;
 }
 
-// A foil run marked bad: a smaller row, struck through but for its run
+// A foil run marked bad: a half-height row, struck through but for its run
 const EXCLUDED_ROW = {
-  "& > td": { py: 0.25, fontSize: "0.8rem", color: "text.disabled" },
+  "& > td": {
+    py: 0,
+    fontSize: "0.75rem",
+    lineHeight: 1.4,
+    whiteSpace: "nowrap",
+    color: "text.disabled",
+  },
   "& > td:not(.foil-run)": { textDecoration: "line-through" },
-  "& .MuiChip-root": { height: 20, fontSize: "0.7rem" },
+  "& .MuiChip-root": { height: 15, fontSize: "0.65rem" },
+  "& .MuiChip-label": { px: 0.75 },
+  "& .MuiButton-root": { py: 0, minHeight: 0 },
 };
 
 function useDrop(jobId: number, dropped: boolean, onDone?: () => void) {
@@ -541,15 +549,10 @@ function FoilRunCell({ foil, rows = 1 }: { foil: Foil; rows?: number }) {
   return (
     <TableCell rowSpan={rows} className="foil-run">
       <Link to={`/runs/${foil.run}`}>{foil.run}</Link>
-      {foil.excluded && (
-        <Muted>
-          <br />
-          marked {foil.excluded}
-        </Muted>
-      )}
+      {foil.excluded && <Muted> · marked {foil.excluded}</Muted>}
       {!foil.foil && (
         <Muted>
-          <br />
+          {foil.excluded ? " · " : <br />}
           not tagged Foil
         </Muted>
       )}
