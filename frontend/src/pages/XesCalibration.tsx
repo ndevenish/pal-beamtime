@@ -433,20 +433,21 @@ function applyEnd(page: Page, jobId: number): number | null {
   return foilOf(page, jobId)?.apply_end ?? null;
 }
 
-// A foil run marked bad: a half-height row, struck through but for its run
+// A foil run marked bad: a half-height row, struck through and grey
 const EXCLUDED_ROW = {
   "& > td": {
     py: 0,
     fontSize: "0.75rem",
     lineHeight: 1.4,
     whiteSpace: "nowrap",
+    textDecoration: "line-through",
     color: "text.disabled",
     // Links and state chips too: grey, not their colours
     filter: "grayscale(1)",
     opacity: 0.7,
   },
   "& a": { color: "inherit" },
-  "& > td:not(.foil-run)": { textDecoration: "line-through" },
+
   "& .MuiChip-root": { height: 15, fontSize: "0.65rem" },
   "& .MuiChip-label": { px: 0.75 },
   "& .MuiButton-root": { py: 0, minHeight: 0 },
