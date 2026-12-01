@@ -51,7 +51,9 @@ export function CalibrateButton({
   const [open, setOpen] = useState(false);
   const [runText, setRunText] = useState(run != null ? String(run) : "");
   const [element, setElement] = useState(initial?.element ?? "Fe");
-  const [findRois, setFindRois] = useState(initial?.find_rois ?? false);
+  // Find afresh is the default: a new calibration needs it, and it is the
+  // safe choice when a run's last options are unknown
+  const [findRois, setFindRois] = useState(initial?.find_rois ?? true);
   const { who } = useWho();
   const notify = useNotify();
   const navigate = useNavigate();
