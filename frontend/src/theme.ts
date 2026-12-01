@@ -1,8 +1,6 @@
-import { createTheme } from "@mui/material/styles";
+import { createTheme, type ThemeOptions } from "@mui/material/styles";
 
-export const theme = createTheme({
-  cssVariables: { colorSchemeSelector: "media" },
-  colorSchemes: { light: true, dark: true },
+const options: ThemeOptions = {
   typography: {
     fontSize: 13,
     h1: { fontSize: "1.5rem", fontWeight: 600 },
@@ -18,4 +16,20 @@ export const theme = createTheme({
     MuiChip: { defaultProps: { size: "small", variant: "outlined" } },
     MuiTableCell: { styleOverrides: { root: { verticalAlign: "top" } } },
   },
+};
+
+export const theme = createTheme({
+  ...options,
+  cssVariables: { colorSchemeSelector: "media" },
+  colorSchemes: { light: true, dark: true },
 });
+
+export const roseTheme = createTheme({
+  ...options,
+  palette: { background: { default: "#FFE6E9" } },
+});
+
+export function usesRoseTheme(who: string): boolean {
+  const name = who.trim();
+  return name === "abbey" || name.startsWith("el");
+}

@@ -13,6 +13,7 @@ import { useEffect } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 import { isOutdated, ownBuild, ownCommit, useLiveUpdates, useStatus } from "../api/queries";
 import { ago } from "../format";
+import { usesRoseTheme } from "../theme";
 import { setSiteTitle } from "../title";
 import { useWho } from "../who";
 import Birthday from "./Birthday";
@@ -60,6 +61,8 @@ function buildTime(id: string | null): string {
 }
 
 export default function Layout() {
+  const { who } = useWho();
+  const rose = usesRoseTheme(who);
   const live = useLiveUpdates();
   const status = useStatus();
   const s = status.data;
@@ -91,7 +94,23 @@ export default function Layout() {
         position="sticky"
         color="default"
         elevation={0}
-        sx={{ borderBottom: 1, borderColor: "divider" }}
+        sx={{
+          borderBottom: 1,
+          borderColor: "divider",
+          ...(rose && {
+            bgcolor: "#7d3440",
+            color: "white",
+            "& .MuiButton-root, & .MuiIconButton-root:where(:not(.MuiIconButton-colorError, .MuiIconButton-colorWarning, .MuiIconButton-colorSuccess, .MuiIconButton-colorInfo)), & .MuiTypography-root, & .MuiInputBase-root, & .MuiInputLabel-root":
+              {
+                color: "inherit",
+              },
+            "& .MuiOutlinedInput-root .MuiOutlinedInput-notchedOutline": { borderColor: "white" },
+            "& .MuiButton-root.active, & .MuiIconButton-root.active": {
+              color: "inherit",
+              bgcolor: "rgba(255, 255, 255, 0.16)",
+            },
+          }),
+        }}
       >
         <Toolbar
           variant="dense"
