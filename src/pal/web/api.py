@@ -40,7 +40,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .. import auto_annotate, notifications
 from ..approaches import BUILTIN_APPROACHES
-from ..config import FROZEN, RUN_STAGES, STAGES, DatasetRule
+from ..config import FROZEN, HIDDEN, RUN_STAGES, STAGES, DatasetRule
 from ..config_edit import (
     DATASET_RULE_FIELDS,
     ConflictError,
@@ -1037,7 +1037,7 @@ class RunsBody(Model):
 
 class MarkBody(RunsBody):
     mark: str | None = Field(
-        description="one of the config's run_marks, or frozen; null unmarks"
+        description=("one of the config's run_marks, or frozen or hidden; null unmarks")
     )
     who: str = ""
 
@@ -2010,20 +2010,27 @@ def build_router(engine: Engine) -> APIRouter:
         return any(row.get(field) for field in ("sample", "chip", "tags", "notes"))
 
     @api.get("/runs")
-    def runs() -> list[RunSummary]:
-        """Observed and annotated runs, highest run number first."""
+    def runs(include_hidden: bool = False) -> list[RunSummary]:
+        """Observed and annotated runs, highest run number first. Runs marked
+        hidden are left out unless `include_hidden`."""
         latest = engine.db.latest_jobs("integrate")
         screened = engine.db.latest_jobs("characterise")
         xes_jobs = engine.db.latest_jobs("xes")
         counts = engine.db.detector_counts()
         ready = engine.db.detector_counts(ready=True)
         integrations = run_integrations()
+        run_rows = engine.db.runs()
+        hidden = {r["run"] for r in run_rows if r.get("mark") == HIDDEN}
         rows = {
             run: row
             for run, row in engine.db.annotations().items()
-            if has_annotations(row)
+            if has_annotations(row) and (include_hidden or run not in hidden)
         }
-        rows.update((row["run"], row) for row in engine.db.runs())
+        rows.update(
+            (row["run"], row)
+            for row in run_rows
+            if include_hidden or row["run"] not in hidden
+        )
         return [
             RunSummary.model_validate(
                 {
@@ -2401,7 +2408,12 @@ def build_router(engine: Engine) -> APIRouter:
         return Pending(
             items=items,
             groups=run_groups(engine.db, {i.run.run for i in items}),
-            arriving=[r["run"] for r in engine.db.runs() if r["ready_at"] is None],
+            # A hidden run isn't in the list either, while it is still arriving
+            arriving=[
+                r["run"]
+                for r in engine.db.runs()
+                if r["ready_at"] is None and r.get("mark") != HIDDEN
+            ],
             characterise=characterise_info(),
         )
 

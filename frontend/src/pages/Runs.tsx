@@ -142,12 +142,16 @@ const hitRate = (row: DisplayRow): number | null => {
 };
 
 // A frozen run isn't reprocessed, but its last result still counts, so it
-// isn't shown as an error like the other marks
-const markState = (mark: string) => (mark === "frozen" ? "frozen" : "bad");
+// isn't shown as an error like the other marks; a hidden one is only kept
+// off the list, so it isn't an error either
+const markState = (mark: string) =>
+  mark === "frozen" ? "frozen" : mark === "hidden" ? "hidden" : "bad";
 const markTitle = (mark: string) =>
   mark === "frozen"
     ? "frozen: never reprocessed; its last integrate still goes into reduces"
-    : "marked: not processed";
+    : mark === "hidden"
+      ? "hidden: not processed, and off the list unless shown"
+      : "marked: not processed";
 
 type Detector = Schemas["DetectorOut"];
 
@@ -194,11 +198,13 @@ function DetectorFiles({ runs: allRuns, detectors }: { runs: RunRow[]; detectors
   );
 }
 
-/** Whether a row is a run marked "bad", or a block of them: such rows are
- * kept short, with only BAD_ROW_COLUMNS filled in. Other marks
+/** Whether a row is a run marked "bad" or "hidden", or a block of them: such
+ * rows are kept short, with only BAD_ROW_COLUMNS filled in. Other marks
  * (non-diffracting, frozen) are shown in full. */
 const markedBad = (row: DisplayRow) =>
-  (row.kind === "run" ? [row.run] : row.runs).every((r) => r.bad && (r.mark ?? "bad") === "bad");
+  (row.kind === "run" ? [row.run] : row.runs).every(
+    (r) => r.bad && ["bad", "hidden"].includes(r.mark ?? "bad"),
+  );
 const dataState = (r: RunRow) =>
   r.ready_at ? "ready" : r.first_seen == null ? "awaiting files" : "arriving";
 
@@ -513,12 +519,21 @@ const EMPTY = { sample: "", chip: "", notes: "" };
 const NO_SAMPLE = " none";
 
 const FOLD_KEY = "pal-runs-fold";
+const HIDDEN_KEY = "pal-runs-show-hidden";
 
 function storedFold(): boolean {
   try {
     return localStorage.getItem(FOLD_KEY) !== "false";
   } catch {
     return true;
+  }
+}
+
+function storedShowHidden(): boolean {
+  try {
+    return localStorage.getItem(HIDDEN_KEY) === "true";
+  } catch {
+    return false;
   }
 }
 
@@ -554,9 +569,17 @@ function checkedOf(runs: number[], selected: Set<number>): Checked {
 }
 
 export default function Runs() {
+  // Hidden runs count as bad but are off the list by default; the toggle
+  // is what shows them, so they can be unmarked again
+  const [showHidden, setShowHidden] = useState(storedShowHidden);
   const runs = useQuery({
-    queryKey: ["runs"],
-    queryFn: () => call(client.GET("/api/runs")),
+    queryKey: ["runs", showHidden],
+    queryFn: () =>
+      call(
+        client.GET("/api/runs", {
+          params: { query: { include_hidden: showHidden } },
+        }),
+      ),
   });
   const config = useConfigOverview();
   const { who } = useWho();
@@ -820,6 +843,11 @@ export default function Runs() {
             {(config.data?.run_marks ?? []).map((m) => (
               <MenuItem
                 key={m}
+                title={
+                  m === "hidden"
+                    ? "The run counts as bad, and is kept off the list unless Show hidden is on."
+                    : undefined
+                }
                 onClick={() => {
                   setMarkMenu(null);
                   mark.mutate(m);
@@ -911,6 +939,26 @@ export default function Runs() {
           label={
             <Tooltip title="Show consecutive runs on the same chip as one row, and runs with no chip when their sample, tags and state match. Sorting by a column shows every run.">
               <span>Fold runs</span>
+            </Tooltip>
+          }
+        />
+        <FormControlLabel
+          control={
+            <Switch
+              checked={showHidden}
+              onChange={(e) => {
+                setShowHidden(e.target.checked);
+                try {
+                  localStorage.setItem(HIDDEN_KEY, String(e.target.checked));
+                } catch {
+                  // no storage: the setting lasts for this page only
+                }
+              }}
+            />
+          }
+          label={
+            <Tooltip title="Show runs marked hidden: they count as bad, but are kept off the list by default.">
+              <span>Show hidden</span>
             </Tooltip>
           }
         />

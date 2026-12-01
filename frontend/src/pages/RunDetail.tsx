@@ -77,7 +77,7 @@ export default function RunDetail() {
                 )}
                 {r.bad && (
                   <StateChip
-                    state={r.mark === "frozen" ? "frozen" : "bad"}
+                    state={r.mark === "frozen" ? "frozen" : r.mark === "hidden" ? "hidden" : "bad"}
                     label={`marked ${r.mark ?? "bad"}`}
                   />
                 )}

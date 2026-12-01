@@ -1108,7 +1108,8 @@ export interface paths {
     };
     /**
      * Runs
-     * @description Observed and annotated runs, highest run number first.
+     * @description Observed and annotated runs, highest run number first. Runs marked
+     *     hidden are left out unless `include_hidden`.
      */
     get: operations["runs_api_runs_get"];
     put?: never;
@@ -2466,7 +2467,7 @@ export interface components {
     MarkBody: {
       /**
        * Mark
-       * @description one of the config's run_marks, or frozen; null unmarks
+       * @description one of the config's run_marks, or frozen or hidden; null unmarks
        */
       mark: string | null;
       /** Runs */
@@ -5549,7 +5550,9 @@ export interface operations {
   };
   runs_api_runs_get: {
     parameters: {
-      query?: never;
+      query?: {
+        include_hidden?: boolean;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -5563,6 +5566,15 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["RunSummary"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };

@@ -37,6 +37,9 @@ STAGES = (
 # finished integrate still goes into its datasets' reduce, whatever it was made
 # with: for old chips that shouldn't be redone with new approaches
 FROZEN = "frozen"
+# A run marked hidden counts as bad like any marked run, but is also left out
+# of the run lists in the UI (shown only with an explicit "show hidden")
+HIDDEN = "hidden"
 
 Stage = Literal[
     "characterise",
@@ -609,8 +612,8 @@ class Config(Strict):
     characterise: CharacteriseConfig = CharacteriseConfig()
     xes: XesConfig = XesConfig()
     # What a run can be marked as, from the Runs page: a marked run is never
-    # processed (and isn't pending), whatever the reason. FROZEN is always
-    # available too.
+    # processed (and isn't pending), whatever the reason. FROZEN and HIDDEN
+    # are always available too.
     run_marks: list[str] = ["bad", "non-diffracting"]
 
     # Not part of the file: where it was loaded from
@@ -618,8 +621,11 @@ class Config(Strict):
 
     @property
     def marks(self) -> list[str]:
-        """The marks a run can be given: run_marks, and FROZEN."""
-        return [*self.run_marks, *([] if FROZEN in self.run_marks else [FROZEN])]
+        """The marks a run can be given: run_marks, plus FROZEN and HIDDEN."""
+        return [
+            *self.run_marks,
+            *[m for m in (FROZEN, HIDDEN) if m not in self.run_marks],
+        ]
 
     @field_validator("run_marks")
     @classmethod

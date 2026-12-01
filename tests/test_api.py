@@ -155,10 +155,42 @@ def test_annotate_and_confirm(app_client):
         "me",
     )
     assert client.get("/api/pending").json()["items"] == []
-    # Frozen is always available, whatever run_marks says
-    assert client.get("/api/config").json()["run_marks"][-1] == "frozen"
+    # Frozen and hidden are always available, whatever run_marks says
+    assert client.get("/api/config").json()["run_marks"][-2:] == ["frozen", "hidden"]
     client.post("/api/mark", json={"runs": "2", "mark": "frozen"})
     assert engine.db.run(2)["mark"] == "frozen"
+
+
+def test_hidden_run_counts_as_bad_and_is_off_the_list(app_client):
+    client, engine = app_client
+    # Run 1 is ready, run 3 is still arriving.
+    client.post("/api/mark", json={"runs": "1", "mark": "hidden", "who": "me"})
+    row = engine.db.run(1)
+    assert row["bad"] and row["mark"] == "hidden"
+    # Off /api/runs by default, present when asked for hidden
+    runs = client.get("/api/runs").json()
+    assert [r["run"] for r in runs] == [3, 2]
+    runs = client.get("/api/runs?include_hidden=true").json()
+    assert [r["run"] for r in runs] == [3, 2, 1]
+    assert runs[-1]["bad"] and runs[-1]["mark"] == "hidden"
+    # A marked run is not pending and, still arriving or not, off "arriving"
+    pending = client.get("/api/pending").json()
+    assert [i["run"]["run"] for i in pending["items"]] == [2]
+    assert pending["arriving"] == [3]
+    client.post("/api/mark", json={"runs": "3", "mark": "hidden"})
+    assert client.get("/api/pending").json()["arriving"] == []
+    # A hidden run drops out of the dataset it would otherwise match
+    client.post("/api/annotate", json={"runs": "2", "sample": "cld", "tags": ["A"]})
+    client.post("/api/confirm", json={"runs": "2"})
+    client.post("/api/mark", json={"runs": "2", "mark": "hidden"})
+    match = client.post(
+        "/api/config/datasets/match",
+        json={"sample": "cld", "tags": "A"},
+    ).json()
+    assert match["match"]["n"] == 0 and match["match"]["runs"] == ""
+    # Unmarking brings the run back
+    client.post("/api/mark", json={"runs": "1, 2, 3", "mark": None})
+    assert [r["run"] for r in client.get("/api/runs").json()] == [3, 2, 1]
 
 
 def test_annotate_add_remove_tags(app_client):
