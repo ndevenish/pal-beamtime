@@ -30,6 +30,6 @@ export const roseTheme = createTheme({
 });
 
 export function usesRoseTheme(who: string): boolean {
-  const name = who.trim();
+  const name = who.trim().toLowerCase();
   return name === "abbey" || name.startsWith("el");
 }
