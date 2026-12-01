@@ -1,3 +1,4 @@
+import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
 import Dialog from "@mui/material/Dialog";
@@ -45,15 +46,17 @@ export function CalibrateButton({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const start = useMutation({
-    mutationFn: () =>
+    mutationFn: (force: boolean) =>
       call(
         client.POST("/api/xes/calibrate", {
-          body: { run: Number(runText), element, find_rois: findRois, who },
+          body: { run: Number(runText), element, find_rois: findRois, who, force },
         }),
       ),
     onSuccess: (r) => {
-      notify(launchToast([[`run:${runText}`, r.outcome]])?.message ?? <JobText text={r.outcome} />);
       queryClient.invalidateQueries();
+      // Made already with these options: ask whether to make it again
+      if (r.outcome.startsWith("already done")) return;
+      notify(launchToast([[`run:${runText}`, r.outcome]])?.message ?? <JobText text={r.outcome} />);
       if (r.job_id != null) {
         setOpen(false);
         navigate(`/xes?job=${r.job_id}`);
@@ -61,6 +64,10 @@ export function CalibrateButton({
     },
   });
   const notQueued = start.data && start.data.job_id == null ? start.data.outcome : null;
+  const doneAlready =
+    start.data?.outcome.startsWith("already done") && start.data.job_id != null
+      ? start.data.job_id
+      : null;
   return (
     <>
       <Button variant={variant} size={size} onClick={() => setOpen(true)}>
@@ -71,7 +78,7 @@ export function CalibrateButton({
           onSubmit={(e) => {
             e.preventDefault();
             e.stopPropagation();
-            start.mutate();
+            start.mutate(false);
           }}
         >
           <DialogTitle>
@@ -80,6 +87,26 @@ export function CalibrateButton({
           <DialogContent dividers>
             <ErrorAlert error={start.error} title="Not started." />
             {notQueued && <ErrorAlert error={new Error(notQueued)} title="Not started." />}
+            {doneAlready != null && (
+              <Alert
+                severity="info"
+                sx={{ mb: 2 }}
+                action={
+                  <Button
+                    color="inherit"
+                    onClick={() => {
+                      setOpen(false);
+                      navigate(`/xes?job=${doneAlready}`);
+                    }}
+                  >
+                    Open it
+                  </Button>
+                }
+              >
+                Job {doneAlready} already made this calibration, with the same xes and options. Run
+                again anyway to make another.
+              </Alert>
+            )}
             <Typography sx={{ mb: 2 }}>
               Fits each analyser crystal's reference lines in this run's Jungfrau data (
               <code>xes calibrate</code>). You can look at the result before using it for any runs.
@@ -90,14 +117,23 @@ export function CalibrateButton({
                 required
                 autoFocus
                 value={runText}
-                onChange={(e) => setRunText(e.target.value)}
+                onChange={(e) => {
+                  setRunText(e.target.value);
+                  start.reset();
+                }}
                 slotProps={{ htmlInput: { inputMode: "numeric", pattern: "[0-9]+" } }}
                 sx={{ mb: 2, width: 160, display: "block" }}
               />
             )}
             <FormControlLabel
               control={
-                <Checkbox checked={findRois} onChange={(e) => setFindRois(e.target.checked)} />
+                <Checkbox
+                  checked={findRois}
+                  onChange={(e) => {
+                    setFindRois(e.target.checked);
+                    start.reset();
+                  }}
+                />
               }
               label="Find the crystals again (xes find-rois)"
             />
@@ -110,16 +146,29 @@ export function CalibrateButton({
               required
               disabled={!findRois}
               value={element}
-              onChange={(e) => setElement(e.target.value)}
+              onChange={(e) => {
+                setElement(e.target.value);
+                start.reset();
+              }}
               helperText="The foil's, for finding the crystals"
               sx={{ width: 160 }}
             />
           </DialogContent>
           <DialogActions>
             <Button onClick={() => setOpen(false)}>Cancel</Button>
-            <Button type="submit" variant="contained" disabled={start.isPending || !runText}>
-              Start
-            </Button>
+            {doneAlready != null ? (
+              <Button
+                variant="contained"
+                disabled={start.isPending}
+                onClick={() => start.mutate(true)}
+              >
+                Run again anyway
+              </Button>
+            ) : (
+              <Button type="submit" variant="contained" disabled={start.isPending || !runText}>
+                Start
+              </Button>
+            )}
           </DialogActions>
         </form>
       </Dialog>

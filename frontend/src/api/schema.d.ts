@@ -1766,6 +1766,12 @@ export interface components {
        * @default false
        */
       find_rois?: boolean;
+      /**
+       * Force
+       * @description make it again even if done with these inputs
+       * @default false
+       */
+      force?: boolean;
       /** Run */
       run: number;
       /**
