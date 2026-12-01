@@ -619,7 +619,9 @@ function FoilRuns({ page: p, selected }: { page: Page; selected: number | undefi
     return Boolean(made && p.xes_version && made !== p.xes_version);
   };
   const all = (f: Foil) => f.jobs.flatMap((id) => byId.get(id) ?? []);
-  const canReplace = (f: Foil, j: Job) => !f.excluded && j.state === "done" && j.dropped_at == null;
+  const inUse = new Set(p.table.map((row) => row.job_id));
+  const canReplace = (f: Foil, j: Job) =>
+    !inUse.has(j.id) && !f.excluded && j.state === "done" && j.dropped_at == null;
   const jobIds = p.foils.flatMap((f) =>
     all(f)
       .filter((j) => replacements[f.run] === j.id && canReplace(f, j))
@@ -630,6 +632,14 @@ function FoilRuns({ page: p, selected }: { page: Page; selected: number | undefi
     // An older xes, with a newer one of the run's after it: hidden
     return showOld ? jobs : jobs.filter((j, i) => i === 0 || !older(j));
   };
+  const checkable = p.foils.flatMap((f) => {
+    const jobs = visible(f).filter((j) => canReplace(f, j));
+    const checkedJob = jobs.find((j) => j.id === replacements[f.run]);
+    const job = checkedJob ?? jobs[0];
+    return job ? [{ run: f.run, jobId: job.id, checked: checkedJob !== undefined }] : [];
+  });
+  const checkedCount = checkable.filter((row) => row.checked).length;
+  const allChecked = checkedCount > 0 && checkedCount === checkable.length;
   const oldCount = p.foils.reduce(
     (n, f) => n + all(f).filter((j, i) => i > 0 && older(j)).length,
     0,
@@ -706,7 +716,30 @@ function FoilRuns({ page: p, selected }: { page: Page; selected: number | undefi
       <Table size="small" sx={{ mb: 2 }}>
         <TableHead>
           <TableRow>
-            <TableCell padding="checkbox" />
+            <TableCell padding="checkbox">
+              <FormControlLabel
+                sx={{ m: 0, whiteSpace: "nowrap" }}
+                label="Check all"
+                control={
+                  <Checkbox
+                    size="small"
+                    checked={allChecked}
+                    indeterminate={checkedCount > 0 && !allChecked}
+                    disabled={!checkable.length || edit.checking}
+                    onChange={(_, checked) => {
+                      setReplacements((current) => {
+                        const next = { ...current };
+                        for (const row of checkable) {
+                          if (checked) next[row.run] = row.jobId;
+                          else if (row.checked) delete next[row.run];
+                        }
+                        return next;
+                      });
+                    }}
+                  />
+                }
+              />
+            </TableCell>
             <TableCell>Run</TableCell>
             <TableCell>Job</TableCell>
             <TableCell>State</TableCell>
@@ -767,22 +800,26 @@ function FoilRuns({ page: p, selected }: { page: Page; selected: number | undefi
                   sx={{ cursor: "pointer", verticalAlign: "top", ...rowSx }}
                 >
                   <TableCell padding="checkbox" onClick={(e) => e.stopPropagation()}>
-                    <Checkbox
-                      size="small"
-                      checked={replacements[f.run] === j.id && canReplace(f, j)}
-                      disabled={!canReplace(f, j) || edit.checking}
-                      onChange={(_, checked) => {
-                        setReplacements((current) => {
-                          const next = { ...current };
-                          if (checked) next[f.run] = j.id;
-                          else delete next[f.run];
-                          return next;
-                        });
-                      }}
-                      slotProps={{
-                        input: { "aria-label": `Select calibration job ${j.id} for run ${f.run}` },
-                      }}
-                    />
+                    {canReplace(f, j) && (
+                      <Checkbox
+                        size="small"
+                        checked={replacements[f.run] === j.id}
+                        disabled={edit.checking}
+                        onChange={(_, checked) => {
+                          setReplacements((current) => {
+                            const next = { ...current };
+                            if (checked) next[f.run] = j.id;
+                            else delete next[f.run];
+                            return next;
+                          });
+                        }}
+                        slotProps={{
+                          input: {
+                            "aria-label": `Select calibration job ${j.id} for run ${f.run}`,
+                          },
+                        }}
+                      />
+                    )}
                   </TableCell>
                   {i === 0 && <FoilRunCell foil={f} rows={jobs.length} />}
                   <TableCell>
