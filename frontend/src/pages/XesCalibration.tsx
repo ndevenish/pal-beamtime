@@ -436,13 +436,23 @@ function applyEnd(page: Page, jobId: number): number | null {
 /**
  * The foil runs the calibration table's stale entries were made from (in the
  * table's order, deduped), with the first one's options: the "Recalibrate
- * stale" button runs one on each, with one dialog's options.
+ * stale" button runs one on each, with one dialog's options. Only a run's
+ * latest calibration counts: a newer one made with the current xes means the
+ * run needs no new one, whatever its older table entries say.
  */
 function staleTargets(p: Page): {
   runs: number[];
   initial?: { find_rois?: boolean; element?: string };
 } {
   const byId = new Map(p.jobs.map((j) => [j.id, j]));
+  // Each run's newest non-dropped calibration (jobs are newest first):
+  // whether it was made with the current xes (an undone one doesn't prove it)
+  const upToDate = new Map<number, boolean>();
+  for (const j of p.jobs) {
+    const run = runOf(j);
+    if (upToDate.has(run) || j.dropped_at != null) continue;
+    upToDate.set(run, p.made_with[j.id] === p.xes_version);
+  }
   const runs: number[] = [];
   let initial: { find_rois?: boolean; element?: string } | undefined;
   for (const t of p.table) {
@@ -450,6 +460,7 @@ function staleTargets(p: Page): {
     const job = byId.get(t.job_id);
     if (job == null) continue;
     const run = runOf(job);
+    if (upToDate.get(run)) continue;
     if (!runs.includes(run)) runs.push(run);
     initial ??= options(job);
   }
