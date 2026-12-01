@@ -221,11 +221,28 @@ export function PageTitle({
   );
 }
 
-export function SectionTitle({ children }: { children: ReactNode }) {
+export function SectionTitle({
+  children,
+  right,
+}: {
+  children: ReactNode;
+  /** A button, say, on the right, on the same line */
+  right?: ReactNode;
+}) {
+  if (right == null)
+    return (
+      <Typography variant="h2" sx={{ mt: 3, mb: 1 }}>
+        {children}
+      </Typography>
+    );
   return (
-    <Typography variant="h2" sx={{ mt: 3, mb: 1 }}>
-      {children}
-    </Typography>
+    <Box sx={{ mt: 3, mb: 1, display: "flex", alignItems: "center", gap: 1 }}>
+      <Typography variant="h2" sx={{ m: 0 }}>
+        {children}
+      </Typography>
+      <Box sx={{ flexGrow: 1 }} />
+      {right}
+    </Box>
   );
 }
 
