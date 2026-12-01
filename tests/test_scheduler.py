@@ -91,6 +91,22 @@ def test_reduce_waits_for_every_member(factory, db, clock):
     assert "from 2 runs" in notice["text"] and notice["link"] == "/datasets/cld_a"
 
 
+def test_automatic_reduce_waits_for_other_integrations(factory, db, clock):
+    _, scheduler, backend = setup(factory, db, clock, [1, 2])
+    db.annotate([1], {"sample": "cld", "tags": ["A"]})
+    db.annotate([2], {"sample": "cld"})
+    db.confirm([1], "test")
+    scheduler.tick()  # Submit run 1.
+    db.confirm([2], "test")
+    scheduler.tick()  # Finish run 1 and submit run 2.
+    assert db.jobs(stage="reduce") == []
+
+    # The user can request the ready dataset while run 2 is still active.
+    assert "queued" in scheduler.reduce_now("cld_a", "test")["dataset:cld_a"]
+    scheduler.submit_queued()
+    assert backend.submitted[-1]["stage"] == "reduce"
+
+
 def test_reduce_now_on_an_incomplete_dataset(factory, db, clock):
     backend = FakeBackend(fail_targets={"run:2"})
     config, scheduler, backend = setup(factory, db, clock, [1, 2], backend=backend)

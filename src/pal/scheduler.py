@@ -10,7 +10,8 @@ Automatic rules (anything else needs a person):
     or those its datasets are pinned to). A run that has had a job and is
     now needed with another approach waits for a person. xes likewise.
   - reduce: a dataset whose member runs are all complete, unless the reduce
-    approach changed since its last job.
+    approach changed since its last job. Automatic reduces wait until the
+    integration queue is idle across all datasets.
   - downstream: a current reduce product, unless the downstream approach
     changed since its last job.
   - xes (if xes.enabled): a run, not marked (or marked with one of
@@ -301,12 +302,13 @@ class Scheduler:
                 create_job(self.config, self.db, plan, requested_by="auto")
                 created += 1
 
-        for name in self.config.datasets:
-            try:
-                plan = plan_reduce(self.config, self.db, name)
-            except Unresolvable:
-                continue
-            created += self._auto_create_plan(plan)
+        if not self._integrations_pending():
+            for name in self.config.datasets:
+                try:
+                    plan = plan_reduce(self.config, self.db, name)
+                except Unresolvable:
+                    continue
+                created += self._auto_create_plan(plan)
 
         for dataset, label in current_products(self.config, self.db):
             try:
@@ -315,6 +317,9 @@ class Scheduler:
                 continue
             created += self._auto_create_plan(plan)
         return created + self._auto_create_xes()
+
+    def _integrations_pending(self) -> bool:
+        return bool(self.db.jobs(stage="integrate", states=ACTIVE_STATES, limit=1))
 
     def _auto_create_xes(self) -> int:
         if not self.config.xes.enabled:
@@ -437,7 +442,14 @@ class Scheduler:
         queued = self._queue_order(self.db.jobs(states=("queued",)))
         group_room = self._characterise_group_room(queued)
         char_room = self._characterise_room()
+        integrations_pending = self._integrations_pending()
         for job in queued:
+            if (
+                integrations_pending
+                and job["stage"] == "reduce"
+                and job["requested_by"] == "auto"
+            ):
+                continue
             if slots <= 0 and front_slots <= 0:
                 break
             backend = self.queued_backend(job)
@@ -872,6 +884,15 @@ class Scheduler:
             plan = plan_for_target(self.config, self.db, stage, target, partial=True)
         except Unresolvable as e:
             return {target: f"not queued: {e}"}
+        if stage == "reduce":
+            existing = self.db.job_for_hash(plan.stage, plan.target, plan.input_hash)
+            if (
+                existing
+                and existing["state"] == "queued"
+                and existing["requested_by"] == "auto"
+            ):
+                self.db.update_job(existing["id"], requested_by=who)
+                return {target: f"queued (job {existing['id']})"}
         if stage == "xes_reduce":
             # One XES reduce at a time: the new one replaces those over fewer runs
             blocker, replaced = xes_reduce_now(self.db, plan)
