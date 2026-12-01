@@ -51,7 +51,10 @@ def test_script(factory, db, clock):
     plan = plan_xes_calibrate(config, db, 1, {"find_rois": False})
     script = render_script(config, plan)
     assert "find-rois" not in script and "cp previous.toml xes.toml" in script
-    assert plan.inputs == {"calibrate": {"find_rois": False, "element": "Fe"}}
+    assert plan.inputs == {
+        "calibrate": {"find_rois": False, "element": "Fe"},
+        "xes_version": None,
+    }
 
 
 def test_needs_a_start(factory, db, clock):

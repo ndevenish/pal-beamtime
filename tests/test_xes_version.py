@@ -4,12 +4,15 @@ import os
 import time
 
 from conftest import FakeBackend
+from fastapi.testclient import TestClient
 from test_xes import run_until_idle, xes_config
 
 from pal.binaries import program_version, version_number
 from pal.pipeline import target_state
 from pal.scheduler import Scheduler
 from pal.watcher import Watcher
+from pal.web.api import calibration_copy
+from pal.web.app import create_app
 
 
 def fake_xes(path, version):
@@ -78,3 +81,60 @@ def test_queued_job_goes_with_new_inputs(factory, db, clock, tmp_path):
     assert job["state"] == "submitted", job["message"]
     assert job["inputs"]["xes_version"] == "xes 0.2.0"
     assert target_state(config, db, "xes", "run:1").status == "running"
+
+
+def test_calibration_made_with_an_older_xes(factory, clock, tmp_path):
+    """A calibration never goes stale, but one made with an older xes is
+    flagged, and the newer xes may make it again."""
+    xes = tmp_path / "xes"
+    fake_xes(xes, "0.1.1 (c109080 2026-11-28)")
+    xes_config(factory)
+    factory.write(xes={**factory.data["xes"], "program": str(xes)})
+    factory.add_run(1, jungfrau=True)
+    app = create_app(factory.path, backend=FakeBackend(), background=False)
+    engine = app.state.engine
+    engine.watcher.clock = clock
+    engine.watcher.scan()
+    clock.advance(200)
+    engine.watcher.scan()
+    with TestClient(app) as client:
+        job_id = client.post("/api/xes/calibrate", json={"run": 1}).json()["job_id"]
+        for _ in range(3):
+            engine.scheduler.tick()
+        assert engine.db.job(job_id)["state"] == "done"
+        # Applied: the copy pal makes when one is applied
+        copy = calibration_copy(engine.config, engine.db.job(job_id))
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_text("merge_step_ev = 0.25\n")
+        # From run 2, so run 1 still starts from the same previous calibration
+        calibration = {"1": str(factory.root / "xes156.toml"), "2-": str(copy)}
+        factory.write(xes={**factory.data["xes"], "calibration": calibration})
+        engine.maybe_reload(force=True)
+
+        def check(older, now):
+            assert client.get("/api/status").json()["xes_calibrations_older"] == older
+            page = client.get("/api/xes/calibrations").json()
+            assert page["xes_version"] == now
+            assert page["made_with"] == {str(job_id): "0.1.1"}
+            _, row = page["table"]
+            assert (row["xes_version"], row["older_xes"]) == ("0.1.1", bool(older))
+            detail = client.get(f"/api/xes/calibrations/{job_id}").json()
+            assert (detail["xes_version"], detail["older_xes"]) == (
+                "0.1.1",
+                bool(older),
+            )
+
+        check(0, "0.1.1")
+        again = client.post("/api/xes/calibrate", json={"run": 1}).json()
+        assert again["outcome"] == f"already done (job {job_id})"
+        # A rebuild with the same number is the same xes
+        fake_xes(xes, "0.1.1 (d000000 2026-12-01)")
+        check(0, "0.1.1")
+
+        fake_xes(xes, "0.1.3 (a038831 2026-12-01)")
+        check(1, "0.1.3")
+        # Never stale, so never on the Stale page...
+        assert not client.get("/api/stale").json()["stages"].get("xes_calibrate")
+        # ...but the newer xes can make it again
+        again = client.post("/api/xes/calibrate", json={"run": 1}).json()
+        assert again["job_id"] != job_id and again["outcome"].startswith("queued")

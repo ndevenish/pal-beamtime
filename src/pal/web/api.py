@@ -40,6 +40,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .. import auto_annotate, notifications
 from ..approaches import BUILTIN_APPROACHES
+from ..binaries import version_number
 from ..config import FROZEN, HIDDEN, RUN_STAGES, STAGES, DatasetRule
 from ..config_edit import (
     DATASET_RULE_FIELDS,
@@ -107,7 +108,9 @@ from ..pipeline import (
     integration_demands,
     job_stage_target,
     jungfrau_files,
+    made_with_xes,
     memoized,
+    older_xes,
     parse_target,
     path_name,
     plan_characterise,
@@ -125,6 +128,7 @@ from ..pipeline import (
     suggest_sample,
     target_state,
     xes_dataset_status,
+    xes_version,
 )
 from ..ranges import RangeMap, compress_runs, expand, parse_run_list
 from ..rename import check_rename, rename_dataset
@@ -420,6 +424,10 @@ class Status(Model):
     loop_error: str | None
     now: float
     xes: bool = Field(description="XES (the Jungfrau) is enabled")
+    xes_calibrations_older: int = Field(
+        description="run ranges whose calibration was made with another xes "
+        "version than the configured one"
+    )
 
 
 class Version(Model):
@@ -618,6 +626,12 @@ class XesCalibrationRange(Model):
     path: str
     exists: bool
     job_id: int | None = Field(description="the calibration job it was made by, if one")
+    xes_version: str | None = Field(
+        description="the xes version number its job was made with (None without a job)"
+    )
+    older_xes: bool = Field(
+        description="made with another xes version than the current"
+    )
 
 
 class XesCalibrationJob(Model):
@@ -636,6 +650,12 @@ class XesCalibrationJob(Model):
         description="crystals the previous calibration calibrated that this one doesn't"
     )
     applied: list[str] = Field(description="the run ranges that now use it")
+    xes_version: str | None = Field(
+        description="the xes version number it was made with, once done"
+    )
+    older_xes: bool = Field(
+        description="made with another xes version than the current"
+    )
     error: str | None = None
 
 
@@ -645,6 +665,10 @@ class XesCalibrations(Model):
     jobs: list[Job]
     table: list[XesCalibrationRange]
     last_run: int | None
+    xes_version: str | None = Field(description="the configured xes's version number")
+    made_with: dict[int, str] = Field(
+        description="each done calibration job's xes version number, by job id"
+    )
 
 
 class CalibrateBody(Model):
@@ -1734,6 +1758,25 @@ def _calibration_job_id(path: Path | str) -> int | None:
     return int(m["job"]) if m else None
 
 
+def _calibration_table(cfg: Any, db: Database) -> list[XesCalibrationRange]:
+    """The xes.calibration table, with the xes version each was made with."""
+    out = []
+    for rng, path in RangeMap(cfg.xes.calibration).items():
+        job_id = _calibration_job_id(path)
+        job = db.job(job_id) if job_id is not None else None
+        out.append(
+            XesCalibrationRange(
+                range=str(rng),
+                path=str(path),
+                exists=Path(path).is_file(),
+                job_id=job_id,
+                xes_version=made_with_xes(job) if job else None,
+                older_xes=older_xes(cfg, job) if job else False,
+            )
+        )
+    return out
+
+
 def _calibration_job(cfg: Any, db: Database, job: dict) -> XesCalibrationJob:
     workdir = Path(job["workdir"])
     inputs = job.get("inputs") or {}
@@ -1796,6 +1839,8 @@ def _calibration_job(cfg: Any, db: Database, job: dict) -> XesCalibrationJob:
         offset_rows=offset,
         lost=lost,
         applied=applied,
+        xes_version=made_with_xes(job),
+        older_xes=older_xes(cfg, job),
         error=error,
     )
 
@@ -1922,6 +1967,11 @@ def build_router(engine: Engine) -> APIRouter:
             last_scan=engine.last_scan,
             last_tick=engine.last_tick,
             xes=engine.config.xes.enabled,
+            xes_calibrations_older=(
+                sum(t.older_xes for t in _calibration_table(engine.config, engine.db))
+                if engine.config.xes.enabled
+                else 0
+            ),
             config_error=engine.config_error,
             loop_error=engine.loop_error,
             now=time.time(),
@@ -2995,20 +3045,17 @@ def build_router(engine: Engine) -> APIRouter:
         """Every calibration job, newest first, and the calibration table."""
         cfg = engine.config
         seen = [r["run"] for r in engine.db.runs()]
+        jobs = engine.db.jobs(stage="xes_calibrate")
         return XesCalibrations(
             enabled=cfg.xes.enabled,
             base_hash=engine.editor.read()[1],
-            jobs=[Job.model_validate(j) for j in engine.db.jobs(stage="xes_calibrate")],
-            table=[
-                XesCalibrationRange(
-                    range=str(rng),
-                    path=str(path),
-                    exists=Path(path).is_file(),
-                    job_id=_calibration_job_id(path),
-                )
-                for rng, path in RangeMap(cfg.xes.calibration).items()
-            ],
+            jobs=[Job.model_validate(j) for j in jobs],
+            table=_calibration_table(cfg, engine.db),
             last_run=max(seen) if seen else None,
+            xes_version=version_number(xes_version(cfg)),
+            made_with={
+                j["id"]: made for j in jobs if (made := made_with_xes(j)) is not None
+            },
         )
 
     @api.get("/xes/calibrations/{job_id}")

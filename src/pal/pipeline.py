@@ -1291,6 +1291,23 @@ def recorded_xes_version(job: dict) -> str | None:
         return None
 
 
+def made_with_xes(job: dict) -> str | None:
+    """The xes version number a done job was made with (XES_UNTRACKED_VERSION
+    when it didn't record one); None for a job that hasn't finished."""
+    if job["state"] != "done":
+        return None
+    return version_number(recorded_xes_version(job)) or XES_UNTRACKED_VERSION
+
+
+def older_xes(config: Config, job: dict) -> bool:
+    """Whether a done job was made with another xes version number than the
+    configured xes's. For a calibration this is only a flag for a person:
+    calibrations are made on request and applied by hand, so never go stale."""
+    made = made_with_xes(job)
+    now = version_number(xes_version(config))
+    return made is not None and now is not None and made != now
+
+
 @dataclass
 class XesDatasetStatus:
     name: str
@@ -1538,6 +1555,8 @@ def plan_xes_calibrate(
         "previous": file_identity(previous),
         "find_rois": opts["find_rois"],
         **({"element": opts["element"]} if opts["find_rois"] else {}),
+        # So a newer xes can calibrate the same run again
+        **_version_input(version := xes_version(config)),
     }
     return Plan(
         "xes_calibrate",
@@ -1546,7 +1565,7 @@ def plan_xes_calibrate(
         approach_def,
         context,
         hash_inputs,
-        inputs={"calibrate": opts},
+        inputs={"calibrate": opts, "xes_version": version},
     )
 
 
@@ -1650,7 +1669,7 @@ def target_state(config: Config, db: Database, stage: str, target: str) -> Targe
             _crystal_reason(group, list(cell), _job_sample(latest_job))
             or "inputs changed"
         )
-    elif stage in ("xes", "xes_reduce") and (
+    elif stage in ("xes", "xes_reduce", "xes_calibrate") and (
         before := version_number(recorded_xes_version(latest_job))
         or XES_UNTRACKED_VERSION
     ) != (now := version_number(plan.inputs.get("xes_version")) or before):
