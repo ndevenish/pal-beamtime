@@ -121,7 +121,7 @@ export default function Layout() {
             component="img"
             src={logo}
             alt="pal"
-            sx={{ height: 32, width: 32, flexShrink: 0, borderRadius: 0.5 }}
+            sx={{ height: 48, width: 48, my: "-6px", flexShrink: 0, borderRadius: 0.5 }}
           />
           <Typography sx={{ fontWeight: 600 }}>{s?.visit ?? "…"}</Typography>
           <Box component="nav" sx={{ display: "flex", gap: 0.5, flexShrink: 0 }}>
