@@ -42,7 +42,7 @@ import { DatasetRunsButton } from "../components/DatasetRunsButton";
 import { DIMPLE_PREVIEW_SIZE as PREVIEW, DimplePreview } from "../components/DimplePreview";
 import { useQueue } from "../components/useQueue";
 import { XesSpectraCompact } from "../components/XesSpectra";
-import { saveFavorites, storedFavorites } from "../datasetFavorites";
+import { useDatasetFavorites } from "../datasetFavorites";
 import { fixed } from "../format";
 import { useWho } from "../who";
 import { datasetKind, datasetPath, dimpleProduct, lastActivity, useReduceNow } from "./datasetInfo";
@@ -420,7 +420,7 @@ function DatasetTile({
 }: {
   d: Dataset;
   favorite: boolean;
-  onToggleFavorite: () => void;
+  onToggleFavorite: (() => void) | undefined;
   onReduce: (stage: Stage) => void;
   sampleLabel: SampleLabel;
   showPreviews?: boolean;
@@ -479,6 +479,7 @@ function DatasetTile({
               size="small"
               aria-label={`Favorite ${d.name}`}
               aria-pressed={favorite}
+              aria-disabled={!onToggleFavorite}
               onClick={onToggleFavorite}
               sx={{ ...above, flexShrink: 0, ...(favorite && { color: "warning.main" }) }}
             >
@@ -576,16 +577,13 @@ export default function Datasets() {
     setParams(next, { replace: true });
   };
   const who = useWho().who.trim();
-  const [profile, setProfile] = useState(() => ({ who, favorites: storedFavorites(who) }));
-  if (profile.who !== who) setProfile({ who, favorites: storedFavorites(who) });
-  const { favorites } = profile;
-  const toggleFavorite = (name: string) => {
-    const next = new Set(favorites);
-    if (next.has(name)) next.delete(name);
-    else next.add(name);
-    setProfile({ who, favorites: next });
-    saveFavorites(who, next);
-  };
+  const {
+    favorites,
+    canToggle,
+    error: favoritesError,
+    toggle: toggleFavorite,
+  } = useDatasetFavorites(who);
+  const favoriteAction = (name: string) => (canToggle ? () => toggleFavorite(name) : undefined);
   const changeSort = (value: Sort | null) => {
     if (!value) return;
     setViewParam("sort", value);
@@ -640,6 +638,7 @@ export default function Datasets() {
         </Box>
       </Box>
       <ErrorAlert error={reduce.error} />
+      <ErrorAlert error={favoritesError} title="Could not sync dataset favorites." />
       <Loaded query={datasets}>
         {(list) => {
           // Newest first: the config lists datasets in the order they were added
@@ -678,7 +677,7 @@ export default function Datasets() {
                         key={d.name}
                         d={d}
                         favorite
-                        onToggleFavorite={() => toggleFavorite(d.name)}
+                        onToggleFavorite={favoriteAction(d.name)}
                         sampleLabel={sampleLabel}
                         onReduce={(stage) => reduce.mutate({ name: d.name, stage })}
                         showPreviews={false}
@@ -693,7 +692,7 @@ export default function Datasets() {
                     key={d.name}
                     d={d}
                     favorite={favorites.has(d.name)}
-                    onToggleFavorite={() => toggleFavorite(d.name)}
+                    onToggleFavorite={favoriteAction(d.name)}
                     sampleLabel={sampleLabel}
                     onReduce={(stage) => reduce.mutate({ name: d.name, stage })}
                   />

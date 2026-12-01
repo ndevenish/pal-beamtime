@@ -1572,6 +1572,53 @@ def test_dataset_primary_target(app_client):
     assert response.status_code == 400
 
 
+def test_dataset_favorites_sync_by_name(app_client):
+    client, engine = app_client
+    endpoint = "/api/datasets/favorites"
+    config_hash = _base(engine)
+
+    def read(who):
+        response = client.get(endpoint, params={"who": who})
+        assert response.status_code == 200, response.text
+        return response.json()["names"]
+
+    def update(who, **body):
+        response = client.put(endpoint, json={"who": who, **body})
+        assert response.status_code == 200, response.text
+        return response.json()["names"]
+
+    assert read("Alice") == []
+    assert update(" Alice ", imported=["cld_a", "removed"]) == ["cld_a"]
+    assert read("Alice") == ["cld_a"]
+    assert read("Bob") == []
+    assert read("alice") == []
+    version = engine.db.version()
+    assert update("Alice", imported=["cld_a"]) == ["cld_a"]
+    assert engine.db.version() == version
+    assert update("Alice", changes={"cld_a": False}) == []
+    assert update("Alice", imported=["cld_a"]) == []
+    assert update("Alice", changes={"cld_a": True}) == ["cld_a"]
+    assert _base(engine) == config_hash
+    assert client.get(endpoint, params={"who": " "}).status_code == 400
+
+    preview = client.post(
+        "/api/config/datasets/preview",
+        json={
+            "base_hash": config_hash,
+            "original": "cld_a",
+            "name": "renamed",
+            "sample": "cld",
+            "tags": "A",
+        },
+    )
+    assert preview.status_code == 200, preview.text
+    response = client.post(
+        "/api/config/commit", json={**preview.json(), "who": "Alice"}
+    )
+    assert response.status_code == 200, response.text
+    assert read("Alice") == ["renamed"]
+
+
 def test_dataset_note(app_client):
     client, engine = app_client
     r = client.post(

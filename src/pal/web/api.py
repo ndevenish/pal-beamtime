@@ -730,6 +730,16 @@ class NoteBody(Model):
     note: str = Field(description="empty removes it")
 
 
+class DatasetFavorites(Model):
+    names: list[str]
+
+
+class DatasetFavoritesUpdate(Model):
+    who: str
+    changes: dict[str, bool] = Field(default_factory=dict)
+    imported: list[str] = Field(default_factory=list)
+
+
 class ApproachNoteBody(NoteBody):
     stage: str
     name: str
@@ -2646,6 +2656,28 @@ def build_router(engine: Engine) -> APIRouter:
                 )
             )
         return out
+
+    def favorite_user(name: str) -> str:
+        if not (name := name.strip()):
+            raise _invalid("Enter a name to sync dataset favorites.")
+        return name
+
+    @api.get("/datasets/favorites")
+    def dataset_favorites(who: str) -> DatasetFavorites:
+        return DatasetFavorites(names=engine.db.dataset_favorites(favorite_user(who)))
+
+    @api.put("/datasets/favorites")
+    def update_dataset_favorites(body: DatasetFavoritesUpdate) -> DatasetFavorites:
+        name = favorite_user(body.who)
+        with engine.lock:
+            datasets = engine.config.datasets
+            changes = {
+                key: value for key, value in body.changes.items() if key in datasets
+            }
+            imported = [key for key in body.imported if key in datasets]
+            return DatasetFavorites(
+                names=engine.db.update_dataset_favorites(name, changes, imported)
+            )
 
     @api.get("/datasets/{name}/runs")
     def dataset_runs(name: str, xes: bool = False) -> list[RunGroupOut]:

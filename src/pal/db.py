@@ -109,6 +109,12 @@ CREATE TABLE IF NOT EXISTS published (
     key TEXT PRIMARY KEY,
     at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS dataset_favorites (
+    who TEXT NOT NULL,
+    dataset TEXT NOT NULL,
+    favorite INTEGER NOT NULL,
+    PRIMARY KEY (who, dataset)
+);
 CREATE TABLE IF NOT EXISTS config_edits (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     at REAL NOT NULL,
@@ -929,6 +935,37 @@ class Database:
         self.bump(conn)
         return len(ids)
 
+    def dataset_favorites(self, who: str) -> list[str]:
+        with self.connect() as conn:
+            return [
+                row[0]
+                for row in conn.execute(
+                    "SELECT dataset FROM dataset_favorites WHERE who=? AND favorite=1 "
+                    "ORDER BY dataset",
+                    (who,),
+                )
+            ]
+
+    def update_dataset_favorites(
+        self, who: str, changes: dict[str, bool], imported: list[str]
+    ) -> list[str]:
+        with self.connect() as conn:
+            # A browser's old favorites fill in missing entries. An explicit
+            # unfavorite stays recorded so another browser can't undo it.
+            added = conn.executemany(
+                "INSERT OR IGNORE INTO dataset_favorites VALUES (?, ?, 1)",
+                ((who, name) for name in imported),
+            ).rowcount
+            changed = conn.executemany(
+                "INSERT INTO dataset_favorites VALUES (?, ?, ?) "
+                "ON CONFLICT(who, dataset) DO UPDATE SET favorite=excluded.favorite "
+                "WHERE favorite IS NOT excluded.favorite",
+                ((who, name, favorite) for name, favorite in changes.items()),
+            ).rowcount
+            if added or changed:
+                self.bump(conn)
+            return self.dataset_favorites(who)
+
     # Renaming a dataset (rename.py)
 
     def relabel_dataset(self, old: str, new: str) -> int:
@@ -954,7 +991,17 @@ class Database:
             products = conn.execute(
                 "UPDATE products SET dataset=? WHERE dataset=?", (new, old)
             ).rowcount
-            if moved or products:
+            conn.execute(
+                "INSERT INTO dataset_favorites (who, dataset, favorite) "
+                "SELECT who, ?, favorite FROM dataset_favorites WHERE dataset=? "
+                "ON CONFLICT(who, dataset) DO UPDATE "
+                "SET favorite=max(favorite, excluded.favorite)",
+                (new, old),
+            )
+            favorites = conn.execute(
+                "DELETE FROM dataset_favorites WHERE dataset=?", (old,)
+            ).rowcount
+            if moved or products or favorites:
                 self.bump(conn)
             return moved
 
