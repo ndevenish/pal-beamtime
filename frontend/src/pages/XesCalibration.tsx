@@ -552,7 +552,7 @@ function DropButton({ detail, baseHash }: { detail: Detail; baseHash: string }) 
 
 function FoilRunCell({ foil, rows = 1 }: { foil: Foil; rows?: number }) {
   return (
-    <TableCell rowSpan={rows} className="foil-run">
+    <TableCell rowSpan={rows}>
       <Link to={`/runs/${foil.run}`}>{foil.run}</Link>
       {foil.excluded && <Muted> · marked {foil.excluded}</Muted>}
       {!foil.foil && (
