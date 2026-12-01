@@ -20,6 +20,7 @@ import re
 import shutil
 import tempfile
 import time
+from bisect import bisect_right
 from collections.abc import Callable, Iterable
 from dataclasses import asdict
 from html import escape as html_escape
@@ -41,7 +42,7 @@ from starlette.concurrency import run_in_threadpool
 from .. import auto_annotate, notifications
 from ..approaches import BUILTIN_APPROACHES
 from ..binaries import version_number
-from ..config import FROZEN, HIDDEN, RUN_STAGES, STAGES, DatasetRule
+from ..config import FROZEN, HIDDEN, RUN_STAGES, STAGES, Config, DatasetRule
 from ..config_edit import (
     DATASET_RULE_FIELDS,
     ConflictError,
@@ -132,7 +133,7 @@ from ..pipeline import (
     xes_processed,
     xes_version,
 )
-from ..ranges import RangeMap, compress_runs, expand, parse_run_list
+from ..ranges import RangeMap, RunRange, compress_runs, expand, parse_run_list
 from ..rename import check_rename, rename_dataset
 from ..scheduler import QueueAction, Scheduler, active_xes_reduce, xes_reduce_now
 from ..xes import (
@@ -738,6 +739,11 @@ class ApplyCalibrationBody(Model):
     base_hash: str
     start: int
     end: int | None = None
+
+
+class ReplaceCalibrationsBody(Model):
+    base_hash: str
+    job_ids: list[int] = Field(min_length=1)
 
 
 class ApplyGeometryBody(ApplyCalibrationBody):
@@ -1818,7 +1824,7 @@ def _foil_runs(cfg: Any, db: Database, jobs: list[dict]) -> list[XesFoilRun]:
         foil = is_foil(row.get("tags"))
         if not foil and row["run"] not in by_run:
             continue
-        after = [s for s in starts if s > row["run"]]
+        next_start = bisect_right(starts, row["run"])
         out.append(
             XesFoilRun(
                 run=row["run"],
@@ -1829,7 +1835,7 @@ def _foil_runs(cfg: Any, db: Database, jobs: list[dict]) -> list[XesFoilRun]:
                     None if xes_processed(cfg, row) else (row.get("mark") or "bad")
                 ),
                 jobs=by_run.get(row["run"], []),
-                apply_end=after[0] - 1 if after else None,
+                apply_end=starts[next_start] - 1 if next_start < len(starts) else None,
             )
         )
     return out
@@ -3879,33 +3885,80 @@ def _config_routes(
         assert dropped is not None
         return dropped
 
-    @api.post("/xes/calibrations/{job_id}/apply/preview")
-    def xes_calibration_apply_preview(
-        job_id: int, body: ApplyCalibrationBody
-    ) -> Preview:
-        """Use a finished calibration for runs start..end (end left out: from
-        start on), cutting the ranges it overlaps. Its xes.toml is copied to
-        proc/calibration/ first (calibration_copy), since a workdir can be
-        moved aside; a copy left by a preview that isn't saved is harmless."""
+    def calibration_files(cfg: Config, job_id: int) -> tuple[int, Path, Path]:
         job = engine.db.job(job_id)
         if job is None or job["stage"] != "xes_calibrate":
             raise HTTPException(404, f"No calibration job {job_id}")
         if job["state"] != "done":
             raise _invalid(f"Job {job_id} is {job['state']}, not done")
-        if body.end is not None and body.end < body.start:
-            raise _invalid("Runs: end before start")
-        run_row = engine.db.run(int(job["target"].partition(":")[2]))
-        if run_row and not xes_processed(engine.config, run_row):
-            raise _invalid(
-                f"Run {run_row['run']} is marked {run_row.get('mark') or 'bad'}"
-            )
+        if job.get("dropped_at") is not None:
+            raise _invalid(f"Job {job_id} has been dropped")
+        run = int(job["target"].partition(":")[2])
+        run_row = engine.db.run(run)
+        if run_row and not xes_processed(cfg, run_row):
+            raise _invalid(f"Run {run} is marked {run_row.get('mark') or 'bad'}")
         source = Path(job["workdir"]) / CALIBRATION_FILE
         if not source.is_file():
             raise _invalid(f"Job {job_id} has no {CALIBRATION_FILE}")
-        copy = calibration_copy(engine.config, job)
+        return run, source, calibration_copy(cfg, job)
+
+    def copy_calibration(source: Path, copy: Path) -> None:
+        # A workdir can be moved aside. The config refers to the stable copy.
         if not copy.is_file() or copy.read_bytes() != source.read_bytes():
             copy.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, copy)
+
+    @api.post("/xes/calibrations/replace/preview")
+    def xes_calibrations_replace_preview(body: ReplaceCalibrationsBody) -> Preview:
+        """Start each selection at its foil run, up to the next existing or
+        selected start. Preview all replacements as a single config edit."""
+        with engine.lock:
+            text, current_hash = engine.editor.read()
+            if body.base_hash != current_hash:
+                raise HTTPException(
+                    409,
+                    [
+                        "The config file changed since this page was loaded. "
+                        "Reload the page and make the change again."
+                    ],
+                )
+            try:
+                cfg = engine.editor.validate(text)
+            except EditError as e:
+                raise _invalid(e.problems) from e
+            selected: dict[int, tuple[Path, Path]] = {}
+            for job_id in body.job_ids:
+                run, source, copy = calibration_files(cfg, job_id)
+                if run in selected:
+                    raise _invalid(f"Select only one calibration for run {run}")
+                selected[run] = (source, copy)
+
+            table = range_table(cfg, "xes_calibration")
+            starts = sorted({RunRange.parse(k).start for k in table} | selected.keys())
+            rows = [(k, str(v)) for k, v in table.items()]
+            for run, (source, copy) in sorted(selected.items()):
+                next_start = bisect_right(starts, run)
+                end = starts[next_start] - 1 if next_start < len(starts) else None
+                rows = split_ranges(rows, run, end, str(copy))
+                copy_calibration(source, copy)
+
+            count = len(selected)
+            return preview(
+                set_range_table("xes_calibration", rows),
+                f"Replace {count} XES calibration{'s' if count != 1 else ''}",
+                body.base_hash,
+            )
+
+    @api.post("/xes/calibrations/{job_id}/apply/preview")
+    def xes_calibration_apply_preview(
+        job_id: int, body: ApplyCalibrationBody
+    ) -> Preview:
+        """Use a finished calibration for runs start..end (end left out: from
+        start on), cutting the ranges it overlaps."""
+        run, source, copy = calibration_files(engine.config, job_id)
+        if body.end is not None and body.end < body.start:
+            raise _invalid("Runs: end before start")
+        copy_calibration(source, copy)
         current = [
             (k, str(v))
             for k, v in range_table(engine.config, "xes_calibration").items()
@@ -3922,7 +3975,6 @@ def _config_routes(
             if body.end is not None
             else f"{body.start} onwards"
         )
-        run = job["target"].partition(":")[2]
         return preview(
             edit,
             f"Use the XES calibration from run {run} (job {job_id}) for runs {span}",

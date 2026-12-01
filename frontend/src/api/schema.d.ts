@@ -1350,6 +1350,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/xes/calibrations/replace/preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Xes Calibrations Replace Preview
+     * @description Start each selection at its foil run, up to the next existing or
+     *     selected start. Preview all replacements as a single config edit.
+     */
+    post: operations["xes_calibrations_replace_preview_api_xes_calibrations_replace_preview_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/xes/calibrations/{job_id}": {
     parameters: {
       query?: never;
@@ -1383,9 +1404,7 @@ export interface paths {
     /**
      * Xes Calibration Apply Preview
      * @description Use a finished calibration for runs start..end (end left out: from
-     *     start on), cutting the ranges it overlaps. Its xes.toml is copied to
-     *     proc/calibration/ first (calibration_copy), since a workdir can be
-     *     moved aside; a copy left by a preview that isn't saved is harmless.
+     *     start on), cutting the ranges it overlaps.
      */
     post: operations["xes_calibration_apply_preview_api_xes_calibrations__job_id__apply_preview_post"];
     delete?: never;
@@ -2881,6 +2900,13 @@ export interface components {
       label: string;
       /** Wavelength A */
       wavelength_a: number;
+    };
+    /** ReplaceCalibrationsBody */
+    ReplaceCalibrationsBody: {
+      /** Base Hash */
+      base_hash: string;
+      /** Job Ids */
+      job_ids: number[];
     };
     /** RetireApproachBody */
     RetireApproachBody: {
@@ -6046,6 +6072,39 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["XesCalibrations"];
+        };
+      };
+    };
+  };
+  xes_calibrations_replace_preview_api_xes_calibrations_replace_preview_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ReplaceCalibrationsBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Preview"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };

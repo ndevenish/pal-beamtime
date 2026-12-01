@@ -1,6 +1,7 @@
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Checkbox from "@mui/material/Checkbox";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import Paper from "@mui/material/Paper";
 import Table from "@mui/material/Table";
@@ -609,6 +610,8 @@ function FoilRuns({ page: p, selected }: { page: Page; selected: number | undefi
   const [, setParams] = useSearchParams();
   const [showOld, setShowOld] = useState(false);
   const [showDropped, setShowDropped] = useState(false);
+  const [replacements, setReplacements] = useState<Record<number, number>>({});
+  const edit = useConfigEdit(() => setReplacements({}));
   const dropped = p.jobs.filter((j) => j.dropped_at != null);
   const byId = new Map(p.jobs.map((j) => [j.id, j]));
   const older = (j: Job) => {
@@ -616,6 +619,12 @@ function FoilRuns({ page: p, selected }: { page: Page; selected: number | undefi
     return Boolean(made && p.xes_version && made !== p.xes_version);
   };
   const all = (f: Foil) => f.jobs.flatMap((id) => byId.get(id) ?? []);
+  const canReplace = (f: Foil, j: Job) => !f.excluded && j.state === "done" && j.dropped_at == null;
+  const jobIds = p.foils.flatMap((f) =>
+    all(f)
+      .filter((j) => replacements[f.run] === j.id && canReplace(f, j))
+      .map((j) => j.id),
+  );
   const visible = (f: Foil) => {
     const jobs = all(f);
     // An older xes, with a newer one of the run's after it: hidden
@@ -697,6 +706,7 @@ function FoilRuns({ page: p, selected }: { page: Page; selected: number | undefi
       <Table size="small" sx={{ mb: 2 }}>
         <TableHead>
           <TableRow>
+            <TableCell padding="checkbox" />
             <TableCell>Run</TableCell>
             <TableCell>Job</TableCell>
             <TableCell>State</TableCell>
@@ -733,6 +743,7 @@ function FoilRuns({ page: p, selected }: { page: Page; selected: number | undefi
             if (!jobs.length) {
               return (
                 <TableRow key={f.run} sx={rowSx}>
+                  <TableCell padding="checkbox" />
                   <FoilRunCell foil={f} />
                   <TableCell colSpan={6}>
                     <Muted>Not calibrated</Muted>
@@ -755,6 +766,24 @@ function FoilRuns({ page: p, selected }: { page: Page; selected: number | undefi
                   onClick={() => setParams({ job: String(j.id) })}
                   sx={{ cursor: "pointer", verticalAlign: "top", ...rowSx }}
                 >
+                  <TableCell padding="checkbox" onClick={(e) => e.stopPropagation()}>
+                    <Checkbox
+                      size="small"
+                      checked={replacements[f.run] === j.id && canReplace(f, j)}
+                      disabled={!canReplace(f, j) || edit.checking}
+                      onChange={(_, checked) => {
+                        setReplacements((current) => {
+                          const next = { ...current };
+                          if (checked) next[f.run] = j.id;
+                          else delete next[f.run];
+                          return next;
+                        });
+                      }}
+                      slotProps={{
+                        input: { "aria-label": `Select calibration job ${j.id} for run ${f.run}` },
+                      }}
+                    />
+                  </TableCell>
                   {i === 0 && <FoilRunCell foil={f} rows={jobs.length} />}
                   <TableCell>
                     <JobIdLink jobId={j.id} onClick={(e) => e.stopPropagation()} />
@@ -800,6 +829,25 @@ function FoilRuns({ page: p, selected }: { page: Page; selected: number | undefi
           })}
         </TableBody>
       </Table>
+      <ErrorAlert error={edit.error} title="Could not preview calibration replacements." />
+      <Box sx={{ display: "flex", justifyContent: "flex-end", mb: 2 }}>
+        <Button
+          variant="contained"
+          disabled={jobIds.length === 0 || edit.checking}
+          onClick={() =>
+            edit.check(() =>
+              call(
+                client.POST("/api/xes/calibrations/replace/preview", {
+                  body: { base_hash: p.base_hash, job_ids: jobIds },
+                }),
+              ),
+            )
+          }
+        >
+          Replace {jobIds.length} {jobIds.length === 1 ? "calibration" : "calibrations"}
+        </Button>
+      </Box>
+      {edit.dialog}
       {droppedTable}
     </>
   );

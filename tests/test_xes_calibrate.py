@@ -191,6 +191,65 @@ def test_calibrate_and_apply(factory, clock):
         ]
 
 
+def test_replace_calibrations_previews_and_saves_one_range_edit(factory, clock):
+    first = factory.root / "xes156.toml"
+    later = factory.root / "xes300.toml"
+    xes_config(factory, {"1-9": str(first), "10-19": str(later), "25-": str(first)})
+    for run in (3, 5, 10, 27):
+        factory.add_run(run, jungfrau=True)
+    app = create_app(factory.path, backend=FakeBackend(), background=False)
+    engine = app.state.engine
+    engine.watcher.clock = clock
+    engine.watcher.scan()
+    clock.advance(200)
+    engine.watcher.scan()
+    with TestClient(app) as client:
+
+        def calibrate(run, **options):
+            response = client.post("/api/xes/calibrate", json={"run": run, **options})
+            assert response.status_code == 200, response.text
+            return response.json()["job_id"]
+
+        job3, job5, job10, job27 = (calibrate(run) for run in (3, 5, 10, 27))
+        alternate5 = calibrate(5, find_rois=True)
+        for _ in range(3):
+            engine.scheduler.tick()
+
+        page = client.get("/api/xes/calibrations").json()
+        endpoint = "/api/xes/calibrations/replace/preview"
+
+        def replace(*jobs, base_hash=page["base_hash"]):
+            return client.post(endpoint, json={"base_hash": base_hash, "job_ids": jobs})
+
+        assert replace(job3, base_hash="stale").status_code == 409
+        ambiguous = replace(job5, alternate5)
+        assert ambiguous.status_code == 400
+        assert "Select only one calibration for run 5" in ambiguous.text
+
+        response = replace(job27, job10, job5, job3)
+        assert response.status_code == 200, response.text
+        preview = response.json()
+        assert preview["message"] == "Replace 4 XES calibrations"
+        assert client.get("/api/xes/calibrations").json()["table"] == page["table"]
+        assert (
+            client.post(
+                "/api/config/commit", json={**preview, "who": "alice"}
+            ).status_code
+            == 200
+        )
+
+        table = client.get("/api/xes/calibrations").json()["table"]
+        assert [(row["range"], row["job_id"]) for row in table] == [
+            ("1-2", None),
+            ("3-4", job3),
+            ("5-9", job5),
+            ("10-24", job10),
+            ("25-26", None),
+            ("27-", job27),
+        ]
+        assert all(row["exists"] for row in table)
+
+
 def test_apply_needs_a_done_job(factory, clock):
     xes_config(factory)
     factory.add_run(1, jungfrau=True)
