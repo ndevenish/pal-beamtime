@@ -827,11 +827,12 @@ class Scheduler:
         return result
 
     def request_calibration(
-        self, run: int, options: dict, who: str | None
+        self, run: int, options: dict, who: str | None, force: bool = False
     ) -> tuple[int | None, str]:
         """Queue an XES calibration from a run (options: see
-        pipeline.calibrate_options). If one with the same inputs is done or
-        under way, that one is the answer. Returns (job id, outcome)."""
+        pipeline.calibrate_options). If one with the same inputs is under
+        way, or done (unless `force`), that one is the answer. Returns (job
+        id, outcome)."""
         target = run_target(run)
         try:
             plan = plan_for_target(
@@ -840,7 +841,10 @@ class Scheduler:
         except Unresolvable as e:
             return None, f"not queued: {e}"
         existing = self.db.job_for_hash(plan.stage, plan.target, plan.input_hash)
-        if existing and existing["state"] in (*ACTIVE_STATES, "done"):
+        if existing and (
+            existing["state"] in ACTIVE_STATES
+            or (existing["state"] == "done" and not force)
+        ):
             # The same calibration again: a dropped one comes back
             if self.db.set_dropped(existing["id"], who, False):
                 return existing["id"], f"brought back (job {existing['id']})"

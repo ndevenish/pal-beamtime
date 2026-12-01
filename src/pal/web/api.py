@@ -705,6 +705,9 @@ class CalibrateBody(Model):
     run: int
     find_rois: bool = False
     element: str = "Fe"
+    force: bool = Field(
+        default=False, description="make it again even if done with these inputs"
+    )
 
 
 class DropBody(Model):
@@ -3162,6 +3165,7 @@ def build_router(engine: Engine) -> APIRouter:
             body.run,
             {"find_rois": body.find_rois, "element": body.element.strip()},
             who(request, body.who),
+            force=body.force,
         )
         engine.invalidate()
         return CalibrateOutcome(job_id=job_id, outcome=outcome)

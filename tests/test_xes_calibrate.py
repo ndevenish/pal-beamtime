@@ -1,5 +1,7 @@
 """XES calibration: made from a foil run on request, applied from a run on."""
 
+from pathlib import Path
+
 import pytest
 from conftest import CALIBRATED_TOML, FakeBackend
 from fastapi.testclient import TestClient
@@ -367,3 +369,32 @@ def test_bad_foil_run(factory, clock):
         assert r.status_code == 400 and "marked bad" in r.text
         assert client.get(f"/api/xes/calibrations/{job_id}").status_code == 200
         client.post(f"/api/xes/calibrations/{job_id}/drop", json={}).raise_for_status()
+
+
+def test_calibrate_again_anyway(factory, clock):
+    xes_config(factory)
+    (factory.root / "xes156.toml").write_text(PREVIOUS_TOML)
+    factory.add_run(1, jungfrau=True)
+    app = create_app(factory.path, backend=FakeBackend(), background=False)
+    engine = app.state.engine
+    engine.watcher.clock = clock
+    engine.watcher.scan()
+    clock.advance(200)
+    engine.watcher.scan()
+    with TestClient(app) as client:
+        job_id = client.post("/api/xes/calibrate", json={"run": 1}).json()["job_id"]
+        # Under way: the same request is that one, even forced
+        forced = client.post("/api/xes/calibrate", json={"run": 1, "force": True})
+        assert forced.json()["job_id"] == job_id
+        for _ in range(3):
+            engine.scheduler.tick()
+        forced = client.post("/api/xes/calibrate", json={"run": 1, "force": True})
+        forced_id = forced.json()["job_id"]
+        assert forced_id != job_id
+        for _ in range(3):
+            engine.scheduler.tick()
+        assert engine.db.job(forced_id)["state"] == "done"
+        # The first one's results are kept, moved aside
+        first = engine.db.job(job_id)
+        assert ".attempt-" in first["workdir"]
+        assert (Path(first["workdir"]) / "xes.toml").is_file()
