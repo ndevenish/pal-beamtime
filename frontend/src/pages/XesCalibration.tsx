@@ -1,6 +1,7 @@
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import FormControlLabel from "@mui/material/FormControlLabel";
 import Paper from "@mui/material/Paper";
 import Table from "@mui/material/Table";
 import TableBody from "@mui/material/TableBody";
@@ -12,7 +13,7 @@ import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import TextField from "@mui/material/TextField";
-import ToggleButton from "@mui/material/ToggleButton";
+import Switch from "@mui/material/Switch";
 import Typography from "@mui/material/Typography";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
@@ -607,17 +608,9 @@ function FoilRunCell({ foil, rows = 1 }: { foil: Foil; rows?: number }) {
 function FoilRuns({ page: p, selected }: { page: Page; selected: number | undefined }) {
   const [, setParams] = useSearchParams();
   const [showOld, setShowOld] = useState(false);
+  const [showDropped, setShowDropped] = useState(false);
+  const dropped = p.jobs.filter((j) => j.dropped_at != null);
   const byId = new Map(p.jobs.map((j) => [j.id, j]));
-  if (!p.foils.length) {
-    return (
-      <>
-        <SectionTitle>Foil runs</SectionTitle>
-        <Typography sx={{ mb: 2 }}>
-          <Muted>No runs are tagged Foil yet.</Muted>
-        </Typography>
-      </>
-    );
-  }
   const older = (j: Job) => {
     const made = p.made_with[String(j.id)];
     return Boolean(made && p.xes_version && made !== p.xes_version);
@@ -633,20 +626,42 @@ function FoilRuns({ page: p, selected }: { page: Page; selected: number | undefi
     0,
   );
   const { runs: staleRuns, initial: staleInitial } = staleTargets(p);
-  return (
-    <>
-      <SectionTitle
-        right={
-          <>
+  const title = (
+    <SectionTitle
+      right={
+        oldCount > 0 || dropped.length > 0 || staleRuns.length > 0 ? (
+          <Box
+            sx={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "flex-end",
+              gap: 1,
+            }}
+          >
+            {dropped.length > 0 && (
+              <FormControlLabel
+                control={
+                  <Switch
+                    size="small"
+                    checked={showDropped}
+                    onChange={(e) => setShowDropped(e.target.checked)}
+                  />
+                }
+                label={`Show ${dropped.length} dropped`}
+              />
+            )}
             {oldCount > 0 && (
-              <ToggleButton
-                size="small"
-                value="old-calibrations"
-                selected={showOld}
-                onChange={() => setShowOld((visible) => !visible)}
-              >
-                Show old calibrations ({oldCount})
-              </ToggleButton>
+              <FormControlLabel
+                control={
+                  <Switch
+                    size="small"
+                    checked={showOld}
+                    onChange={(e) => setShowOld(e.target.checked)}
+                  />
+                }
+                label={`Show old calibrations (${oldCount})`}
+              />
             )}
             {staleRuns.length > 0 && (
               <CalibrateButton
@@ -657,11 +672,28 @@ function FoilRuns({ page: p, selected }: { page: Page; selected: number | undefi
                 label="Recalibrate stale"
               />
             )}
-          </>
-        }
-      >
-        Foil runs
-      </SectionTitle>
+          </Box>
+        ) : undefined
+      }
+    >
+      Foil runs
+    </SectionTitle>
+  );
+  const droppedTable = showDropped && dropped.length > 0 && <DroppedCalibrations jobs={dropped} />;
+  if (!p.foils.length) {
+    return (
+      <>
+        {title}
+        <Typography sx={{ mb: 2 }}>
+          <Muted>No runs are tagged Foil yet.</Muted>
+        </Typography>
+        {droppedTable}
+      </>
+    );
+  }
+  return (
+    <>
+      {title}
       <Table size="small" sx={{ mb: 2 }}>
         <TableHead>
           <TableRow>
@@ -768,50 +800,39 @@ function FoilRuns({ page: p, selected }: { page: Page; selected: number | undefi
           })}
         </TableBody>
       </Table>
+      {droppedTable}
     </>
   );
 }
 
-/** Dropped calibrations, behind a toggle. */
-function DroppedCalibrations({ page: p }: { page: Page }) {
+function DroppedCalibrations({ jobs }: { jobs: Job[] }) {
   const [, setParams] = useSearchParams();
-  const [shown, setShown] = useState(false);
-  const dropped = p.jobs.filter((j) => j.dropped_at != null);
-  if (!dropped.length) return null;
   return (
-    <Box sx={{ mb: 2 }}>
-      <Button size="small" onClick={() => setShown(!shown)}>
-        {shown ? "Hide" : "Show"} {dropped.length} dropped
-      </Button>
-      {shown && (
-        <Table size="small">
-          <TableBody>
-            {dropped.map((j) => (
-              <TableRow
-                key={j.id}
-                hover
-                onClick={() => setParams({ job: String(j.id) })}
-                sx={{ cursor: "pointer" }}
-              >
-                <TableCell>
-                  run {runOf(j)} · job{" "}
-                  <JobIdLink jobId={j.id} onClick={(e) => e.stopPropagation()} />
-                </TableCell>
-                <TableCell>
-                  <Muted>
-                    dropped {fmtTime(j.dropped_at)}
-                    {j.dropped_by && ` by ${j.dropped_by}`}
-                  </Muted>
-                </TableCell>
-                <TableCell align="right" onClick={(e) => e.stopPropagation()}>
-                  <BringBack jobId={j.id} />
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
-    </Box>
+    <Table size="small" sx={{ mb: 2 }}>
+      <TableBody>
+        {jobs.map((j) => (
+          <TableRow
+            key={j.id}
+            hover
+            onClick={() => setParams({ job: String(j.id) })}
+            sx={{ cursor: "pointer" }}
+          >
+            <TableCell>
+              run {runOf(j)} · job <JobIdLink jobId={j.id} onClick={(e) => e.stopPropagation()} />
+            </TableCell>
+            <TableCell>
+              <Muted>
+                dropped {fmtTime(j.dropped_at)}
+                {j.dropped_by && ` by ${j.dropped_by}`}
+              </Muted>
+            </TableCell>
+            <TableCell align="right" onClick={(e) => e.stopPropagation()}>
+              <BringBack jobId={j.id} />
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
   );
 }
 
@@ -918,7 +939,6 @@ export default function XesCalibration() {
             </Typography>
 
             <FoilRuns page={p} selected={selected} />
-            <DroppedCalibrations page={p} />
             {selected != null && (
               <Calibration
                 jobId={selected}
