@@ -3664,6 +3664,11 @@ export interface components {
        */
       apply_end: number | null;
       /**
+       * Excluded
+       * @description the mark that stops XES for it (pipeline.xes_processed): its calibrations can't be made again or used
+       */
+      excluded: string | null;
+      /**
        * Foil
        * @description tagged as a foil (else listed for its calibrations)
        */

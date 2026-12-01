@@ -272,11 +272,14 @@ function Calibration({
   baseHash,
   xesNow,
   applyEnd,
+  excluded,
 }: {
   jobId: number;
   baseHash: string;
   xesNow: string | null;
   applyEnd: number | null;
+  /** The mark that stops XES for its run: it can't be made again or used. */
+  excluded: string | null;
 }) {
   const detail = useQuery({
     queryKey: ["xes-calibration", jobId],
@@ -322,7 +325,14 @@ function Calibration({
               </Alert>
             )}
             {d.error && <Alert severity="error">{d.error}</Alert>}
-            {d.older_xes && (
+            {excluded && (
+              <Alert severity="warning" sx={{ mb: 1 }}>
+                Run {d.run} is marked <b>{excluded}</b>: it can't be calibrated again, and this
+                calibration can't be used for any more runs.
+                {d.applied.length > 0 && " Drop it to stop using it."}
+              </Alert>
+            )}
+            {d.older_xes && !excluded && (
               <Alert
                 severity="warning"
                 sx={{ mb: 1 }}
@@ -355,7 +365,8 @@ function Calibration({
                 severity="warning"
                 sx={{ mb: 1 }}
                 action={
-                  !d.find_rois && (
+                  !d.find_rois &&
+                  !excluded && (
                     <CalibrateAgain run={d.run} element={d.element} findRois>
                       Find them again
                     </CalibrateAgain>
@@ -375,7 +386,7 @@ function Calibration({
                 <Muted>Its plots appear here as the job writes them.</Muted>
               </Typography>
             )}
-            {done && d.job.dropped_at == null && (
+            {done && d.job.dropped_at == null && (!excluded || d.applied.length > 0) && (
               <>
                 <Typography variant="h3" sx={{ mt: 2, mb: 1 }}>
                   Use it
@@ -385,16 +396,20 @@ function Calibration({
                     In use for runs <b>{d.applied.join(", ")}</b>.
                   </Typography>
                 )}
-                <Typography color="text.secondary" sx={{ mb: 1.5 }}>
-                  Ranges it overlaps are cut back to make room. You will see which XES results that
-                  makes stale before anything is saved.
-                </Typography>
-                <ApplyForm
-                  key={`${d.job.id}-${applyEnd}`}
-                  detail={d}
-                  baseHash={baseHash}
-                  end={applyEnd}
-                />
+                {!excluded && (
+                  <>
+                    <Typography color="text.secondary" sx={{ mb: 1.5 }}>
+                      Ranges it overlaps are cut back to make room. You will see which XES results
+                      that makes stale before anything is saved.
+                    </Typography>
+                    <ApplyForm
+                      key={`${d.job.id}-${applyEnd}`}
+                      detail={d}
+                      baseHash={baseHash}
+                      end={applyEnd}
+                    />
+                  </>
+                )}
               </>
             )}
           </Paper>
@@ -407,12 +422,23 @@ function Calibration({
 type Page = Schemas["XesCalibrations"];
 type Foil = Schemas["XesFoilRun"];
 
+/** The foil run a calibration job was made from. */
+function foilOf(page: Page, jobId: number): Foil | undefined {
+  const job = page.jobs.find((j) => j.id === jobId);
+  return job && page.foils.find((f) => f.run === runOf(job));
+}
+
 /** Where a calibration of this job's run stops by default (null: onwards). */
 function applyEnd(page: Page, jobId: number): number | null {
-  const job = page.jobs.find((j) => j.id === jobId);
-  if (!job) return null;
-  return page.foils.find((f) => f.run === runOf(job))?.apply_end ?? null;
+  return foilOf(page, jobId)?.apply_end ?? null;
 }
+
+// A foil run marked bad: a smaller row, struck through but for its run
+const EXCLUDED_ROW = {
+  "& > td": { py: 0.25, fontSize: "0.8rem", color: "text.disabled" },
+  "& > td:not(.foil-run)": { textDecoration: "line-through" },
+  "& .MuiChip-root": { height: 20, fontSize: "0.7rem" },
+};
 
 function useDrop(jobId: number, dropped: boolean, onDone?: () => void) {
   const { who } = useWho();
@@ -511,17 +537,23 @@ function DropButton({ detail, baseHash }: { detail: Detail; baseHash: string }) 
   );
 }
 
-function FoilRunCell({ foil }: { foil: Foil }) {
+function FoilRunCell({ foil, rows = 1 }: { foil: Foil; rows?: number }) {
   return (
-    <>
+    <TableCell rowSpan={rows} className="foil-run">
       <Link to={`/runs/${foil.run}`}>{foil.run}</Link>
+      {foil.excluded && (
+        <Muted>
+          <br />
+          marked {foil.excluded}
+        </Muted>
+      )}
       {!foil.foil && (
         <Muted>
           <br />
           not tagged Foil
         </Muted>
       )}
-    </>
+    </TableCell>
   );
 }
 
@@ -560,20 +592,21 @@ function FoilRuns({ page: p, selected }: { page: Page; selected: number | undefi
               align="right"
               onClick={(e) => e.stopPropagation()}
             >
-              <CalibrateButton
-                run={f.run}
-                variant={jobs.length ? "outlined" : "contained"}
-                label={jobs.length ? "Calibrate again" : "Calibrate"}
-                size="small"
-              />
+              {!f.excluded && (
+                <CalibrateButton
+                  run={f.run}
+                  variant={jobs.length ? "outlined" : "contained"}
+                  label={jobs.length ? "Calibrate again" : "Calibrate"}
+                  size="small"
+                />
+              )}
             </TableCell>
           );
+          const rowSx = f.excluded ? EXCLUDED_ROW : {};
           if (!jobs.length) {
             return (
-              <TableRow key={f.run}>
-                <TableCell>
-                  <FoilRunCell foil={f} />
-                </TableCell>
+              <TableRow key={f.run} sx={rowSx}>
+                <FoilRunCell foil={f} />
                 <TableCell colSpan={6}>
                   <Muted>Not calibrated</Muted>
                 </TableCell>
@@ -593,13 +626,9 @@ function FoilRuns({ page: p, selected }: { page: Page; selected: number | undefi
                 hover
                 selected={j.id === selected}
                 onClick={() => setParams({ job: String(j.id) })}
-                sx={{ cursor: "pointer", verticalAlign: "top" }}
+                sx={{ cursor: "pointer", verticalAlign: "top", ...rowSx }}
               >
-                {i === 0 && (
-                  <TableCell rowSpan={jobs.length}>
-                    <FoilRunCell foil={f} />
-                  </TableCell>
-                )}
+                {i === 0 && <FoilRunCell foil={f} rows={jobs.length} />}
                 <TableCell>
                   <JobIdLink jobId={j.id} onClick={(e) => e.stopPropagation()} />
                 </TableCell>
@@ -801,6 +830,7 @@ export default function XesCalibration() {
                 baseHash={p.base_hash}
                 xesNow={p.xes_version}
                 applyEnd={applyEnd(p, selected)}
+                excluded={foilOf(p, selected)?.excluded ?? null}
               />
             )}
           </>
