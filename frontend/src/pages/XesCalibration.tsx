@@ -497,6 +497,7 @@ export default function XesCalibration() {
                     const o = options(j);
                     const uses = p.table.filter((t) => t.job_id === j.id).map((t) => t.range);
                     const made = p.made_with[String(j.id)];
+                    const older = Boolean(made && p.xes_version && made !== p.xes_version);
                     const stats = j.stats as { calibrated?: number; crystals?: number } | null;
                     return (
                       <TableRow
@@ -511,7 +512,7 @@ export default function XesCalibration() {
                         </TableCell>
                         <TableCell>{runOf(j)}</TableCell>
                         <TableCell>
-                          {made && made !== p.xes_version ? (
+                          {older ? (
                             <StateChip
                               state="stale"
                               title={`Made with xes ${made}, now ${p.xes_version}`}
@@ -530,7 +531,7 @@ export default function XesCalibration() {
                           {j.requested_by && <Muted> by {j.requested_by}</Muted>}
                         </TableCell>
                         <TableCell>
-                          {made && made !== p.xes_version ? (
+                          {older ? (
                             <Typography
                               component="span"
                               color="warning"
