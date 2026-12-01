@@ -5,6 +5,7 @@ from conftest import CALIBRATED_TOML, FakeBackend
 from fastapi.testclient import TestClient
 from test_xes import run_until_idle, setup, xes_config
 
+from pal.config_edit import remove_ranges
 from pal.jobs import render_script
 from pal.pipeline import Unresolvable, plan_xes_calibrate, previous_xes_calibration
 from pal.web.app import create_app
@@ -227,3 +228,100 @@ def test_drift_is_one_offset():
     assert lost_crystals(refit, previous, match_previous(refit, previous)) == [
         "FeKa_y61"
     ]
+
+
+def test_remove_ranges_previous_carries_on():
+    rows = [("1-9", "a"), ("10-19", "b"), ("20-", "c")]
+    assert remove_ranges(rows, "b") == [("1-19", "a"), ("20-", "c")]
+    assert remove_ranges(rows, "c") == [("1-9", "a"), ("10-", "b")]
+    # The first: the next one starts earlier instead
+    assert remove_ranges(rows, "a") == [("1-19", "b"), ("20-", "c")]
+    # Not meeting: a gap
+    assert remove_ranges([("1-5", "a"), ("10-", "b")], "b") == [("1-5", "a")]
+    assert remove_ranges([("1-", "a")], "a") == []
+
+
+def test_foil_runs_and_drop(factory, clock):
+    xes_config(factory)
+    (factory.root / "xes156.toml").write_text(PREVIOUS_TOML)
+    for run in (1, 2, 3, 4, 5):
+        factory.add_run(run, jungfrau=True)
+    app = create_app(factory.path, backend=FakeBackend(), background=False)
+    engine = app.state.engine
+    engine.watcher.clock = clock
+    engine.watcher.scan()
+    clock.advance(200)
+    engine.watcher.scan()
+    engine.db.annotate([2, 4], {}, add_tags=["Foil"])
+    with TestClient(app) as client:
+
+        def foils():
+            page = client.get("/api/xes/calibrations").json()
+            return {
+                f["run"]: (f["foil"], f["jobs"], f["apply_end"]) for f in page["foils"]
+            }
+
+        assert foils() == {4: (True, [], None), 2: (True, [], None)}
+        job2 = client.post("/api/xes/calibrate", json={"run": 2}).json()["job_id"]
+        job4 = client.post("/api/xes/calibrate", json={"run": 4}).json()["job_id"]
+        for _ in range(3):
+            engine.scheduler.tick()
+
+        def apply(job_id, start, end=None):
+            base = client.get("/api/config/ranges/xes_calibration").json()["base_hash"]
+            preview = client.post(
+                f"/api/xes/calibrations/{job_id}/apply/preview",
+                json={"base_hash": base, "start": start, "end": end},
+            ).json()
+            commit(preview)
+
+        def commit(preview):
+            r = client.post("/api/config/commit", json={**preview, "who": "alice"})
+            assert r.status_code == 200, r.text
+            engine.maybe_reload(force=True)
+
+        apply(job4, 4)
+        # A calibration from run 2 would stop where run 4's starts
+        assert foils() == {4: (True, [job4], None), 2: (True, [job2], 3)}
+        apply(job2, 2, 3)
+
+        def table():
+            page = client.get("/api/xes/calibrations").json()
+            return [(t["range"], t["job_id"]) for t in page["table"]]
+
+        assert table() == [("1", None), ("2-3", job2), ("4-", job4)]
+
+        # In use: it has to be taken out of use first
+        r = client.post(f"/api/xes/calibrations/{job4}/drop", json={"who": "bob"})
+        assert r.status_code == 400 and "in use for runs 4-" in r.text
+        base = client.get("/api/config/ranges/xes_calibration").json()["base_hash"]
+        preview = client.post(
+            f"/api/xes/calibrations/{job4}/drop/preview", json={"base_hash": base}
+        ).json()
+        assert preview["message"] == (
+            f"Stop using the XES calibration from run 4 (job {job4})"
+        )
+        commit(preview)
+        # The one before carries on
+        assert table() == [("1", None), ("2-", job2)]
+        r = client.post(f"/api/xes/calibrations/{job4}/drop", json={"who": "bob"})
+        assert r.status_code == 200 and r.json()["dropped_by"] == "bob"
+        assert foils()[4] == (True, [], None)
+        r = client.post(
+            f"/api/xes/calibrations/{job4}/drop/preview", json={"base_hash": base}
+        )
+        assert r.status_code == 400
+
+        r = client.post(f"/api/xes/calibrations/{job4}/drop", json={"dropped": False})
+        assert r.json()["dropped_at"] is None and foils()[4] == (True, [job4], None)
+
+        # One never used is dropped straight away; asking for the same
+        # calibration again brings it back
+        job3 = client.post("/api/xes/calibrate", json={"run": 3}).json()["job_id"]
+        for _ in range(3):
+            engine.scheduler.tick()
+        assert foils()[3] == (False, [job3], None)
+        client.post(f"/api/xes/calibrations/{job3}/drop", json={}).raise_for_status()
+        assert 3 not in foils()  # not a foil, and no calibrations left
+        again = client.post("/api/xes/calibrate", json={"run": 3}).json()
+        assert again == {"job_id": job3, "outcome": f"brought back (job {job3})"}

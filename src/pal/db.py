@@ -89,7 +89,11 @@ CREATE TABLE IF NOT EXISTS jobs (
     -- Held by a person (from the Jobs page): not submitted while set, and a
     -- submitted job is removed from the backend. Always state 'held'
     held_at REAL,
-    held_by TEXT
+    held_by TEXT,
+    -- An XES calibration a person dropped: left off the XES calibration
+    -- page's foil runs (and out of use), but kept
+    dropped_at REAL,
+    dropped_by TEXT
 );
 CREATE INDEX IF NOT EXISTS jobs_target ON jobs(stage, target);
 CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state);
@@ -197,6 +201,8 @@ def _add_columns(conn: sqlite3.Connection) -> None:
         ("promoted_at", "REAL"),
         ("held_at", "REAL"),
         ("held_by", "TEXT"),
+        ("dropped_at", "REAL"),
+        ("dropped_by", "TEXT"),
     ):
         if column not in jobs:
             conn.execute(f"ALTER TABLE jobs ADD COLUMN {column} {kind}")
@@ -731,6 +737,26 @@ class Database:
             if changed:
                 self.bump(conn)
             return changed
+
+    def set_dropped(self, job_id: int, who: str | None, dropped: bool) -> bool:
+        """Drop an XES calibration (or bring it back). Returns whether it
+        changed."""
+        with self.connect() as conn:
+            if dropped:
+                cur = conn.execute(
+                    "UPDATE jobs SET dropped_at=?, dropped_by=? WHERE id=? "
+                    "AND stage='xes_calibrate' AND dropped_at IS NULL",
+                    (time.time(), who, job_id),
+                )
+            else:
+                cur = conn.execute(
+                    "UPDATE jobs SET dropped_at=NULL, dropped_by=NULL "
+                    "WHERE id=? AND dropped_at IS NOT NULL",
+                    (job_id,),
+                )
+            if cur.rowcount:
+                self.bump(conn)
+            return bool(cur.rowcount)
 
     def job(self, job_id: int) -> dict | None:
         with self.connect() as conn:

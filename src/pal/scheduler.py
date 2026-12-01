@@ -841,6 +841,9 @@ class Scheduler:
             return None, f"not queued: {e}"
         existing = self.db.job_for_hash(plan.stage, plan.target, plan.input_hash)
         if existing and existing["state"] in (*ACTIVE_STATES, "done"):
+            # The same calibration again: a dropped one comes back
+            if self.db.set_dropped(existing["id"], who, False):
+                return existing["id"], f"brought back (job {existing['id']})"
             return existing["id"], f"already {existing['state']} (job {existing['id']})"
         job_id = create_job(self.config, self.db, plan, requested_by=who)
         return job_id, f"queued (job {job_id})"

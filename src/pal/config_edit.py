@@ -484,6 +484,34 @@ def split_ranges(
     return out
 
 
+def remove_ranges(rows: Iterable[tuple[str, str]], path: str) -> list[tuple[str, str]]:
+    """Rows without those mapped to `path`, each taken over by the range just
+    before it, else the one just after it (when they meet), else left a
+    gap: as when a calibration is dropped, the one before it carries on."""
+    kept = sorted(
+        ((RunRange.parse(k), v) for k, v in rows), key=lambda item: item[0].start
+    )
+    i = 0
+    while i < len(kept):
+        rng, value = kept[i]
+        if value != path:
+            i += 1
+            continue
+        del kept[i]
+        before = kept[i - 1] if i > 0 else None
+        after = kept[i] if i < len(kept) else None
+        if before and before[1] != path and before[0].end == rng.start - 1:
+            kept[i - 1] = (RunRange(before[0].start, rng.end), before[1])
+        elif (
+            after
+            and after[1] != path
+            and rng.end is not None
+            and (after[0].start == rng.end + 1)
+        ):
+            kept[i] = (RunRange(rng.start, after[0].end), after[1])
+    return [(str(rng), value) for rng, value in kept]
+
+
 def add_ranges(
     rows: Iterable[tuple[str, str]], added: Iterable[tuple[str, str]]
 ) -> list[tuple[str, str]]:

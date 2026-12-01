@@ -20,7 +20,7 @@ import re
 import shutil
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict
 from html import escape as html_escape
 from pathlib import Path
@@ -58,6 +58,7 @@ from ..config_edit import (
     move_datasets,
     parse_cell,
     range_table,
+    remove_ranges,
     retire_approach,
     sample_usage,
     set_approach,
@@ -239,6 +240,10 @@ class Job(Row):
     held_by: str | None = Field(
         default=None, description="who held it; while set it won't be submitted"
     )
+    dropped_at: float | None = Field(
+        default=None, description="when a person dropped it (XES calibrations)"
+    )
+    dropped_by: str | None = None
     last_output: float | None = Field(
         default=None, description="a running job's last log write (else its start)"
     )
@@ -659,6 +664,22 @@ class XesCalibrationJob(Model):
     error: str | None = None
 
 
+class XesFoilRun(Model):
+    run: int
+    tags: list[str]
+    mark: str | None
+    foil: bool = Field(
+        description="tagged as a foil (else listed for its calibrations)"
+    )
+    jobs: list[int] = Field(
+        description="its calibrations that haven't been dropped, newest first"
+    )
+    apply_end: int | None = Field(
+        description="where a calibration from it would stop by default: before the "
+        "next calibration in use (None: from it on)"
+    )
+
+
 class XesCalibrations(Model):
     enabled: bool
     base_hash: str = Field(description="the config file's, for applying one")
@@ -669,6 +690,9 @@ class XesCalibrations(Model):
     made_with: dict[int, str] = Field(
         description="each done calibration job's xes version number, by job id"
     )
+    foils: list[XesFoilRun] = Field(
+        description="runs tagged as foils, and runs with calibrations, newest first"
+    )
 
 
 class CalibrateBody(Model):
@@ -676,6 +700,15 @@ class CalibrateBody(Model):
     run: int
     find_rois: bool = False
     element: str = "Fe"
+
+
+class DropBody(Model):
+    who: str = ""
+    dropped: bool = True
+
+
+class DropPreviewBody(Model):
+    base_hash: str
 
 
 class CalibrateOutcome(Model):
@@ -1756,6 +1789,39 @@ def calibration_copy(cfg: Any, job: dict) -> Path:
 def _calibration_job_id(path: Path | str) -> int | None:
     m = _CALIBRATION_COPY.search(str(path))
     return int(m["job"]) if m else None
+
+
+def is_foil(tags: Iterable[str] | None) -> bool:
+    """Whether a run's tags mark it as a reference foil (as isFoil in the
+    frontend)."""
+    return any(t.lower() == "foil" for t in tags or ())
+
+
+def _foil_runs(cfg: Any, db: Database, jobs: list[dict]) -> list[XesFoilRun]:
+    by_run: dict[int, list[int]] = {}
+    for job in jobs:  # newest first
+        if job.get("dropped_at") is None:
+            by_run.setdefault(int(job["target"].partition(":")[2]), []).append(
+                job["id"]
+            )
+    starts = sorted(rng.start for rng, _ in RangeMap(cfg.xes.calibration).items())
+    out = []
+    for row in reversed(db.runs()):
+        foil = is_foil(row.get("tags"))
+        if not foil and row["run"] not in by_run:
+            continue
+        after = [s for s in starts if s > row["run"]]
+        out.append(
+            XesFoilRun(
+                run=row["run"],
+                tags=row.get("tags") or [],
+                mark=row.get("mark"),
+                foil=foil,
+                jobs=by_run.get(row["run"], []),
+                apply_end=after[0] - 1 if after else None,
+            )
+        )
+    return out
 
 
 def _calibration_table(cfg: Any, db: Database) -> list[XesCalibrationRange]:
@@ -3056,6 +3122,7 @@ def build_router(engine: Engine) -> APIRouter:
             made_with={
                 j["id"]: made for j in jobs if (made := made_with_xes(j)) is not None
             },
+            foils=_foil_runs(cfg, engine.db, jobs),
         )
 
     @api.get("/xes/calibrations/{job_id}")
@@ -3744,6 +3811,59 @@ def _config_routes(
         else:
             message = f"Edit {kind} table"
         return preview(edit, message, body.base_hash)
+
+    @api.post("/xes/calibrations/{job_id}/drop/preview")
+    def xes_calibration_drop_preview(job_id: int, body: DropPreviewBody) -> Preview:
+        """Take a calibration out of use: each of its ranges goes to the
+        calibration before it (remove_ranges). Drop it after saving."""
+        job = engine.db.job(job_id)
+        if job is None or job["stage"] != "xes_calibrate":
+            raise HTTPException(404, f"No calibration job {job_id}")
+        copy = str(calibration_copy(engine.config, job))
+        current = [
+            (k, str(v))
+            for k, v in range_table(engine.config, "xes_calibration").items()
+        ]
+        if not any(Path(v) == Path(copy) for _, v in current):
+            raise _invalid(f"Job {job_id}'s calibration isn't in use")
+        try:
+            edit = set_range_table(
+                "xes_calibration",
+                remove_ranges([(k, str(Path(v))) for k, v in current], copy),
+            )
+        except EditError as e:
+            raise _invalid(e.problems) from e
+        run = job["target"].partition(":")[2]
+        return preview(
+            edit,
+            f"Stop using the XES calibration from run {run} (job {job_id})",
+            body.base_hash,
+        )
+
+    @api.post("/xes/calibrations/{job_id}/drop")
+    def xes_calibration_drop(job_id: int, body: DropBody, request: Request) -> Job:
+        """Drop a calibration from the foil runs (it stays in the database),
+        or bring it back. One still in use can't be dropped: take it out of
+        use first (drop/preview)."""
+        job = engine.db.job(job_id)
+        if job is None or job["stage"] != "xes_calibrate":
+            raise HTTPException(404, f"No calibration job {job_id}")
+        if body.dropped:
+            copy = calibration_copy(engine.config, job)
+            ranges = [
+                str(rng)
+                for rng, path in RangeMap(engine.config.xes.calibration).items()
+                if Path(path) == copy
+            ]
+            if ranges:
+                raise _invalid(
+                    f"Job {job_id}'s calibration is in use for runs "
+                    f"{', '.join(ranges)}: stop using it first"
+                )
+        engine.db.set_dropped(job_id, who(request, body.who), body.dropped)
+        dropped = _job(engine.db.job(job_id))
+        assert dropped is not None
+        return dropped
 
     @api.post("/xes/calibrations/{job_id}/apply/preview")
     def xes_calibration_apply_preview(
