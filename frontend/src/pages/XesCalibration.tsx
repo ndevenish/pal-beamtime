@@ -441,7 +441,11 @@ const EXCLUDED_ROW = {
     lineHeight: 1.4,
     whiteSpace: "nowrap",
     color: "text.disabled",
+    // Links and state chips too: grey, not their colours
+    filter: "grayscale(1)",
+    opacity: 0.7,
   },
+  "& a": { color: "inherit" },
   "& > td:not(.foil-run)": { textDecoration: "line-through" },
   "& .MuiChip-root": { height: 15, fontSize: "0.65rem" },
   "& .MuiChip-label": { px: 0.75 },
