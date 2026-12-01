@@ -599,9 +599,13 @@ function FoilRunCell({ foil, rows = 1 }: { foil: Foil; rows?: number }) {
   );
 }
 
-/** Each foil run with its calibrations, newest first. */
+/**
+ * Each foil run with its calibrations, newest first. Rows made with an older
+ * xes, superseded by a newer one of the same run, are hidden behind a toggle.
+ */
 function FoilRuns({ page: p, selected }: { page: Page; selected: number | undefined }) {
   const [, setParams] = useSearchParams();
+  const [showOld, setShowOld] = useState(false);
   const byId = new Map(p.jobs.map((j) => [j.id, j]));
   if (!p.foils.length) {
     return (
@@ -610,113 +614,134 @@ function FoilRuns({ page: p, selected }: { page: Page; selected: number | undefi
       </Typography>
     );
   }
+  const older = (j: Job) => {
+    const made = p.made_with[String(j.id)];
+    return Boolean(made && p.xes_version && made !== p.xes_version);
+  };
+  const all = (f: Foil) => f.jobs.flatMap((id) => byId.get(id) ?? []);
+  const visible = (f: Foil) => {
+    const jobs = all(f);
+    // An older xes, with a newer one of the run's after it: hidden
+    return showOld ? jobs : jobs.filter((j, i) => i === 0 || !older(j));
+  };
+  const oldCount = p.foils.reduce(
+    (n, f) => n + all(f).filter((j, i) => i > 0 && older(j)).length,
+    0,
+  );
   return (
-    <Table size="small" sx={{ mb: 2 }}>
-      <TableHead>
-        <TableRow>
-          <TableCell>Run</TableCell>
-          <TableCell>Job</TableCell>
-          <TableCell>State</TableCell>
-          <TableCell>Crystals</TableCell>
-          <TableCell>Made</TableCell>
-          <TableCell>xes</TableCell>
-          <TableCell>In use for</TableCell>
-          <TableCell />
-        </TableRow>
-      </TableHead>
-      <TableBody>
-        {p.foils.map((f) => {
-          const jobs = f.jobs.flatMap((id) => byId.get(id) ?? []);
-          const action = (
-            // Its dialog is a portal, whose clicks still reach the row in React
-            <TableCell
-              rowSpan={Math.max(jobs.length, 1)}
-              align="right"
-              onClick={(e) => e.stopPropagation()}
-            >
-              {!f.excluded && (
-                <CalibrateButton
-                  run={f.run}
-                  // Prefill the options from the last calibration of this run
-                  initial={jobs.length ? options(jobs[0]) : undefined}
-                  variant={jobs.length ? "outlined" : "contained"}
-                  label={jobs.length ? "Calibrate again" : "Calibrate"}
-                  size="small"
-                />
-              )}
-            </TableCell>
-          );
-          const rowSx = f.excluded ? EXCLUDED_ROW : {};
-          if (!jobs.length) {
-            return (
-              <TableRow key={f.run} sx={rowSx}>
-                <FoilRunCell foil={f} />
-                <TableCell colSpan={6}>
-                  <Muted>Not calibrated</Muted>
-                </TableCell>
-                {action}
-              </TableRow>
-            );
-          }
-          return jobs.map((j, i) => {
-            const o = options(j);
-            const uses = p.table.filter((t) => t.job_id === j.id).map((t) => t.range);
-            const stats = j.stats as { calibrated?: number; crystals?: number } | null;
-            const made = p.made_with[String(j.id)];
-            const olderXes = Boolean(made && p.xes_version && made !== p.xes_version);
-            return (
-              <TableRow
-                key={j.id}
-                hover
-                selected={j.id === selected}
-                onClick={() => setParams({ job: String(j.id) })}
-                sx={{ cursor: "pointer", verticalAlign: "top", ...rowSx }}
+    <>
+      {oldCount > 0 && (
+        <Button size="small" color="inherit" sx={{ mb: 1 }} onClick={() => setShowOld(!showOld)}>
+          {showOld ? "Hide old rows" : `Show ${oldCount} old rows`}
+        </Button>
+      )}
+      <Table size="small" sx={{ mb: 2 }}>
+        <TableHead>
+          <TableRow>
+            <TableCell>Run</TableCell>
+            <TableCell>Job</TableCell>
+            <TableCell>State</TableCell>
+            <TableCell>Crystals</TableCell>
+            <TableCell>Made</TableCell>
+            <TableCell>xes</TableCell>
+            <TableCell>In use for</TableCell>
+            <TableCell />
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {p.foils.map((f) => {
+            const jobs = visible(f);
+            const action = (
+              // Its dialog is a portal, whose clicks still reach the row in React
+              <TableCell
+                rowSpan={Math.max(jobs.length, 1)}
+                align="right"
+                onClick={(e) => e.stopPropagation()}
               >
-                {i === 0 && <FoilRunCell foil={f} rows={jobs.length} />}
-                <TableCell>
-                  <JobIdLink jobId={j.id} onClick={(e) => e.stopPropagation()} />
-                </TableCell>
-                <TableCell>
-                  {olderXes ? (
-                    <StateChip
-                      state="stale"
-                      title={`Made with xes ${made}, now ${p.xes_version}`}
-                    />
-                  ) : (
-                    <StateChip state={j.state} />
-                  )}
-                </TableCell>
-                <TableCell>
-                  {stats?.calibrated != null &&
-                    `${stats.calibrated} of ${stats.crystals} calibrated · `}
-                  <Muted>{o.find_rois ? `found afresh (${o.element})` : "refitted"}</Muted>
-                </TableCell>
-                <TableCell>
-                  {fmtTime(j.created_at)}
-                  {j.requested_by && <Muted> by {j.requested_by}</Muted>}
-                </TableCell>
-                <TableCell>
-                  {olderXes ? (
-                    <Typography
-                      component="span"
-                      color="warning"
-                      title={`Not the current xes (${p.xes_version})`}
-                      sx={{ fontSize: "inherit" }}
-                    >
-                      {made}
-                    </Typography>
-                  ) : (
-                    made
-                  )}
-                </TableCell>
-                <TableCell>{uses.join(", ")}</TableCell>
-                {i === 0 && action}
-              </TableRow>
+                {!f.excluded && (
+                  <CalibrateButton
+                    run={f.run}
+                    // Prefill the options from the last calibration of this run
+                    initial={jobs.length ? options(jobs[0]) : undefined}
+                    variant={jobs.length ? "outlined" : "contained"}
+                    label={jobs.length ? "Calibrate again" : "Calibrate"}
+                    size="small"
+                  />
+                )}
+              </TableCell>
             );
-          });
-        })}
-      </TableBody>
-    </Table>
+            const rowSx = f.excluded ? EXCLUDED_ROW : {};
+            if (!jobs.length) {
+              return (
+                <TableRow key={f.run} sx={rowSx}>
+                  <FoilRunCell foil={f} />
+                  <TableCell colSpan={6}>
+                    <Muted>Not calibrated</Muted>
+                  </TableCell>
+                  {action}
+                </TableRow>
+              );
+            }
+            return jobs.map((j, i) => {
+              const o = options(j);
+              const uses = p.table.filter((t) => t.job_id === j.id).map((t) => t.range);
+              const stats = j.stats as { calibrated?: number; crystals?: number } | null;
+              const made = p.made_with[String(j.id)];
+              const olderXes = older(j);
+              return (
+                <TableRow
+                  key={j.id}
+                  hover
+                  selected={j.id === selected}
+                  onClick={() => setParams({ job: String(j.id) })}
+                  sx={{ cursor: "pointer", verticalAlign: "top", ...rowSx }}
+                >
+                  {i === 0 && <FoilRunCell foil={f} rows={jobs.length} />}
+                  <TableCell>
+                    <JobIdLink jobId={j.id} onClick={(e) => e.stopPropagation()} />
+                  </TableCell>
+                  <TableCell>
+                    {olderXes ? (
+                      <StateChip
+                        state="stale"
+                        title={`Made with xes ${made}, now ${p.xes_version}`}
+                      />
+                    ) : (
+                      <StateChip state={j.state} />
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    {stats?.calibrated != null &&
+                      `${stats.calibrated} of ${stats.crystals} calibrated · `}
+                    <Muted>{o.find_rois ? `found afresh (${o.element})` : "refitted"}</Muted>
+                  </TableCell>
+                  <TableCell>
+                    {fmtTime(j.created_at)}
+                    {j.requested_by && <Muted> by {j.requested_by}</Muted>}
+                  </TableCell>
+                  <TableCell>
+                    {olderXes ? (
+                      <Typography
+                        component="span"
+                        color="warning"
+                        title={`Not the current xes (${p.xes_version})`}
+                        sx={{ fontSize: "inherit" }}
+                      >
+                        {made}
+                      </Typography>
+                    ) : (
+                      made
+                    )}
+                  </TableCell>
+                  <TableCell>{uses.join(", ")}</TableCell>
+                  {i === 0 && action}
+                </TableRow>
+              );
+            });
+          })}
+        </TableBody>
+      </Table>
+    </>
   );
 }
 
