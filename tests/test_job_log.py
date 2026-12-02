@@ -151,3 +151,67 @@ def test_stream_follows_a_running_job(client_and_job):
     assert text == "start\nstep 0\nstep 1\nstep 2\n"
     assert ("state", {"state": "failed", "exit_code": 2}) in events
     assert events[-1] == ("end", None)
+
+
+def _stamp(t: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t))
+
+
+def test_sub_logs_are_interleaved(tmp_path):
+    from pal.jobs import interleaved_log, sub_logs
+
+    t0 = time.time() - 100
+    (tmp_path / "job.log").write_text(f"{_stamp(t0)} start\n{_stamp(t0 + 10)} end\n")
+    (tmp_path / "condor.log").write_text("not a tool log\n")
+    sub = tmp_path / "LogFiles"
+    sub.mkdir()
+    (sub / "dials.scale.log").write_text(f"{_stamp(t0 + 5)} own time\ncontinues\n")
+    (tmp_path / ".attempt-1").mkdir()
+    (tmp_path / ".attempt-1" / "old.log").write_text("old\n")
+    assert sub_logs(tmp_path) == [sub / "dials.scale.log"]
+
+    expected = (
+        f"{_stamp(t0)} start\n"
+        f"{_stamp(t0 + 5)} [LogFiles/dials.scale.log] {_stamp(t0 + 5)} own time\n"
+        f"{_stamp(t0 + 5)} [LogFiles/dials.scale.log] continues\n"
+        f"{_stamp(t0 + 10)} end\n"
+    )
+    assert interleaved_log(tmp_path) == expected
+    assert log_tail({"workdir": str(tmp_path)}, 10) == expected
+
+    follower = LogFollower(tmp_path, lines=10)
+    ((kind, tail),) = follower.poll()
+    assert kind == "reset" and tail["text"] == expected
+    assert follower.poll() == [] and follower.caught_up
+    # New output in the sub-log (no time of its own: when seen) and a new file
+    with (sub / "dials.scale.log").open("a") as f:
+        f.write("more\npartial")
+    (sub / "other.log").write_text("hello\n")
+    ((kind, text),) = follower.poll()
+    assert kind == "append"
+    assert sorted(line.split(" ", 1)[1] for line in text.splitlines()) == [
+        "[LogFiles/dials.scale.log] more",
+        "[LogFiles/other.log] hello",
+    ]
+    with (sub / "dials.scale.log").open("a") as f:
+        f.write(" line\n")
+    ((_, text),) = follower.poll()
+    assert text.endswith("[LogFiles/dials.scale.log] partial line\n")
+    assert follower.caught_up
+
+
+def test_sub_log_output_counts_as_output(tmp_path):
+    from pal.jobs import last_output
+
+    job = {"workdir": str(tmp_path)}
+    (tmp_path / "job.log").write_text("x\n")
+    old = time.time() - 7200
+    import os
+
+    os.utime(tmp_path / "job.log", (old, old))
+    assert last_output(job) == pytest.approx(old)
+    sub = tmp_path / "LogFiles"
+    sub.mkdir()
+    (sub / "dials.scale.log").write_text("working\n")
+    quiet_since = last_output(job)
+    assert quiet_since is not None and quiet_since > old + 3600

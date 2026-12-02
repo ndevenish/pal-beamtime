@@ -90,10 +90,12 @@ from ..images import (
 from ..jobs import (
     LOG_FILE,
     LogFollower,
+    interleaved_log,
     is_suspect,
     last_output,
     log_tail,
     parse_dimple_blobs,
+    sub_logs,
 )
 from ..pipeline import (
     IntegrationCrystal,
@@ -247,7 +249,8 @@ class Job(Row):
     )
     dropped_by: str | None = None
     last_output: float | None = Field(
-        default=None, description="a running job's last log write (else its start)"
+        default=None,
+        description="a running job's last log write, its job.log or a log in a subdirectory (else its start)",
     )
     suspect: bool = Field(
         default=False,
@@ -3221,12 +3224,19 @@ def build_router(engine: Engine) -> APIRouter:
         return CalibrateOutcome(job_id=job_id, outcome=outcome)
 
     @api.get("/jobs/{job_id}/log", response_class=PlainTextResponse)
-    def job_log(job_id: int, lines: int | None = None) -> Response:
-        """The whole log, or its last `lines` lines."""
+    def job_log(
+        job_id: int, lines: int | None = None, interleave: bool = False
+    ) -> Response:
+        """The whole log, or its last `lines` lines. With `interleave`, the
+        logs in the job's subdirectories are merged in by time (their own,
+        else when they were last written), each line prefixed with its
+        path."""
         job = engine.db.job(job_id)
         if job is None:
             raise HTTPException(404, f"No job {job_id}")
         log = Path(job["workdir"]) / LOG_FILE
+        if interleave and lines is None and sub_logs(Path(job["workdir"])):
+            return PlainTextResponse(interleaved_log(Path(job["workdir"])))
         if lines is None and log.is_file():
             return FileResponse(log, media_type="text/plain; charset=utf-8")
         return PlainTextResponse(log_tail(job, lines or 400))

@@ -55,9 +55,9 @@ export function errorMessages(error: unknown): string[] {
   return error ? [String(error)] : [];
 }
 
-/** The whole log as plain text. */
+/** The whole log as plain text, with the logs in the job's subdirectories interleaved. */
 export function logUrl(jobId: number): string {
-  return `/api/jobs/${jobId}/log`;
+  return `/api/jobs/${jobId}/log?interleave=true`;
 }
 
 /** The log as server-sent events: see `GET /api/jobs/{job_id}/log/stream`. */

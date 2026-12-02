@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import codecs
+import fnmatch
 import json
 import logging
 import math
@@ -1005,14 +1006,21 @@ SUSPECT_AFTER = 3600.0
 
 
 def last_output(job: dict) -> float | None:
-    """When a job last wrote to its log, else when it started, else None."""
+    """When a job last wrote to its log or to any log in a subdirectory (a
+    tool's own, e.g. dials.scale.log), else when it started, else None."""
     workdir = Path(job["workdir"])
-    for name in (LOG_FILE, STARTED_FILE):
+    times = []
+    for path in [workdir / LOG_FILE, *sub_logs(workdir)]:
         try:
-            return (workdir / name).stat().st_mtime
+            times.append(path.stat().st_mtime)
         except OSError:
             continue
-    return job.get("started_at")
+    if times:
+        return max(times)
+    try:
+        return (workdir / STARTED_FILE).stat().st_mtime
+    except OSError:
+        return job.get("started_at")
 
 
 def is_suspect(job: dict, quiet_since: float | None, now: float) -> bool:
@@ -1024,15 +1032,201 @@ def is_suspect(job: dict, quiet_since: float | None, now: float) -> bool:
     )
 
 
+# Logs written by the tools a job runs, in its subdirectories, are shown
+# interleaved with job.log
+SUB_LOG_GLOB = "*.log"
+SUB_LOG_DEPTH = 4
+MAX_SUB_LOGS = 200
+
+_OWN_STAMP = re.compile(r"^\s*\[?(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d):(\d\d)")
+_JOB_STAMP = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d) ")
+
+
+def sub_logs(workdir: Path) -> list[Path]:
+    """The logs in a job's subdirectories (not job.log, nor the top
+    directory's, like condor's), by path. Hidden directories (old attempts)
+    and links are skipped."""
+    found: list[Path] = []
+
+    def walk(directory: Path, depth: int) -> None:
+        try:
+            entries = sorted(os.scandir(directory), key=lambda e: e.name)
+        except OSError:
+            return
+        for e in entries:
+            if len(found) >= MAX_SUB_LOGS:
+                return
+            try:
+                if e.is_symlink():
+                    continue
+                if e.is_dir():
+                    if depth < SUB_LOG_DEPTH and not e.name.startswith("."):
+                        walk(Path(e.path), depth + 1)
+                elif depth > 0 and fnmatch.fnmatch(e.name, SUB_LOG_GLOB):
+                    found.append(Path(e.path))
+            except OSError:
+                continue
+
+    walk(workdir, 0)
+    return found
+
+
+def _own_time(line: str) -> float | None:
+    """The time at the start of a line, if it has one (local time)."""
+    m = _OWN_STAMP.match(line)
+    if not m:
+        return None
+    try:
+        y, mo, d, h, mi, sec = (int(g) for g in m.groups())
+        return time.mktime((y, mo, d, h, mi, sec, 0, 0, -1))
+    except (ValueError, OverflowError):
+        return None
+
+
+def _job_time(line: str) -> float | None:
+    """The time run.sh put at the start of a job.log line."""
+    m = _JOB_STAMP.match(line)
+    if not m:
+        return None
+    return time.mktime(time.strptime(m.group(1), LINE_TIME_FORMAT))
+
+
+def _label(workdir: Path, path: Path) -> str:
+    return str(path.relative_to(workdir))
+
+
+class _SubLog:
+    """One of a job's subdirectory logs, read as complete lines each with a
+    time: its own if it has them (a line without one takes the last line's
+    that did), else when it was first seen."""
+
+    def __init__(self, workdir: Path, path: Path):
+        self.path = path
+        self.label = _label(workdir, path)
+        self.offset = 0
+        self.inode: int | None = None
+        self.pending = b""
+        self.last: float | None = None
+
+    def stamped(self, line: str, seen: float) -> tuple[float, str]:
+        own = _own_time(line)
+        if own is not None:
+            self.last = own
+        t = self.last if self.last is not None else seen
+        stamp = time.strftime(LINE_TIME_FORMAT, time.localtime(t))
+        return t, f"{stamp} [{self.label}] {line}"
+
+    def tail(self, lines: int) -> tuple[list[tuple[float, str]], int, int]:
+        """The last `lines` lines (those without a time of their own taken as
+        seen at the file's last write) and how many bytes and lines came
+        before; positions to read on from the end."""
+        try:
+            st = self.path.stat()
+            t = _tail(self.path, lines)
+        except OSError:
+            return [], 0, 0
+        self.inode = st.st_ino
+        self.offset = t.end
+        self.pending = b""
+        self.last = None
+        text = t.text
+        if text and not text.endswith("\n"):  # still being written
+            cut = text.rfind("\n") + 1
+            self.pending = text[cut:].encode()
+            text = text[:cut]
+        out = [self.stamped(line, st.st_mtime) for line in text.splitlines(True)]
+        return out, t.skipped_bytes, t.skipped_lines or 0
+
+    def read(self, seen: float, limit: int) -> list[tuple[float, str]]:
+        """New complete lines since the last read."""
+        try:
+            st = self.path.stat()
+        except OSError:
+            return []
+        if st.st_ino != self.inode or st.st_size < self.offset:
+            self.inode, self.offset, self.pending, self.last = st.st_ino, 0, b"", None
+        if st.st_size == self.offset:
+            return []
+        with self.path.open("rb") as f:
+            f.seek(self.offset)
+            data = f.read(min(st.st_size - self.offset, limit))
+        self.offset += len(data)
+        data = self.pending + data
+        cut = data.rfind(b"\n") + 1
+        self.pending = data[cut:]
+        text = data[:cut].decode(errors="replace")
+        return [self.stamped(line, seen) for line in text.splitlines(True)]
+
+    @property
+    def caught_up(self) -> bool:
+        try:
+            return self.path.stat().st_size == self.offset
+        except OSError:
+            return True
+
+
+def _merge_lines(
+    main: list[tuple[float, str]], subs: list[tuple[float, str]]
+) -> list[str]:
+    """job.log's lines with the sub-logs' among them by time (ties keep
+    job.log first)."""
+    return [line for _, line in sorted(main + subs, key=lambda x: x[0])]
+
+
+def _timed(text: str) -> list[tuple[float, str]]:
+    """job.log's lines, each with its time (an unstamped line has the last
+    one's)."""
+    out: list[tuple[float, str]] = []
+    last = 0.0
+    for line in text.splitlines(True):
+        t = _job_time(line)
+        if t is not None:
+            last = t
+        out.append((last, line))
+    return out
+
+
 def log_tail(job: dict, lines: int = 200) -> str:
-    log = Path(job["workdir"]) / LOG_FILE
+    workdir = Path(job["workdir"])
+    log = workdir / LOG_FILE
+    subs = sub_logs(workdir)
     if not log.is_file():
-        return "(no log yet)"
-    return _tail(log, lines).text
+        return "(no log yet)" if not subs else _interleaved_tail(workdir, subs, lines)
+    if not subs:
+        return _tail(log, lines).text
+    return _interleaved_tail(workdir, subs, lines)
+
+
+def _interleaved_tail(workdir: Path, subs: list[Path], lines: int) -> str:
+    follower = LogFollower(workdir, lines)
+    for event, data in follower.poll():
+        if event == "reset":
+            return data["text"]
+    return ""
+
+
+def interleaved_log(workdir: Path) -> str:
+    """The whole of job.log and the sub-logs, merged by time."""
+    log = workdir / LOG_FILE
+    main = _timed(log.read_text(errors="replace")) if log.is_file() else []
+    subs: list[tuple[float, str]] = []
+    for path in sub_logs(workdir):
+        sub = _SubLog(workdir, path)
+        try:
+            mtime = path.stat().st_mtime
+            text = path.read_text(errors="replace")
+        except OSError:
+            continue
+        if text and not text.endswith("\n"):
+            text += "\n"
+        subs += [sub.stamped(line, mtime) for line in text.splitlines(True)]
+    return "".join(_merge_lines(main, subs))
 
 
 class LogFollower:
-    """Follows a job log as it grows, like `tail -f`.
+    """Follows a job log as it grows, like `tail -f`, with the logs in its
+    subdirectories interleaved: their lines are prefixed with a time and
+    their path, `<time> [sub/dir/x.log] <line>`, like job.log's own.
 
     Each `poll()` returns ("reset", `Tail.event()`: the last lines, and how
     many lines and bytes came before them) the first time the log is seen or
@@ -1042,52 +1236,128 @@ class LogFollower:
     MAX_CHUNK = 1024 * 1024
 
     def __init__(self, workdir: Path | str, lines: int = 400):
-        self.path = Path(workdir) / LOG_FILE
+        self.workdir = Path(workdir)
+        self.path = self.workdir / LOG_FILE
         self.lines = lines
         self.offset: int | None = None
         self.inode: int | None = None
         self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self.subs: dict[Path, _SubLog] = {}
+        self.began = False
+
+    def _find_subs(self) -> list[_SubLog]:
+        """The sub-logs, the new ones added to `self.subs`; returned are
+        those that were not there before."""
+        new = []
+        for path in sub_logs(self.workdir):
+            if path not in self.subs:
+                self.subs[path] = _SubLog(self.workdir, path)
+                new.append(self.subs[path])
+        return new
+
+    def _reset(self) -> list[tuple[str, Any]]:
+        self.began = True
+        st = None
+        try:
+            st = self.path.stat()
+        except FileNotFoundError:
+            pass
+        main: list[tuple[float, str]] = []
+        skipped_bytes = 0
+        counted: int | None = 0
+        text = ""
+        if st is not None:
+            tail = _tail(self.path, self.lines)
+            self.offset = tail.end
+            self.inode = st.st_ino
+            self.decoder.reset()
+            text = tail.text
+            skipped_bytes = tail.skipped_bytes
+            counted = tail.skipped_lines
+            main = _timed(text)
+        self.subs = {}
+        subs: list[tuple[float, str]] = []
+        for sub in self._find_subs():
+            got, nbytes, nlines = sub.tail(self.lines)
+            subs += got
+            skipped_bytes += nbytes
+            if counted is not None:
+                counted += nlines
+        if not subs:
+            return [
+                (
+                    "reset",
+                    Tail(text, skipped_bytes, counted, self.offset or 0).event(),
+                )
+            ]
+        merged = _merge_lines(main, subs)
+        dropped = merged[: max(0, len(merged) - self.lines)]
+        merged = merged[len(dropped) :]
+        skipped_bytes += sum(len(x.encode()) for x in dropped)
+        if counted is not None:
+            counted += len(dropped)
+        return [("reset", Tail("".join(merged), skipped_bytes, counted, 0).event())]
 
     def poll(self) -> list[tuple[str, Any]]:
         try:
             st = self.path.stat()
         except FileNotFoundError:
-            return []
+            st = None
+        if st is None:
+            if not self.began and sub_logs(self.workdir):
+                return self._reset()
+            return self._poll_subs([])
         if self.offset is None or st.st_size < self.offset or st.st_ino != self.inode:
-            tail = _tail(self.path, self.lines)
-            self.offset = tail.end
-            self.inode = st.st_ino
-            self.decoder.reset()
-            return [("reset", tail.event())]
-        if st.st_size == self.offset:
-            return []
+            return self._reset()
         events: list[tuple[str, Any]] = []
-        if st.st_size - self.offset > self.MAX_CHUNK:
-            skip_to = st.st_size - self.MAX_CHUNK
-            skipped = skip_to - self.offset
-            n = _count_lines(self.path, self.offset, skip_to)
-            what = (
-                f"{n} lines, {skipped} bytes" if n is not None else f"{skipped} bytes"
-            )
-            events.append(("append", f"\n[... {what} skipped: see plain text ...]\n"))
-            self.offset = skip_to
-            self.decoder.reset()
-        with self.path.open("rb") as f:
-            f.seek(self.offset)
-            data = f.read(st.st_size - self.offset)
-        self.offset += len(data)
-        text = self.decoder.decode(data)
-        if text:
-            events.append(("append", text))
+        text = ""
+        if st.st_size != self.offset:
+            if st.st_size - self.offset > self.MAX_CHUNK:
+                skip_to = st.st_size - self.MAX_CHUNK
+                skipped = skip_to - self.offset
+                n = _count_lines(self.path, self.offset, skip_to)
+                what = (
+                    f"{n} lines, {skipped} bytes"
+                    if n is not None
+                    else f"{skipped} bytes"
+                )
+                events.append(
+                    ("append", f"\n[... {what} skipped: see plain text ...]\n")
+                )
+                self.offset = skip_to
+                self.decoder.reset()
+            with self.path.open("rb") as f:
+                f.seek(self.offset)
+                data = f.read(st.st_size - self.offset)
+            self.offset += len(data)
+            text = self.decoder.decode(data)
+            if text:
+                events.append(("append", text))
+        # Another log's lines can't go in the middle of an unfinished line
+        if text and not text.endswith("\n"):
+            return events
+        return self._poll_subs(events)
+
+    def _poll_subs(self, events: list[tuple[str, Any]]) -> list[tuple[str, Any]]:
+        seen = time.time()
+        self._find_subs()
+        lines: list[tuple[float, str]] = []
+        for sub in self.subs.values():
+            lines += sub.read(seen, self.MAX_CHUNK)
+        if lines:
+            events.append(("append", "".join(_merge_lines([], lines))))
         return events
 
     @property
     def caught_up(self) -> bool:
-        """Everything in the file has been read (or there is no file)."""
+        """Everything in the file (and the sub-logs) has been read (or there
+        is no file)."""
+        self._find_subs()
         try:
-            return self.path.stat().st_size == self.offset
+            main = self.path.stat().st_size == self.offset
         except FileNotFoundError:
-            return True
+            main = True
+        return main and all(s.caught_up for s in self.subs.values())
 
 
 def shell_quote(value: str) -> str:

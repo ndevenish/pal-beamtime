@@ -840,7 +840,10 @@ export interface paths {
     };
     /**
      * Job Log
-     * @description The whole log, or its last `lines` lines.
+     * @description The whole log, or its last `lines` lines. With `interleave`, the
+     *     logs in the job's subdirectories are merged in by time (their own,
+     *     else when they were last written), each line prefixed with its
+     *     path.
      */
     get: operations["job_log_api_jobs__job_id__log_get"];
     put?: never;
@@ -2107,6 +2110,11 @@ export interface components {
     DatasetOut: {
       /** Complete */
       complete: boolean;
+      /**
+       * Failed
+       * @description handles of the missing runs whose job with the current inputs failed: retry them with POST /api/resubmit
+       */
+      failed: string[];
       latest_done: components["schemas"]["Job"] | null;
       /** Members */
       members: number[];
@@ -2140,10 +2148,6 @@ export interface components {
        * @description handles of the missing runs' results that are stale: they wait for a person to reprocess them (POST /api/reprocess)
        */
       stale: string[];
-      /**
-       * @description handles of the missing runs whose job with the current inputs failed: retry them with POST /api/resubmit
-       */
-      failed: string[];
       /** @description null unless XES is set up */
       xes: components["schemas"]["XesDataset"] | null;
     };
@@ -2506,7 +2510,7 @@ export interface components {
       };
       /**
        * Last Output
-       * @description a running job's last log write (else its start)
+       * @description a running job's last log write, its job.log or a log in a subdirectory (else its start)
        */
       last_output: number | null;
       /** Message */
@@ -3688,6 +3692,11 @@ export interface components {
     XesDataset: {
       /** Complete */
       complete: boolean;
+      /**
+       * Failed
+       * @description handles of the missing runs whose job with the current inputs failed: retry them with POST /api/resubmit
+       */
+      failed: string[];
       /** Jobs */
       jobs: components["schemas"]["Job"][];
       latest_done: components["schemas"]["Job"] | null;
@@ -3715,10 +3724,6 @@ export interface components {
        * @description handles of the missing runs' results that are stale: they wait for a person to reprocess them (POST /api/reprocess)
        */
       stale: string[];
-      /**
-       * @description handles of the missing runs whose job with the current inputs failed: retry them with POST /api/resubmit
-       */
-      failed: string[];
       state: components["schemas"]["TargetStateOut"];
     };
     /** XesFile */
@@ -5388,6 +5393,7 @@ export interface operations {
     parameters: {
       query?: {
         lines?: number | null;
+        interleave?: boolean;
       };
       header?: never;
       path: {
