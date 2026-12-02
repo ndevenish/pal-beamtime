@@ -276,6 +276,16 @@ function Pills({ d }: { d: Dataset }) {
   }
   const stale =
     (kind !== "xes" ? d.stale.length : 0) + (kind !== "diffraction" ? (x?.stale.length ?? 0) : 0);
+  const failed =
+    (kind !== "xes" ? d.failed.length : 0) + (kind !== "diffraction" ? (x?.failed.length ?? 0) : 0);
+  if (failed)
+    pills.push(
+      <StateChip
+        key="failed"
+        state="failed"
+        label={`${failed} failed result${failed === 1 ? "" : "s"} to retry`}
+      />,
+    );
   if (stale)
     pills.push(
       <StateChip
@@ -321,6 +331,12 @@ function Actions({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => void
         needed: true,
         run: () => queue({ kind: "reprocess", stage: "integrate", targets: d.stale }),
       });
+    if (d.failed.length)
+      actions.push({
+        label: `Retry ${d.failed.length} failed integration${d.failed.length === 1 ? "" : "s"}`,
+        needed: true,
+        run: () => queue({ kind: "resubmit", stage: "integrate", targets: d.failed }),
+      });
   }
   const x = d.xes;
   if (x && kind !== "diffraction") {
@@ -349,6 +365,12 @@ function Actions({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => void
         label: `Reprocess ${x.stale.length} stale XES result${x.stale.length === 1 ? "" : "s"}`,
         needed: true,
         run: () => queue({ kind: "reprocess", stage: "xes", targets: x.stale }),
+      });
+    if (x.failed.length)
+      actions.push({
+        label: `Retry ${x.failed.length} failed XES result${x.failed.length === 1 ? "" : "s"}`,
+        needed: true,
+        run: () => queue({ kind: "resubmit", stage: "xes", targets: x.failed }),
       });
   }
   // What the dataset waits for first; reruns last

@@ -2140,6 +2140,10 @@ export interface components {
        * @description handles of the missing runs' results that are stale: they wait for a person to reprocess them (POST /api/reprocess)
        */
       stale: string[];
+      /**
+       * @description handles of the missing runs whose job with the current inputs failed: retry them with POST /api/resubmit
+       */
+      failed: string[];
       /** @description null unless XES is set up */
       xes: components["schemas"]["XesDataset"] | null;
     };
@@ -3711,6 +3715,10 @@ export interface components {
        * @description handles of the missing runs' results that are stale: they wait for a person to reprocess them (POST /api/reprocess)
        */
       stale: string[];
+      /**
+       * @description handles of the missing runs whose job with the current inputs failed: retry them with POST /api/resubmit
+       */
+      failed: string[];
       state: components["schemas"]["TargetStateOut"];
     };
     /** XesFile */

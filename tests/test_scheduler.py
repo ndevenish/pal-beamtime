@@ -72,11 +72,13 @@ def test_reduce_waits_for_every_member(factory, db, clock):
     status = dataset_status(config, db, "cld_a")
     assert not status.complete
     assert "failed" in status.missing[2]
+    assert status.failed == ["run:2"]
+    assert status.stale == []
     assert db.jobs(stage="reduce") == []
 
     # Retry run 2 successfully: the dataset completes and reduces by itself
     backend.fail_targets.clear()
-    scheduler.request("integrate", ["run:2"], "test")
+    scheduler.request("integrate", status.failed, "test")
     run_until_idle(scheduler)
     reduce_jobs = db.jobs(stage="reduce")
     assert len(reduce_jobs) == 1 and reduce_jobs[0]["state"] == "done"

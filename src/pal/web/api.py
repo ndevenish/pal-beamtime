@@ -489,6 +489,10 @@ class XesDataset(Model):
         description="handles of the missing runs' results that are stale: "
         "they wait for a person to reprocess them (POST /api/reprocess)"
     )
+    failed: list[str] = Field(
+        description="handles of the missing runs whose job with the current "
+        "inputs failed: retry them with POST /api/resubmit"
+    )
     jobs: list[Job]
     latest_done: Job | None
     reduce_running: int | None = Field(
@@ -968,6 +972,10 @@ class DatasetOut(Model):
     stale: list[str] = Field(
         description="handles of the missing runs' results that are stale: "
         "they wait for a person to reprocess them (POST /api/reprocess)"
+    )
+    failed: list[str] = Field(
+        description="handles of the missing runs whose job with the current "
+        "inputs failed: retry them with POST /api/resubmit"
     )
     reduce: TargetStateOut
     reduce_jobs: list[Job]
@@ -1643,6 +1651,7 @@ def _xes_dataset(cfg: Any, db: Database, name: str) -> XesDataset | None:
         complete=status.complete,
         missing=status.missing,
         stale=status.stale,
+        failed=status.failed,
         jobs=[Job.model_validate(j) for j in jobs[:5]],
         latest_done=_job(next((j for j in jobs if j["state"] == "done"), None)),
         reduce_running=running,
@@ -2646,6 +2655,7 @@ def build_router(engine: Engine) -> APIRouter:
                     complete=status.complete,
                     missing=status.missing,
                     stale=status.stale,
+                    failed=status.failed,
                     reduce=_state(
                         target_state(cfg, db, "reduce", dataset_target(name))
                     ),

@@ -771,6 +771,9 @@ class DatasetStatus:
     # Handles (stage_target) of the missing runs' integrations that are stale,
     # so wait for a person to reprocess them
     stale: list[str] = field(default_factory=list)
+    # Handles of the missing runs whose job with the current inputs failed:
+    # nothing reruns those by itself, so a person retries them
+    failed: list[str] = field(default_factory=list)
 
 
 def _not_current(
@@ -992,6 +995,7 @@ def _dataset_status(config: Config, db: Database, name: str) -> DatasetStatus:
     missing: dict[int, str] = {}
     jobs: dict[int, dict] = {}
     stale: list[str] = []
+    failed: list[str] = []
     rows = {r["run"]: r for r in _runs(db)}
     for run in members:
         row = rows[run]
@@ -1022,10 +1026,12 @@ def _dataset_status(config: Config, db: Database, name: str) -> DatasetStatus:
                 stale.append(handle)
         elif job["state"] != "done":
             missing[run] = f"integrate {job['state']}"
+            if job["state"] == "failed":
+                failed.append(stage_target(config, "integrate", run, approach, crystal))
         else:
             jobs[run] = job
     complete = bool(members) and not missing
-    return DatasetStatus(name, rule, members, complete, missing, jobs, stale)
+    return DatasetStatus(name, rule, members, complete, missing, jobs, stale, failed)
 
 
 def plan_reduce(config: Config, db: Database, name: str, partial: bool = False) -> Plan:
@@ -1317,6 +1323,7 @@ class XesDatasetStatus:
     jobs: dict[int, dict]
     sums: dict[int, Path]  # each run's saved detector sum, from its xes job
     stale: list[str] = field(default_factory=list)  # as DatasetStatus.stale
+    failed: list[str] = field(default_factory=list)  # as DatasetStatus.failed
 
 
 def xes_sum(job: dict) -> Path | None:
@@ -1356,6 +1363,7 @@ def _xes_dataset_status(config: Config, db: Database, name: str) -> XesDatasetSt
     jobs: dict[int, dict] = {}
     sums: dict[int, Path] = {}
     stale: list[str] = []
+    failed: list[str] = []
     for run in xes_members(config, db, rule):
         if not jungfrau_files(config, db, run):
             continue
@@ -1380,6 +1388,8 @@ def _xes_dataset_status(config: Config, db: Database, name: str) -> XesDatasetSt
                 continue
             if job["state"] != "done":
                 missing[run] = f"xes {job['state']}"
+                if job["state"] == "failed":
+                    failed.append(stage_target(config, "xes", run, approach))
                 continue
         path = xes_sum(job)
         if path is None:
@@ -1391,7 +1401,7 @@ def _xes_dataset_status(config: Config, db: Database, name: str) -> XesDatasetSt
         jobs[run] = job
         sums[run] = path
     complete = bool(members) and not missing
-    return XesDatasetStatus(name, members, complete, missing, jobs, sums, stale)
+    return XesDatasetStatus(name, members, complete, missing, jobs, sums, stale, failed)
 
 
 def plan_xes_reduce(

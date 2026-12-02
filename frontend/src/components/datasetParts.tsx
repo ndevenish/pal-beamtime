@@ -267,6 +267,35 @@ export function StaleWaiting({
   );
 }
 
+/** Member runs whose job with the current inputs failed: nothing reruns
+ * those by itself either, so a person retries them. */
+export function FailedWaiting({
+  stage,
+  targets,
+}: {
+  stage: "integrate" | "xes";
+  targets: string[];
+}) {
+  const { queue, error } = useQueue();
+  if (!targets.length) return null;
+  const n = targets.length;
+  const what =
+    stage === "integrate" ? `integration${n === 1 ? "" : "s"}` : `XES result${n === 1 ? "" : "s"}`;
+  return (
+    <>
+      <StateChip
+        state="failed"
+        label={`${n} failed ${what}`}
+        title={`Not rerun by themselves: retry them here.\n${targets.join(", ")}`}
+      />
+      <Button variant="outlined" onClick={() => queue({ kind: "resubmit", stage, targets })}>
+        Retry {n} failed {what}
+      </Button>
+      <ErrorAlert error={error} />
+    </>
+  );
+}
+
 /** The reduce target's status, said plainly: "unresolvable" is mostly
  * runs still being integrated, which is waiting, not an error. */
 export function ReduceChip({ d }: { d: Dataset }) {
@@ -345,6 +374,7 @@ export function XesSection({ d, onReduce }: { d: Dataset; onReduce: () => void }
           {status === "unresolvable" && x.complete && ` · ${x.state.detail}`}
         </Muted>
         <StaleWaiting stage="xes" targets={x.stale} />
+        <FailedWaiting stage="xes" targets={x.failed} />
         <Box sx={{ flexGrow: 1 }} />
         {x.reduce_running != null
           ? null
@@ -480,6 +510,7 @@ export function DatasetCard({
               <ReduceChip d={d} />
               <Muted>{d.reduce.detail}</Muted>
               <StaleWaiting stage="integrate" targets={d.stale} />
+              <FailedWaiting stage="integrate" targets={d.failed} />
               <Box sx={{ flexGrow: 1 }} />
               {d.complete && d.reduce.status === "current" && (
                 <Button
