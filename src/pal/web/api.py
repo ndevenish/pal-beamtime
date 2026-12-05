@@ -3075,15 +3075,16 @@ def build_router(engine: Engine) -> APIRouter:
         },
     )
     def job_dimple_preview(job_id: int, theme: DimplePreviewTheme) -> Response:
-        with engine.lock:
-            _, out = _dimple_job(job_id)
-            path = out / f"preview-{job_id}-{theme}-v1.png"
-            try:
-                image = path.read_bytes()
-            except FileNotFoundError as e:
-                raise HTTPException(
-                    404, "No saved preview", headers={"Cache-Control": "no-store"}
-                ) from e
+        # No engine.lock: it only reads a row and a file (saved by an atomic
+        # rename), and the scheduler can hold the lock for seconds
+        _, out = _dimple_job(job_id)
+        path = out / f"preview-{job_id}-{theme}-v1.png"
+        try:
+            image = path.read_bytes()
+        except FileNotFoundError as e:
+            raise HTTPException(
+                404, "No saved preview", headers={"Cache-Control": "no-store"}
+            ) from e
         return Response(
             image,
             media_type="image/png",

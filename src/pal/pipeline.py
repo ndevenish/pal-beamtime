@@ -808,17 +808,27 @@ def frozen_integrate(
     return _newest_done(db, "integrate", run, approach)
 
 
+def _done_targets(db: Database, stage: str) -> set[str]:
+    """Targets with a finished job in a stage: one query, not one per run
+    (the scheduler asks for every dataset's members on each tick)."""
+    return _once(("done_targets", id(db), stage), lambda: db.done_targets(stage))
+
+
 def dataset_members(config: Config, db: Database, rule: DatasetRule) -> list[int]:
     """Confirmed runs that match, leaving out marked ones, except frozen runs
     with a finished integrate."""
     out = []
+    done: set[str] | None = None
     for row in _runs(db):
         if row["confirmed_at"] is None:
             continue
-        if row["bad"] and not (
-            row.get("mark") == FROZEN and frozen_integrate(db, row["run"])
-        ):
-            continue
+        if row["bad"]:
+            if row.get("mark") != FROZEN:
+                continue
+            if done is None:
+                done = _done_targets(db, "integrate")
+            if run_target(row["run"]) not in done:
+                continue
         ann = {k: row.get(k) for k in ("sample", "chip", "tags")}
         if rule.matches(row["run"], ann):
             out.append(row["run"])
@@ -837,10 +847,15 @@ def xes_members(config: Config, db: Database, rule: DatasetRule) -> list[int]:
     xes.process_marks, confirmed or not. Frozen runs with an XES result use
     it."""
     out = []
+    done: set[str] | None = None
     for row in _runs(db):
         if row["bad"]:
             if row.get("mark") == FROZEN:
-                if row["confirmed_at"] is None or not frozen_xes(db, row["run"]):
+                if row["confirmed_at"] is None:
+                    continue
+                if done is None:
+                    done = _done_targets(db, "xes")
+                if run_target(row["run"]) not in done:
                     continue
             elif row.get("mark") not in config.xes.process_marks:
                 continue

@@ -816,6 +816,16 @@ class Database:
             rows = conn.execute(sql, args).fetchall()
             return [_decode(r, JOB_JSON_FIELDS) for r in rows]
 
+    def done_targets(self, stage: str) -> set[str]:
+        """The targets of a stage with a finished job (one query, for asking
+        about many)."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT target FROM jobs WHERE stage=? AND state='done'",
+                (stage,),
+            ).fetchall()
+            return {r["target"] for r in rows}
+
     def latest_jobs(self, stage: str) -> dict[str, dict]:
         """The most recent job for every target of a stage."""
         with self.connect() as conn:
