@@ -101,6 +101,7 @@ class Engine:
         # Part of /api/version, so open pages refetch after a restart or reload
         self.started = time.time()
         self.last_scan: float | None = None
+        self._last_scan_pass: float | None = None
         self.last_tick: float | None = None
         self.loop_error: str | None = None
         self._stop = threading.Event()
@@ -164,16 +165,22 @@ class Engine:
             self.maybe_reload()
             now = time.time()
             if (
-                self.last_scan is None
-                or now - self.last_scan >= self.config.server.scan_interval
+                self._last_scan_pass is None
+                or now - self._last_scan_pass >= self.config.server.scan_interval
             ):
-                before = {r["run"] for r in self.db.runs() if r["ready_at"]}
-                self.watcher.scan()
-                self.last_scan = now
-                auto_annotate.step(self.db, time.time())
-                for row in self.db.runs():
-                    if row["ready_at"] and row["run"] not in before:
-                        self.publisher.run_ready(row["run"])
+                self._last_scan_pass = now
+                if self.config.server.watch:
+                    before = {r["run"] for r in self.db.runs() if r["ready_at"]}
+                    self.watcher.scan()
+                    self.last_scan = now
+                    auto_annotate.step(self.db, time.time())
+                    for row in self.db.runs():
+                        if row["ready_at"] and row["run"] not in before:
+                            self.publisher.run_ready(row["run"])
+                else:
+                    # Unwatched (the visit is over) nothing new arrives, and
+                    # a still-active auto-annotation runs out
+                    auto_annotate.step(self.db, time.time())
             if (
                 self.last_tick is None
                 or now - self.last_tick >= self.config.server.schedule_interval

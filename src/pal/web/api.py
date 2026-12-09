@@ -430,6 +430,9 @@ class Status(Model):
     active_jobs: int
     last_scan: float | None
     last_tick: float | None
+    watching: bool = Field(
+        description="the data directories are scanned for new files (server.watch)"
+    )
     config_error: str | None
     loop_error: str | None
     now: float
@@ -2071,6 +2074,7 @@ def build_router(engine: Engine) -> APIRouter:
             active_jobs=engine.db.count_active(),
             last_scan=engine.last_scan,
             last_tick=engine.last_tick,
+            watching=engine.config.server.watch,
             xes=engine.config.xes.enabled,
             xes_calibrations_older=(
                 sum(t.older_xes for t in _calibration_table(engine.config, engine.db))

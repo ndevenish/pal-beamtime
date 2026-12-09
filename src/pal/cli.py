@@ -184,6 +184,8 @@ def scan(config_path: Path) -> None:
 def tick(config_path: Path, backend: str | None) -> None:
     """Run one watcher pass and one scheduler pass (for cron, without `serve`).
 
+    The watcher pass is skipped when the config's `server.watch` is off.
+
     The local backend is not available here: it needs a long-running process."""
     from .publish import Publisher
     from .scheduler import Scheduler
@@ -195,7 +197,8 @@ def tick(config_path: Path, backend: str | None) -> None:
     if config.backend.kind == "local":
         raise click.ClickException("tick cannot use the local backend; use `pal serve`")
     before = {r["run"] for r in db.runs() if r["ready_at"]}
-    Watcher(config, db).scan()
+    if config.server.watch:
+        Watcher(config, db).scan()
     auto_annotate.step(db, time.time())
     publisher = Publisher(config, db)
     for row in db.runs():

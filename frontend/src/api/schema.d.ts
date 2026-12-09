@@ -3420,6 +3420,11 @@ export interface components {
       /** Visit */
       visit: string;
       /**
+       * Watching
+       * @description the data directories are scanned for new files (server.watch)
+       */
+      watching: boolean;
+      /**
        * Xes
        * @description XES (the Jungfrau) is enabled
        */

@@ -82,6 +82,10 @@ class ServerConfig(Strict):
     port: int = 8000
     scan_interval: float = 10.0
     schedule_interval: float = 10.0
+    # Watch the data directories for new and growing files. Turn it off once
+    # the visit is over: nothing is scanned any more (so nothing new becomes
+    # ready, and auto-annotations end), but processing goes on.
+    watch: bool = True
     # Commit config edits made in the web UI to git (the file must be in a repo)
     config_git_commit: bool = False
 
