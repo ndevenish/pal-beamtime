@@ -386,7 +386,8 @@ visit's own `backend.max_in_flight` still applies within the shared cap.
 A visit whose config won't load at startup is listed but not served; a
 restart tries again. The CLI's other commands work on one visit's config
 with `-c`, as before. Served on its own (`pal serve -c pal.yaml`), a visit
-is at `/<its name>/` too, and `/` goes there.
+is at `/<its name>/` too, and `/` lists just it. The logo in the header goes
+to that list.
 
 Once a visit is over, turn its file watching off (Settings, or
 `server.watch: false`): its data directories aren't scanned any more, so

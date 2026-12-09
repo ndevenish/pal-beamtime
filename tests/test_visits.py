@@ -155,7 +155,7 @@ def test_pages_are_under_their_visit(tmp_path):
         assert r.headers["location"] == "/ue_b_SFX/runs/12?x=1"
 
 
-def test_one_visit_is_redirected_to(factory, tmp_path):
+def test_root_lists_even_one_visit(factory, tmp_path):
     dist = tmp_path / "dist"
     dist.mkdir()
     (dist / "index.html").write_text("<div id=root></div>")
@@ -163,7 +163,9 @@ def test_one_visit_is_redirected_to(factory, tmp_path):
         factory.path, backend=FakeBackend(), background=False, frontend_dist=dist
     )
     with TestClient(app, follow_redirects=False) as client:
-        assert client.get("/").headers["location"] == "/ue_test_SFX/"
+        r = client.get("/")
+        assert r.status_code == 200 and "root" in r.text
+        assert client.get("/datasets").headers["location"] == "/ue_test_SFX/datasets"
 
 
 def test_visit_names(tmp_path):

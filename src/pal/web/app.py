@@ -433,9 +433,9 @@ def create_app(
 
     def old_link(path: str, request: Request) -> RedirectResponse | None:
         """Pages had no visit in their URLs before: send them to the default
-        visit's, and / to the only visit if there is just one."""
+        visit's. / is the list of visits, even of one."""
         first = path.partition("/")[0]
-        if first in PAGES or (not path and len(visits) == 1):
+        if first in PAGES:
             query = f"?{request.url.query}" if request.url.query else ""
             return RedirectResponse(f"/{visits.default}/{path}{query}")
         return None

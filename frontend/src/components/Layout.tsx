@@ -170,12 +170,20 @@ export default function Layout() {
           variant="dense"
           sx={{ gap: 2, py: 1, flexWrap: "nowrap", whiteSpace: "nowrap", overflowX: "auto" }}
         >
+          {/* Out of the visit (main.tsx's basename): another page load */}
           <Box
-            component="img"
-            src={logo}
-            alt="pal"
-            sx={{ height: 48, width: 48, my: "-6px", flexShrink: 0, borderRadius: 0.5 }}
-          />
+            component="a"
+            href="/"
+            title="All visits"
+            sx={{ display: "flex", my: "-6px", flexShrink: 0 }}
+          >
+            <Box
+              component="img"
+              src={logo}
+              alt="pal: all visits"
+              sx={{ height: 48, width: 48, borderRadius: 0.5 }}
+            />
+          </Box>
           <VisitSwitcher />
           <Box component="nav" sx={{ display: "flex", gap: 0.5, flexShrink: 0 }}>
             {NAV.filter((item) => !item.xes || s?.xes).map((item) => (
