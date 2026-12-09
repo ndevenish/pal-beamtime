@@ -8,11 +8,12 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import cast
 
 import click
 
 from . import auto_annotate
-from .config import load_config
+from .config import BackendKind, load_config
 from .db import Database
 
 DEFAULT_CONFIG = "pal.yaml"
@@ -85,8 +86,45 @@ def check(config_path: Path) -> None:
 SHUTDOWN_GRACE = 3
 
 
+def _visits_option(f):
+    return click.option(
+        "--visits",
+        "visits_path",
+        envvar="PAL_VISITS",
+        default=None,
+        type=click.Path(path_type=Path, dir_okay=False),
+        help="A visits file listing several visits' configs to serve together "
+        "(or set PAL_VISITS); instead of --config.",
+    )(f)
+
+
+def _load_visits(visits_path: Path):
+    from .visits import load_visits
+
+    try:
+        return load_visits(visits_path)
+    except FileNotFoundError:
+        raise click.ClickException(f"No visits file at {visits_path}") from None
+    except Exception as e:  # noqa: BLE001
+        raise click.ClickException(f"Invalid visits file {visits_path}:\n{e}") from e
+
+
+def _default_config(spec):
+    configs = []
+    for path in spec.visits:
+        try:
+            configs.append(load_config(path))
+        except Exception:  # noqa: BLE001
+            if len(spec.visits) == 1:
+                _load(path)  # says what is wrong
+    if not configs:
+        raise click.ClickException("No visit's config could be loaded")
+    return next((c for c in configs if c.visit.name == spec.default), configs[0])
+
+
 @main.command()
 @_config_option
+@_visits_option
 @click.option("--host", default=None)
 @click.option("--port", type=int, default=None)
 @click.option(
@@ -117,6 +155,7 @@ SHUTDOWN_GRACE = 3
 )
 def serve(
     config_path: Path,
+    visits_path: Path | None,
     host: str | None,
     port: int | None,
     backend: str | None,
@@ -124,26 +163,42 @@ def serve(
     dev: bool,
     vite_url: str,
 ) -> None:
-    """Run the web UI with the watcher and scheduler in the background."""
+    """Run the web UI with the watcher and scheduler in the background.
+
+    Serves one visit's config, or with --visits each visit the visits file
+    lists, at /<visit name>/."""
     import uvicorn
 
-    from .jobs import make_backend
-    from .web.app import RELOAD_ENV, create_app
+    from .visits import VisitsFile
+    from .web.app import LOG_FORMAT, RELOAD_ENV, VISITS_LOG_FORMAT, create_app
 
     vite = vite_url if dev else None
     if reload is None:
         reload = dev
 
-    config, _ = _load(config_path)
+    if visits_path:
+        spec = _load_visits(visits_path)
+        host = host or spec.host
+        port = port or spec.port
+    else:
+        spec = VisitsFile(visits=[Path(config_path)])
+    # Else the default visit's (or the first that loads)
+    config = _default_config(spec)
     host = host or config.server.host
     port = port or config.server.port
+    log_format = VISITS_LOG_FORMAT if len(spec.visits) > 1 else LOG_FORMAT
+    if len(spec.visits) > 1:
+        for handler in logging.getLogger().handlers:
+            handler.setFormatter(logging.Formatter(log_format))
     if reload:
         # uvicorn can only reload an app it imports itself: pass the options on
         os.environ[RELOAD_ENV] = json.dumps(
             {
                 "config": str(Path(config_path).resolve()),
+                "visits": str(Path(visits_path).resolve()) if visits_path else None,
                 "backend": backend,
                 "log_level": logging.getLogger().level,
+                "log_format": log_format,
                 "vite_url": vite,
             }
         )
@@ -157,11 +212,12 @@ def serve(
             timeout_graceful_shutdown=SHUTDOWN_GRACE,
         )
         return
-    be = None
-    if backend:
-        config.backend.kind = backend  # type: ignore[assignment]
-        be = make_backend(config)
-    app = create_app(config_path, backend=be, vite_url=vite)
+    try:
+        app = create_app(
+            spec, backend_kind=cast(BackendKind | None, backend), vite_url=vite
+        )
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
     uvicorn.run(app, host=host, port=port, timeout_graceful_shutdown=SHUTDOWN_GRACE)
 
 
@@ -180,31 +236,52 @@ def scan(config_path: Path) -> None:
 
 @main.command()
 @_config_option
+@_visits_option
 @click.option("--backend", type=click.Choice(["condor", "dry-run"]), default=None)
-def tick(config_path: Path, backend: str | None) -> None:
+def tick(config_path: Path, visits_path: Path | None, backend: str | None) -> None:
     """Run one watcher pass and one scheduler pass (for cron, without `serve`).
 
-    The watcher pass is skipped when the config's `server.watch` is off.
+    With --visits, one of each for every visit the visits file lists, under
+    its shared max_in_flight. The watcher pass is skipped when the config's
+    `server.watch` is off.
 
     The local backend is not available here: it needs a long-running process."""
     from .publish import Publisher
-    from .scheduler import Scheduler
+    from .scheduler import Scheduler, SharedLimit
     from .watcher import Watcher
 
-    config, db = _load(config_path)
-    if backend:
-        config.backend.kind = backend  # type: ignore[assignment]
-    if config.backend.kind == "local":
-        raise click.ClickException("tick cannot use the local backend; use `pal serve`")
-    before = {r["run"] for r in db.runs() if r["ready_at"]}
-    if config.server.watch:
-        Watcher(config, db).scan()
-    auto_annotate.step(db, time.time())
-    publisher = Publisher(config, db)
-    for row in db.runs():
-        if row["ready_at"] and row["run"] not in before:
-            publisher.run_ready(row["run"])
-    click.echo(json.dumps(Scheduler(config, db, listeners=[publisher]).tick()))
+    paths = [config_path]
+    shared = None
+    if visits_path:
+        spec = _load_visits(visits_path)
+        paths = spec.visits
+        shared = SharedLimit(spec.max_in_flight) if spec.max_in_flight else None
+    visits = [_load(path) for path in paths]
+    for config, _ in visits:
+        if backend:
+            config.backend.kind = backend  # type: ignore[assignment]
+        if config.backend.kind == "local":
+            raise click.ClickException(
+                "tick cannot use the local backend; use `pal serve`"
+            )
+    # Every visit counts towards the shared limit before any submits
+    schedulers = []
+    for config, db in visits:
+        publisher = Publisher(config, db)
+        schedulers.append(
+            (Scheduler(config, db, listeners=[publisher], shared=shared), publisher)
+        )
+    out = {}
+    for (config, db), (scheduler, publisher) in zip(visits, schedulers, strict=True):
+        before = {r["run"] for r in db.runs() if r["ready_at"]}
+        if config.server.watch:
+            Watcher(config, db).scan()
+        auto_annotate.step(db, time.time())
+        for row in db.runs():
+            if row["ready_at"] and row["run"] not in before:
+                publisher.run_ready(row["run"])
+        out[config.visit.name] = scheduler.tick()
+    click.echo(json.dumps(out if visits_path else out[visits[0][0].visit.name]))
 
 
 @main.command()

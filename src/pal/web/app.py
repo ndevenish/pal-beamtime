@@ -9,21 +9,23 @@ import os
 import re
 import threading
 import time
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, WebSocket
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
 from .. import auto_annotate, dcserver
-from ..config import Config, load_config
+from ..config import BackendKind, Config, load_config
 from ..config_edit import ConfigEditor
 from ..db import Database
-from ..jobs import Backend
+from ..jobs import Backend, make_backend
 from ..pipeline import all_targets, memoized, target_state
 from ..publish import Publisher
-from ..scheduler import Scheduler
+from ..scheduler import Scheduler, SharedLimit
+from ..visits import PAGES, VisitsFile, load_visits, name_problem
 from ..watcher import Watcher
 from . import api
 from .devproxy import ViteProxy
@@ -43,6 +45,9 @@ SERVER_PREFIXES = ("api/", "dcserver/", "expeye/", "docs", "openapi.json")
 
 # Set by `pal serve --reload` for app_from_env
 RELOAD_ENV = "PAL_SERVE_OPTIONS"
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+# Serving several visits, each background loop's thread is named for its visit
+VISITS_LOG_FORMAT = "%(asctime)s %(levelname)s [%(threadName)s] %(name)s: %(message)s"
 
 # Written into index.html by the Vite build (frontend/vite.config.ts)
 BUILD_META = re.compile(rb'<meta name="pal-build" content="([^"]+)"')
@@ -77,11 +82,24 @@ class Engine:
     """Owns the config, database and background loop."""
 
     def __init__(
-        self, config_path: Path, backend: Backend | None = None, background: bool = True
+        self,
+        config_path: Path,
+        backend: Backend | None = None,
+        background: bool = True,
+        shared: SharedLimit | None = None,
+        backend_kind: BackendKind | None = None,
     ):
+        """`backend_kind` overrides the config's backend (`pal serve
+        --backend`) when no `backend` is given. `shared` caps backend jobs
+        together with other visits' engines."""
         self.config_path = Path(config_path)
         self.config: Config = load_config(self.config_path)
         self.config_mtime = self.config_path.stat().st_mtime
+        # Fixed for the server's life: it is in the visit's URLs
+        self.name = self.config.visit.name
+        if backend is None and backend_kind:
+            self.config.backend.kind = backend_kind
+            backend = make_backend(self.config)
         self.config_error: str | None = None
         self.db = Database(self.config.db_path())
         self.editor = ConfigEditor(
@@ -95,6 +113,7 @@ class Engine:
             listeners=[self.publisher],
             # Without a background loop (tests), make them as each tick needs
             nexus="background" if background else "inline",
+            shared=shared,
         )
         self.watcher = Watcher(self.config, self.db)
         self.background = background
@@ -201,7 +220,7 @@ class Engine:
     def start(self) -> None:
         if self.background and self._thread is None:
             self._thread = threading.Thread(
-                target=self._loop, name="pal-loop", daemon=True
+                target=self._loop, name=f"pal-loop:{self.name}", daemon=True
             )
             self._thread.start()
 
@@ -237,62 +256,183 @@ class Engine:
         return self._lock
 
 
+class Visits:
+    """The visits one server serves, by name, in the order listed; and those
+    whose config couldn't be loaded at startup (a restart retries them)."""
+
+    def __init__(
+        self,
+        engines: list[Engine],
+        default: str | None = None,
+        unavailable: list[tuple[Path, str]] | None = None,
+        shared: SharedLimit | None = None,
+    ):
+        self.engines = {e.name: e for e in engines}
+        if len(self.engines) != len(engines):
+            names = [e.name for e in engines]
+            twice = sorted({n for n in names if names.count(n) > 1})
+            raise ValueError(f"two visits have the same name: {', '.join(twice)}")
+        if default is not None and default not in self.engines:
+            raise ValueError(f"default visit {default!r} isn't one of the visits")
+        self.default = default or engines[0].name
+        self.unavailable = unavailable or []
+        self.shared = shared
+
+    def __iter__(self):
+        return iter(self.engines.values())
+
+    def __len__(self) -> int:
+        return len(self.engines)
+
+    @property
+    def default_engine(self) -> Engine:
+        return self.engines[self.default]
+
+
+def load_engines(
+    config_paths: list[Path],
+    backend: Backend | None = None,
+    background: bool = True,
+    default: str | None = None,
+    max_in_flight: int | None = None,
+    backend_kind: BackendKind | None = None,
+    taken: set[str] | frozenset[str] = frozenset(),
+) -> Visits:
+    """An engine per visit. A visit whose config won't load is left out (and
+    listed as unavailable), unless none loads. `taken`: names that are files
+    of the frontend build, which can't be visits either."""
+    shared = SharedLimit(max_in_flight) if max_in_flight else None
+    engines: list[Engine] = []
+    unavailable: list[tuple[Path, str]] = []
+    for path in config_paths:
+        try:
+            engine = Engine(path, backend, background, shared, backend_kind)
+        except Exception as e:  # noqa: BLE001
+            if len(config_paths) == 1:
+                raise
+            logger.exception("Visit config %s not loaded", path)
+            unavailable.append((Path(path), f"{type(e).__name__}: {e}"))
+            continue
+        if problem := name_problem(engine.name, taken):
+            raise ValueError(f"{path}: {problem}")
+        engines.append(engine)
+    if not engines:
+        raise ValueError(
+            "no visit's config could be loaded: "
+            + "; ".join(f"{p}: {e}" for p, e in unavailable)
+        )
+    return Visits(engines, default, unavailable, shared)
+
+
+def _config_of(engine: Engine) -> Callable[[], Config]:
+    """The engine's current config, whenever it is asked for."""
+    return lambda: engine.config
+
+
 def app_from_env() -> FastAPI:
     """The app for `pal serve --reload`, which re-imports it on each change."""
-    from ..jobs import make_backend
-
     options = json.loads(os.environ[RELOAD_ENV])
     # A fresh process: set up logging as `pal [-v] serve` did
     logging.basicConfig(
         level=options["log_level"],
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        format=options.get("log_format") or LOG_FORMAT,
     )
-    backend = None
-    if options["backend"]:
-        config = load_config(Path(options["config"]))
-        config.backend.kind = options["backend"]  # type: ignore[assignment]
-        backend = make_backend(config)
+    if options.get("visits"):
+        spec = load_visits(options["visits"])
+    else:
+        spec = VisitsFile(visits=[Path(options["config"])])
     return create_app(
-        Path(options["config"]), backend=backend, vite_url=options.get("vite_url")
+        spec, backend_kind=options["backend"], vite_url=options.get("vite_url")
     )
 
 
 def create_app(
-    config_path: Path,
+    config: Path | VisitsFile,
     backend: Backend | None = None,
     background: bool = True,
     frontend_dist: Path | None = None,
     vite_url: str | None = None,
     vite_transport: httpx.AsyncBaseTransport | None = None,
+    backend_kind: BackendKind | None = None,
 ) -> FastAPI:
-    """With `vite_url` (`pal serve --dev`), the frontend comes from the Vite dev
-    server instead of the build in `frontend_dist`."""
-    engine = Engine(config_path, backend, background)
+    """Serve one visit's config, or each visit of a visits file. With
+    `vite_url` (`pal serve --dev`), the frontend comes from the Vite dev
+    server instead of the build in `frontend_dist`. `backend` is used by
+    every visit (tests); `backend_kind` overrides each visit's own."""
+    spec = config if isinstance(config, VisitsFile) else VisitsFile(visits=[config])
     dist = (frontend_dist or FRONTEND_DIST).resolve()
     vite = ViteProxy(vite_url, vite_transport) if vite_url else None
+    visits = load_engines(
+        spec.visits,
+        backend,
+        background,
+        default=spec.default,
+        max_in_flight=spec.max_in_flight,
+        backend_kind=backend_kind,
+        taken={p.name for p in dist.iterdir()} if dist.is_dir() else set(),
+    )
+    engine = visits.default_engine
     if not vite:
         # Dev pages have no build id, so only report one for the build
-        engine.frontend_dist = dist
+        for e in visits:
+            e.frontend_dist = dist
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        engine.start()
+        for e in visits:
+            e.start()
         yield
-        engine.stop()
+        for e in visits:
+            e.stop()
         if vite:
             await vite.aclose()
 
     app = FastAPI(title="pal", lifespan=lifespan)
+    # The default visit's: what the unprefixed /api and /dcserver serve
     app.state.engine = engine
+    app.state.visits = visits
 
-    if engine.config.features.dcserver_api:
-        app.include_router(
-            dcserver.build_router(lambda: engine.config, engine.db), prefix="/dcserver"
+    app.include_router(api.build_visits_router(visits))
+    for e in visits:
+        router = api.build_router(e)
+        dc = (
+            (
+                dcserver.build_router(_config_of(e), e.db),
+                dcserver.build_expeye_router(_config_of(e)),
+            )
+            if e.config.features.dcserver_api
+            else None
         )
-        app.include_router(
-            dcserver.build_expeye_router(lambda: engine.config), prefix="/expeye"
-        )
-    app.include_router(api.build_router(engine))
+        if e is engine:
+            # Unprefixed: as before visits, for scripts, ssx-live and tests
+            app.include_router(router)
+            if dc:
+                app.include_router(dc[0], prefix="/dcserver")
+                app.include_router(dc[1], prefix="/expeye")
+        app.include_router(router, prefix=f"/{e.name}", include_in_schema=False)
+        if dc:
+            app.include_router(
+                dc[0], prefix=f"/{e.name}/dcserver", include_in_schema=False
+            )
+            app.include_router(
+                dc[1], prefix=f"/{e.name}/expeye", include_in_schema=False
+            )
+
+    def server_path(path: str) -> bool:
+        """Whether `path` is the server's, not a page of the frontend's."""
+        first, _, rest = path.partition("/")
+        if first in visits.engines:
+            path = rest
+        return path.startswith(SERVER_PREFIXES)
+
+    def old_link(path: str, request: Request) -> RedirectResponse | None:
+        """Pages had no visit in their URLs before: send them to the default
+        visit's, and / to the only visit if there is just one."""
+        first = path.partition("/")[0]
+        if first in PAGES or (not path and len(visits) == 1):
+            query = f"?{request.url.query}" if request.url.query else ""
+            return RedirectResponse(f"/{visits.default}/{path}{query}")
+        return None
 
     if vite:
         proxy = vite
@@ -303,8 +443,12 @@ def create_app(
             include_in_schema=False,
         )
         async def frontend_dev(path: str, request: Request):
-            if path.startswith(SERVER_PREFIXES):
+            if server_path(path):
                 raise HTTPException(404)
+            if request.method in ("GET", "HEAD") and (
+                redirect := old_link(path, request)
+            ):
+                return redirect
             return await proxy.http(request, path)
 
         # Vite's hot-reload channel
@@ -317,9 +461,11 @@ def create_app(
     # The frontend: built files, and index.html for every client-side route.
     # Looked up per request, so a build while the server runs is picked up.
     @app.get("/{path:path}", include_in_schema=False)
-    def frontend(path: str):
-        if path.startswith(SERVER_PREFIXES):
+    def frontend(path: str, request: Request):
+        if server_path(path):
             raise HTTPException(404)
+        if redirect := old_link(path, request):
+            return redirect
         index = dist / "index.html"
         if not index.is_file():
             return HTMLResponse(NOT_BUILT.format(dist=dist), status_code=503)

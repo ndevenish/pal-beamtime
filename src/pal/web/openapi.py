@@ -17,6 +17,7 @@ from . import api
 
 def schema() -> dict[str, Any]:
     app = FastAPI(title="pal")
+    app.include_router(api.build_visits_router(cast(Any, None)))
     app.include_router(api.build_router(cast(Any, None)))
     return app.openapi()
 

@@ -156,7 +156,7 @@ from ..xes import (
 from .sample_labels import sample_labels, suggestion_summary
 
 if TYPE_CHECKING:
-    from .app import Engine
+    from .app import Engine, Visits
 
 DATASET_STAGE_LABELS = {
     "integrate": "Rayonix integrate",
@@ -2048,6 +2048,80 @@ def run_groups(
             )
         )
     return out
+
+
+class VisitSummary(Model):
+    name: str
+    default: bool = Field(description="the unprefixed /api and old links go here")
+    start: str | None
+    end: str | None
+    watching: bool
+    runs: int
+    pending: int
+    queued_jobs: int
+    active_jobs: int = Field(description="submitted, running or held")
+    last_activity: float | None = Field(
+        description="when a run last arrived or a job last changed"
+    )
+    config_error: str | None
+    loop_error: str | None
+
+
+class UnavailableVisit(Model):
+    config: str
+    error: str
+
+
+class VisitsOut(Model):
+    visits: list[VisitSummary]
+    unavailable: list[UnavailableVisit] = Field(
+        description="visits whose config couldn't be loaded when the server "
+        "started (a restart retries them)"
+    )
+    max_in_flight: int | None = Field(
+        description="the cap on backend jobs of all the visits together"
+    )
+    active_jobs: int = Field(description="backend jobs active in all visits")
+
+
+def _visit_summary(engine: Engine, default: bool) -> VisitSummary:
+    runs = engine.db.runs()
+    counts = engine.db.job_state_counts()
+    return VisitSummary(
+        name=engine.name,
+        default=default,
+        start=engine.config.visit.start,
+        end=engine.config.visit.end,
+        watching=engine.config.server.watch,
+        runs=len(runs),
+        pending=sum(
+            1 for r in runs if r["ready_at"] and not r["confirmed_at"] and not r["bad"]
+        ),
+        queued_jobs=counts.get("queued", 0),
+        active_jobs=sum(counts.get(s, 0) for s in ACTIVE_STATES if s != "queued"),
+        last_activity=engine.db.last_activity(),
+        config_error=engine.config_error,
+        loop_error=engine.loop_error,
+    )
+
+
+def build_visits_router(visits: Visits) -> APIRouter:
+    """The server's own API, over all the visits it serves."""
+    api = APIRouter(prefix="/api")
+
+    @api.get("/visits")
+    def list_visits() -> VisitsOut:
+        return VisitsOut(
+            visits=[_visit_summary(e, e.name == visits.default) for e in visits],
+            unavailable=[
+                UnavailableVisit(config=str(path), error=error)
+                for path, error in visits.unavailable
+            ],
+            max_in_flight=visits.shared.limit if visits.shared else None,
+            active_jobs=sum(e.scheduler.active_on_backend() for e in visits),
+        )
+
+    return api
 
 
 def build_router(engine: Engine) -> APIRouter:

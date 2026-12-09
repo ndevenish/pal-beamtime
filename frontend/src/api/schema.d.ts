@@ -1329,6 +1329,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/visits": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Visits */
+    get: operations["list_visits_api_visits_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/xes/calibrate": {
     parameters: {
       query?: never;
@@ -3505,6 +3522,13 @@ export interface components {
        */
       who?: string;
     };
+    /** UnavailableVisit */
+    UnavailableVisit: {
+      /** Config */
+      config: string;
+      /** Error */
+      error: string;
+    };
     /** ValidationError */
     ValidationError: {
       /** Context */
@@ -3536,6 +3560,62 @@ export interface components {
        * @description Opaque: changes whenever data the pages show may have changed
        */
       version: string;
+    };
+    /** VisitSummary */
+    VisitSummary: {
+      /**
+       * Active Jobs
+       * @description submitted, running or held
+       */
+      active_jobs: number;
+      /** Config Error */
+      config_error: string | null;
+      /**
+       * Default
+       * @description the unprefixed /api and old links go here
+       */
+      default: boolean;
+      /** End */
+      end: string | null;
+      /**
+       * Last Activity
+       * @description when a run last arrived or a job last changed
+       */
+      last_activity: number | null;
+      /** Loop Error */
+      loop_error: string | null;
+      /** Name */
+      name: string;
+      /** Pending */
+      pending: number;
+      /** Queued Jobs */
+      queued_jobs: number;
+      /** Runs */
+      runs: number;
+      /** Start */
+      start: string | null;
+      /** Watching */
+      watching: boolean;
+    };
+    /** VisitsOut */
+    VisitsOut: {
+      /**
+       * Active Jobs
+       * @description backend jobs active in all visits
+       */
+      active_jobs: number;
+      /**
+       * Max In Flight
+       * @description the cap on backend jobs of all the visits together
+       */
+      max_in_flight: number | null;
+      /**
+       * Unavailable
+       * @description visits whose config couldn't be loaded when the server started (a restart retries them)
+       */
+      unavailable: components["schemas"]["UnavailableVisit"][];
+      /** Visits */
+      visits: components["schemas"]["VisitSummary"][];
     };
     /** WhoBody */
     WhoBody: {
@@ -6141,6 +6221,26 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Version"];
+        };
+      };
+    };
+  };
+  list_visits_api_visits_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["VisitsOut"];
         };
       };
     };

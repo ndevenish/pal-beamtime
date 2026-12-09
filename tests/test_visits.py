@@ -1,10 +1,18 @@
 """Several visits in one server, and a visit's file watching switched off."""
 
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+from click.testing import CliRunner
 from conftest import ConfigFactory, FakeBackend
 from fastapi.testclient import TestClient
 
+from pal.cli import main
 from pal.db import Database
 from pal.scheduler import Scheduler, SharedLimit
+from pal.visits import VisitsFile, load_visits
 from pal.watcher import Watcher
 from pal.web.app import create_app
 
@@ -79,3 +87,132 @@ def test_shared_limit_caps_visits_together(tmp_path, clock):
     a.db.update_job(job["id"], state="done", finished_at=1.0)
     b.tick()
     assert len(backends[1].submitted) == 1 and shared.room() == 0
+
+
+def two_visits(tmp_path, **spec) -> tuple[VisitsFile, ConfigFactory, ConfigFactory]:
+    a = visit_factory(tmp_path, "ue_a_SFX")
+    b = visit_factory(tmp_path, "ue_b_SFX")
+    a.add_run(1)
+    b.add_run(1)
+    b.add_run(2)
+    return VisitsFile(visits=[a.path, b.path], **spec), a, b
+
+
+def scanned(app, clock):
+    for engine in app.state.visits:
+        engine.watcher.clock = clock
+        engine.watcher.scan()
+    clock.advance(20)
+    for engine in app.state.visits:
+        engine.watcher.scan()
+
+
+def test_each_visit_has_its_own_api(tmp_path, clock):
+    spec, a, b = two_visits(tmp_path, default="ue_b_SFX", max_in_flight=5)
+    app = create_app(spec, backend=FakeBackend(), background=False)
+    scanned(app, clock)
+    with TestClient(app) as client:
+        assert [r["run"] for r in client.get("/ue_a_SFX/api/runs").json()] == [1]
+        assert sorted(r["run"] for r in client.get("/ue_b_SFX/api/runs").json()) == [
+            1,
+            2,
+        ]
+        assert client.get("/ue_a_SFX/api/status").json()["visit"] == "ue_a_SFX"
+        # The unprefixed API is the default visit's
+        assert client.get("/api/status").json()["visit"] == "ue_b_SFX"
+        assert client.get("/ue_a_SFX/api/nope").status_code == 404
+        assert client.get("/ue_c_SFX/api/status").status_code != 200
+
+        # A change through one visit's API stays in that visit
+        r = client.post("/ue_a_SFX/api/annotate", json={"runs": "1", "sample": "cld"})
+        assert r.status_code == 200, r.text
+        assert app.state.visits.engines["ue_a_SFX"].db.run(1)["sample"] == "cld"
+        assert app.state.visits.engines["ue_b_SFX"].db.run(1)["sample"] is None
+
+        out = client.get("/api/visits").json()
+        assert [(v["name"], v["default"], v["runs"]) for v in out["visits"]] == [
+            ("ue_a_SFX", False, 1),
+            ("ue_b_SFX", True, 2),
+        ]
+        assert out["max_in_flight"] == 5 and out["unavailable"] == []
+        overview = client.get("/ue_a_SFX/api/config").json()
+        assert overview["features"]["shared_max_in_flight"] == 5
+
+
+def test_pages_are_under_their_visit(tmp_path):
+    spec, a, b = two_visits(tmp_path, default="ue_b_SFX")
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<div id=root></div>")
+    app = create_app(spec, backend=FakeBackend(), background=False, frontend_dist=dist)
+    with TestClient(app, follow_redirects=False) as client:
+        for route in ["/ue_a_SFX/runs/3", "/ue_b_SFX/", "/"]:
+            r = client.get(route)
+            assert r.status_code == 200 and "root" in r.text, route
+        # Old links, from before visits, go to the default visit
+        r = client.get("/runs/12?x=1")
+        assert r.status_code == 307
+        assert r.headers["location"] == "/ue_b_SFX/runs/12?x=1"
+
+
+def test_one_visit_is_redirected_to(factory, tmp_path):
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<div id=root></div>")
+    app = create_app(
+        factory.path, backend=FakeBackend(), background=False, frontend_dist=dist
+    )
+    with TestClient(app, follow_redirects=False) as client:
+        assert client.get("/").headers["location"] == "/ue_test_SFX/"
+
+
+def test_visit_names(tmp_path):
+    spec, a, b = two_visits(tmp_path)
+    b.write(visit={**b.data["visit"], "name": "ue_a_SFX"})
+    with pytest.raises(ValueError, match="same name"):
+        create_app(spec, backend=FakeBackend(), background=False)
+    b.write(visit={**b.data["visit"], "name": "runs"})
+    with pytest.raises(ValueError, match="used by the server"):
+        create_app(spec, backend=FakeBackend(), background=False)
+    b.write(visit={**b.data["visit"], "name": "ue b"})
+    with pytest.raises(ValueError, match="must start with a letter"):
+        create_app(spec, backend=FakeBackend(), background=False)
+    # Nor a file or directory of the frontend build
+    b.write(visit={**b.data["visit"], "name": "MoorhenAssets"})
+    dist = tmp_path / "dist"
+    (dist / "MoorhenAssets").mkdir(parents=True)
+    with pytest.raises(ValueError, match="used by the server"):
+        create_app(spec, backend=FakeBackend(), background=False, frontend_dist=dist)
+
+
+def test_a_visit_that_wont_load_is_listed(tmp_path):
+    spec, a, b = two_visits(tmp_path)
+    b.path.write_text("visit: [")
+    app = create_app(spec, backend=FakeBackend(), background=False)
+    with TestClient(app) as client:
+        out = client.get("/api/visits").json()
+        assert [v["name"] for v in out["visits"]] == ["ue_a_SFX"]
+        assert out["unavailable"][0]["config"] == str(b.path)
+
+
+def test_visits_file(tmp_path):
+    (tmp_path / "v").mkdir()
+    path = tmp_path / "v" / "visits.yaml"
+    path.write_text("visits: [../a/pal.yaml, /x/pal.yaml]\nmax_in_flight: 3\n")
+    spec = load_visits(path)
+    assert spec.visits == [tmp_path / "a" / "pal.yaml", Path("/x/pal.yaml")]
+    path.write_text("visits: []\n")
+    with pytest.raises(ValueError, match="at least one"):
+        load_visits(path)
+
+
+def test_tick_visits(tmp_path, clock):
+    spec, a, b = two_visits(tmp_path, max_in_flight=2)
+    path = tmp_path / "visits.yaml"
+    path.write_text(yaml.safe_dump({"visits": [str(a.path), str(b.path)]}))
+    result = CliRunner().invoke(
+        main, ["tick", "--visits", str(path), "--backend", "dry-run"]
+    )
+    assert result.exit_code == 0, result.output
+    assert set(json.loads(result.output)) == {"ue_a_SFX", "ue_b_SFX"}
+    assert len(Database(b.load().db_path()).runs()) == 2

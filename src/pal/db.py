@@ -320,6 +320,18 @@ class Database:
             row = conn.execute("SELECT value FROM meta WHERE key='version'").fetchone()
             return int(row[0]) if row else 0
 
+    def last_activity(self) -> float | None:
+        """When a run was last first seen or a job last made, started or
+        finished: for telling visits apart by how recently they were used."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT MAX(t) FROM ("
+                " SELECT MAX(first_seen) AS t FROM runs"
+                " UNION ALL SELECT MAX(MAX(created_at,"
+                "  COALESCE(started_at, 0), COALESCE(finished_at, 0))) FROM jobs)"
+            ).fetchone()
+            return row[0]
+
     # Runs and files
 
     def upsert_file(
@@ -863,6 +875,15 @@ class Database:
                 (stage, target, input_hash),
             ).fetchone()
             return _decode(row, JOB_JSON_FIELDS)
+
+    def job_state_counts(self) -> dict[str, int]:
+        with self.connect() as conn:
+            return {
+                state: int(n)
+                for state, n in conn.execute(
+                    "SELECT state, COUNT(*) FROM jobs GROUP BY state"
+                )
+            }
 
     def count_active(
         self, backend: str | None = None, exclude_backend: str | None = None

@@ -242,8 +242,11 @@ class CondorConfig(Strict):
         return self.request_memory.get(stage, DEFAULT_REQUEST_MEMORY)
 
 
+BackendKind = Literal["condor", "local", "dry-run"]
+
+
 class BackendConfig(Strict):
-    kind: Literal["condor", "local", "dry-run"] = "condor"
+    kind: BackendKind = "condor"
     max_in_flight: int = 50
     local_workers: int = 2
     condor: CondorConfig = CondorConfig()
