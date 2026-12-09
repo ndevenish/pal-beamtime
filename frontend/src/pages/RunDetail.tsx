@@ -13,6 +13,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link as RouterLink, useParams } from "react-router";
 import { call, client } from "../api/client";
+import { useRunsLocked } from "../api/queries";
 import { useSampleDisplays } from "../api/samples";
 import {
   ErrorAlert,
@@ -46,6 +47,7 @@ export default function RunDetail() {
   const [approachAnchor, setApproachAnchor] = useState<HTMLElement | null>(null);
   const { who } = useWho();
   const queryClient = useQueryClient();
+  const locked = useRunsLocked();
   const assign = useMutation({
     mutationFn: (sample: string) =>
       call(client.POST("/api/annotate", { body: { runs: String(run), sample, who } })),
@@ -228,7 +230,7 @@ export default function RunDetail() {
                   ) : (
                     <Muted>Not characterised yet.</Muted>
                   )}
-                  {d.suggestion?.sample && !r.sample && (
+                  {d.suggestion?.sample && !r.sample && !locked && (
                     <Button variant="outlined" onClick={() => assign.mutate(d.suggestion!.sample!)}>
                       Use {sampleLabel(d.suggestion.sample)}
                     </Button>

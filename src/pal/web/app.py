@@ -195,14 +195,18 @@ class Engine:
                     before = {r["run"] for r in self.db.runs() if r["ready_at"]}
                     self.watcher.scan()
                     self.last_scan = now
-                    auto_annotate.step(self.db, time.time())
+                    auto_annotate.step(
+                        self.db, time.time(), self.config.server.runs_locked
+                    )
                     for row in self.db.runs():
                         if row["ready_at"] and row["run"] not in before:
                             self.publisher.run_ready(row["run"])
                 else:
                     # Unwatched (the visit is over) nothing new arrives, and
                     # a still-active auto-annotation runs out
-                    auto_annotate.step(self.db, time.time())
+                    auto_annotate.step(
+                        self.db, time.time(), self.config.server.runs_locked
+                    )
             if (
                 self.last_tick is None
                 or now - self.last_tick >= self.config.server.schedule_interval

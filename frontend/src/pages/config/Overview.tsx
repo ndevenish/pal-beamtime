@@ -60,6 +60,42 @@ function WatchSwitch({ watching }: { watching: boolean }) {
   );
 }
 
+/** Runs locked (server.runs_locked): their metadata can't be changed any
+ * more. Saved straight away, like a note. */
+function RunsLockedSwitch({ locked }: { locked: boolean }) {
+  const { who } = useWho();
+  const notify = useNotify();
+  const queryClient = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: (locked: boolean) =>
+      call(client.POST("/api/config/runs-locked", { body: { locked, who } })),
+    onSuccess: (_, locked) => {
+      notify(locked ? "Runs locked" : "Runs unlocked");
+      queryClient.invalidateQueries();
+    },
+  });
+  return (
+    <>
+      <FormControlLabel
+        control={
+          <Switch
+            checked={locked}
+            disabled={mutation.isPending}
+            onChange={(e) => mutation.mutate(e.target.checked)}
+          />
+        }
+        label={locked ? "Locked" : "Unlocked"}
+        title={
+          locked
+            ? "Let the runs be annotated, marked and confirmed again"
+            : "Lock once the runs are settled: no annotating, marking or (un)confirming, and no auto-annotation. Processing goes on."
+        }
+      />
+      <ErrorAlert error={mutation.error} title="Not saved." />
+    </>
+  );
+}
+
 export default function Overview() {
   const config = useConfigOverview();
   const { samples, sampleLabel } = useSampleDisplays();
@@ -122,6 +158,7 @@ export default function Overview() {
               <TableBody>
                 {[
                   ["Watch for new files", <WatchSwitch key="watch" watching={f.watching} />],
+                  ["Runs locked", <RunsLockedSwitch key="locked" locked={f.runs_locked} />],
                   [
                     "Backend",
                     `${f.backend} (max ${f.max_in_flight} in flight` +

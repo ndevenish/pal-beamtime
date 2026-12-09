@@ -68,6 +68,7 @@ from ..config_edit import (
     set_dataset,
     set_dataset_note,
     set_range_table,
+    set_runs_locked,
     set_sample,
     set_watch,
     split_list,
@@ -434,6 +435,9 @@ class Status(Model):
     watching: bool = Field(
         description="the data directories are scanned for new files (server.watch)"
     )
+    runs_locked: bool = Field(
+        description="the runs' metadata can't be changed (server.runs_locked)"
+    )
     config_error: str | None
     loop_error: str | None
     now: float
@@ -744,6 +748,11 @@ class NoteBody(Model):
 class WatchBody(Model):
     who: str = ""
     watch: bool
+
+
+class RunsLockedBody(Model):
+    who: str = ""
+    locked: bool
 
 
 class DatasetFavorites(Model):
@@ -1200,6 +1209,9 @@ class Features(Model):
     max_in_flight: int
     watching: bool = Field(
         description="the data directories are scanned for new files (server.watch)"
+    )
+    runs_locked: bool = Field(
+        description="the runs' metadata can't be changed (server.runs_locked)"
     )
     shared_max_in_flight: int | None = Field(
         description="the cap on backend jobs of all the visits served together "
@@ -1979,6 +1991,14 @@ def _stale_groups(db: Database, found: dict[str, list]) -> list[RunGroupOut]:
     )
 
 
+def _unlocked(engine: Engine) -> None:
+    """Refuse a change to the runs' metadata while they are locked."""
+    if engine.config.server.runs_locked:
+        raise HTTPException(
+            409, ["The runs are locked: unlock them in Settings to change them"]
+        )
+
+
 def _save_note(engine: Engine, edit: Edit, message: str, who: str) -> Committed:
     """A note, saved straight to the config (backed up and logged like any
     edit): a note changes nothing about processing, so there is nothing
@@ -2065,6 +2085,7 @@ class VisitSummary(Model):
     start: str | None
     end: str | None
     watching: bool
+    runs_locked: bool
     runs: int
     pending: int
     queued_jobs: int
@@ -2103,6 +2124,7 @@ def _visit_summary(engine: Engine, default: bool) -> VisitSummary:
         start=engine.config.visit.start,
         end=engine.config.visit.end,
         watching=engine.config.server.watch,
+        runs_locked=engine.config.server.runs_locked,
         runs=len(runs),
         pending=sum(
             1 for r in runs if r["ready_at"] and not r["confirmed_at"] and not r["bad"]
@@ -2164,6 +2186,7 @@ def build_router(engine: Engine) -> APIRouter:
             last_scan=engine.last_scan,
             last_tick=engine.last_tick,
             watching=engine.config.server.watch,
+            runs_locked=engine.config.server.runs_locked,
             xes=engine.config.xes.enabled,
             xes_calibrations_older=(
                 sum(t.older_xes for t in _calibration_table(engine.config, engine.db))
@@ -2466,6 +2489,7 @@ def build_router(engine: Engine) -> APIRouter:
     @api.post("/annotate")
     def annotate(body: AnnotateBody, request: Request) -> Annotated:
         """Set annotation fields on runs. Empty fields are left unchanged."""
+        _unlocked(engine)
         try:
             open_from = [r.start for r in parse_run_list(body.runs) if r.end is None]
             seen = (r["run"] for r in engine.db.runs())
@@ -2569,6 +2593,7 @@ def build_router(engine: Engine) -> APIRouter:
     ) -> AutoAnnotationStatus:
         """Stop at `at`: apply the rule to the runs from its start to `at`,
         then drop it, so its range is closed at `at` instead of open-ended."""
+        _unlocked(engine)
         active = engine.db.auto_annotation()
         if active is None:
             raise HTTPException(409, ["No auto-annotation to stop"])
@@ -2589,6 +2614,7 @@ def build_router(engine: Engine) -> APIRouter:
 
     @api.post("/unconfirm")
     def unconfirm(body: RunsBody) -> Annotated:
+        _unlocked(engine)
         run_list = _ranges(body.runs, engine.db)
         engine.db.unconfirm(run_list)
         return Annotated(runs=run_list)
@@ -2596,6 +2622,7 @@ def build_router(engine: Engine) -> APIRouter:
     @api.post("/mark")
     def mark(body: MarkBody, request: Request) -> Annotated:
         """Mark runs as not for processing, with a reason, or unmark them."""
+        _unlocked(engine)
         run_list = _ranges(body.runs, engine.db)
         if body.mark is not None and body.mark not in engine.config.marks:
             raise _invalid(
@@ -2668,6 +2695,7 @@ def build_router(engine: Engine) -> APIRouter:
     @api.post("/pending/apply-suggestions")
     def apply_suggestions(body: WhoBody, request: Request) -> Applied:
         """Set the suggested sample on every pending run that has none yet."""
+        _unlocked(engine)
         by_sample: dict[str, list[int]] = {}
         for item in pending_items():
             s = item.suggestion
@@ -2681,6 +2709,7 @@ def build_router(engine: Engine) -> APIRouter:
     @api.post("/confirm")
     def confirm(body: ConfirmBody, request: Request) -> Confirmed:
         """Confirm runs. Runs with unresolved metadata are refused, never confirmed."""
+        _unlocked(engine)
         candidates = list(body.runs)
         if body.range:
             candidates.extend(_ranges(body.range, engine.db))
@@ -2823,6 +2852,23 @@ def build_router(engine: Engine) -> APIRouter:
             "Watch for new files" if body.watch else "Stop watching for new files",
             who(request, body.who),
         )
+
+    @api.post("/config/runs-locked")
+    def config_runs_locked(body: RunsLockedBody, request: Request) -> Committed:
+        """Lock the runs' metadata (`server.runs_locked`), or unlock it,
+        straight away like a note. Locking ends an active auto-annotation."""
+        by = who(request, body.who)
+        committed = _save_note(
+            engine,
+            set_runs_locked(body.locked),
+            "Lock the runs" if body.locked else "Unlock the runs",
+            by,
+        )
+        if body.locked:
+            with engine.lock:
+                engine.db.end_auto_annotation(time.time(), by, "runs locked")
+            engine.invalidate()
+        return committed
 
     @api.post("/datasets/{name}/reduce")
     def reduce_now(name: str, body: ReduceBody, request: Request) -> Outcome:
@@ -3506,6 +3552,7 @@ def _config_routes(
                 backend=cfg.backend.kind,
                 max_in_flight=cfg.backend.max_in_flight,
                 watching=cfg.server.watch,
+                runs_locked=cfg.server.runs_locked,
                 shared_max_in_flight=(
                     engine.scheduler.shared.limit if engine.scheduler.shared else None
                 ),

@@ -174,6 +174,12 @@ export default function Layout() {
                 not watching
               </span>
             )}
+            {s.runs_locked && (
+              <span title="This visit's runs can't be annotated, marked or confirmed: see Settings">
+                {" "}
+                · runs locked
+              </span>
+            )}
           </Typography>
         )}
         <Box sx={{ display: "flex", alignItems: "center", flexShrink: 0, gap: 0.5 }}>

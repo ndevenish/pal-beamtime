@@ -395,6 +395,22 @@ def set_watch(watch: bool) -> Edit:
     return edit
 
 
+def set_runs_locked(locked: bool) -> Edit:
+    """Lock the runs' metadata (`server.runs_locked`), or unlock it. Left out
+    when unlocked, the default."""
+
+    def edit(doc: CommentedMap) -> None:
+        server = _section(doc, "server")
+        if locked:
+            server["runs_locked"] = True
+        else:
+            server.pop("runs_locked", None)
+            if not server:
+                del doc["server"]
+
+    return edit
+
+
 RANGE_KINDS = ("geometry", "mask", "distance", "xes_calibration")
 
 

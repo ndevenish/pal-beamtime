@@ -46,6 +46,13 @@ def _load(config_path: Path):
     return config, Database(config.db_path())
 
 
+def _unlocked(config) -> None:
+    if config.server.runs_locked:
+        raise click.ClickException(
+            "The runs are locked (server.runs_locked): their metadata can't change"
+        )
+
+
 def _runs(text: str) -> list[int]:
     from .ranges import expand_closed
 
@@ -276,7 +283,7 @@ def tick(config_path: Path, visits_path: Path | None, backend: str | None) -> No
         before = {r["run"] for r in db.runs() if r["ready_at"]}
         if config.server.watch:
             Watcher(config, db).scan()
-        auto_annotate.step(db, time.time())
+        auto_annotate.step(db, time.time(), config.server.runs_locked)
         for row in db.runs():
             if row["ready_at"] and row["run"] not in before:
                 publisher.run_ready(row["run"])
@@ -464,6 +471,7 @@ def render(config_path: Path, stage: str, target: str) -> None:
 def annotate(config_path, runs, sample, chip, tags, notes, clear, who) -> None:
     """Set sample, chip, tags or notes on RUNS (e.g. 2362-2387,2400)."""
     config, db = _load(config_path)
+    _unlocked(config)
     changes: dict = {}
     for field, value in (
         ("sample", sample),
@@ -492,6 +500,7 @@ def confirm(config_path: Path, runs: str, who: str) -> None:
     from .pipeline import Unresolvable, plan_integrate
 
     config, db = _load(config_path)
+    _unlocked(config)
     ok, refused = [], {}
     for run in _runs(runs):
         try:

@@ -86,6 +86,9 @@ class ServerConfig(Strict):
     # the visit is over: nothing is scanned any more (so nothing new becomes
     # ready, and auto-annotations end), but processing goes on.
     watch: bool = True
+    # Lock the runs' metadata once the visit's runs are settled: no annotating,
+    # marking or (un)confirming, and no auto-annotation; processing goes on.
+    runs_locked: bool = False
     # Commit config edits made in the web UI to git (the file must be in a repo)
     config_git_commit: bool = False
 

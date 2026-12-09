@@ -1864,3 +1864,51 @@ def test_dataset_space_group_override_warns_before_save(app_client):
     )
     assert invalid.status_code == 400
     assert "angles 90" in str(invalid.json()["detail"])
+
+
+def test_locked_runs_refuse_metadata_changes(app_client, factory):
+    client, engine = app_client
+    client.post("/api/annotate", json={"runs": "5-", "chip": "z"})
+    assert client.get("/api/auto-annotation").json()["active"] is not None
+
+    r = client.post("/api/config/runs-locked", json={"locked": True, "who": "me"})
+    assert r.status_code == 200, r.text
+    assert "runs_locked: true" in factory.path.read_text()
+    assert client.get("/api/status").json()["runs_locked"] is True
+    assert client.get("/api/config").json()["features"]["runs_locked"] is True
+    # Locking ends the auto-annotation
+    last = client.get("/api/auto-annotation").json()["last"]
+    assert last["end_reason"] == "runs locked" and last["ended_by"] == "me"
+
+    for path, body in [
+        ("/api/annotate", {"runs": "2", "chip": "a"}),
+        ("/api/mark", {"runs": "2", "mark": "bad"}),
+        ("/api/confirm", {"runs": [2]}),
+        ("/api/unconfirm", {"runs": "2"}),
+        ("/api/pending/apply-suggestions", {}),
+        ("/api/auto-annotation/stop-at", {"at": 5}),
+    ]:
+        r = client.post(path, json=body)
+        assert r.status_code == 409, (path, r.text)
+    row = engine.db.run(2)
+    assert row["chip"] is None and not row["bad"] and row["confirmed_at"] is None
+
+    client.post("/api/config/runs-locked", json={"locked": False})
+    assert "runs_locked" not in factory.path.read_text()
+    assert (
+        client.post("/api/annotate", json={"runs": "2", "chip": "a"}).status_code == 200
+    )
+
+
+def test_locked_runs_end_an_auto_annotation_on_the_next_pass(app_client, factory):
+    client, engine = app_client
+    client.post("/api/annotate", json={"runs": "5-", "chip": "z"})
+    factory.write(server={**factory.data["server"], "runs_locked": True})
+    engine.maybe_reload(force=True)
+    with engine.db.connect() as conn:
+        conn.execute("INSERT INTO runs(run, first_seen) VALUES (5, ?)", (time.time(),))
+    engine._last_scan_pass = None
+    engine.step()
+    assert engine.db.run(5)["chip"] is None
+    last = client.get("/api/auto-annotation").json()["last"]
+    assert last["end_reason"] == "runs locked"

@@ -95,6 +95,13 @@ export default function Visits() {
                               title="Its data directories aren't scanned for new files (server.watch)"
                             />
                           )}
+                          {v.runs_locked && (
+                            <Chip
+                              size="small"
+                              label="runs locked"
+                              title="Its runs' metadata can't be changed (server.runs_locked)"
+                            />
+                          )}
                           {(v.config_error || v.loop_error) && (
                             <Chip
                               size="small"

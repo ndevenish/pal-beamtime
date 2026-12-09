@@ -63,6 +63,12 @@ export function useStatus() {
   });
 }
 
+/** Whether the visit's runs are locked (server.runs_locked): their metadata
+ * (sample, chip, tags, notes, marks, confirmation) can't be changed. */
+export function useRunsLocked(): boolean {
+  return useStatus().data?.runs_locked ?? false;
+}
+
 export function useConfigOverview() {
   return useQuery({
     queryKey: ["config"],

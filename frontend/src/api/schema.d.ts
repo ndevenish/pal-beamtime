@@ -409,6 +409,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/config/runs-locked": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Config Runs Locked
+     * @description Lock the runs' metadata (`server.runs_locked`), or unlock it,
+     *     straight away like a note. Locking ends an active auto-annotation.
+     */
+    post: operations["config_runs_locked_api_config_runs_locked_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/config/samples": {
     parameters: {
       query?: never;
@@ -2307,6 +2328,11 @@ export interface components {
       /** Rabbitmq */
       rabbitmq: boolean;
       /**
+       * Runs Locked
+       * @description the runs' metadata can't be changed (server.runs_locked)
+       */
+      runs_locked: boolean;
+      /**
        * Shared Max In Flight
        * @description the cap on backend jobs of all the visits served together (visits.yaml), if there is one
        */
@@ -3230,6 +3256,16 @@ export interface components {
       /** Runs */
       runs: string;
     };
+    /** RunsLockedBody */
+    RunsLockedBody: {
+      /** Locked */
+      locked: boolean;
+      /**
+       * Who
+       * @default
+       */
+      who?: string;
+    };
     /** SampleBody */
     SampleBody: {
       /** Base Hash */
@@ -3465,6 +3501,11 @@ export interface components {
       ready: number;
       /** Runs */
       runs: number;
+      /**
+       * Runs Locked
+       * @description the runs' metadata can't be changed (server.runs_locked)
+       */
+      runs_locked: boolean;
       /** Visit */
       visit: string;
       /**
@@ -3618,6 +3659,8 @@ export interface components {
       queued_jobs: number;
       /** Runs */
       runs: number;
+      /** Runs Locked */
+      runs_locked: boolean;
       /** Start */
       start: string | null;
       /** Watching */
@@ -4742,6 +4785,39 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Preview"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  config_runs_locked_api_config_runs_locked_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RunsLockedBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Committed"];
         };
       };
       /** @description Validation Error */

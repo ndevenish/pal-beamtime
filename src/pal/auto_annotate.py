@@ -92,12 +92,16 @@ def rule_expiry(db: Database, rule: dict) -> Expiry:
     return expiry([r["first_seen"] for r in db.runs()], rule["created_at"])
 
 
-def step(db: Database, now: float) -> list[int]:
+def step(db: Database, now: float, locked: bool = False) -> list[int]:
     """Expire the active auto-annotation if runs have stopped arriving, else
     apply it to runs first seen since it last ran. Run after each scan;
-    returns the runs annotated."""
+    returns the runs annotated. With the runs `locked` (server.runs_locked)
+    it ends instead, applying nothing."""
     rule = db.auto_annotation()
     if rule is None:
+        return []
+    if locked:
+        db.end_auto_annotation(now, None, "runs locked")
         return []
     runs = db.runs()
     seen_before = [

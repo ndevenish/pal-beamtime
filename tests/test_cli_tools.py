@@ -103,6 +103,19 @@ def test_dimple_blob_parsing():
     assert parse_dimple_blobs("blobs: [[1, 2\n") == []
 
 
+def test_cli_refuses_locked_runs(factory):
+    factory.add_run(1)
+    factory.write(server={**factory.data["server"], "runs_locked": True})
+    runner = CliRunner()
+    cfg = str(factory.path)
+    for args in (
+        ["annotate", "-c", cfg, "1", "--chip", "a"],
+        ["confirm", "-c", cfg, "1"],
+    ):
+        result = runner.invoke(main, args)
+        assert result.exit_code != 0 and "locked" in result.output, result.output
+
+
 def test_cli_flow(factory, tmp_path):
     runner = CliRunner()
     cfg = str(factory.path)

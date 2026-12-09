@@ -19,9 +19,10 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import SearchIcon from "@mui/icons-material/Search";
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { call, client, type Schemas } from "../api/client";
-import { useConfigOverview } from "../api/queries";
+import { useConfigOverview, useRunsLocked } from "../api/queries";
 import { useSampleDisplays, type SampleLabel } from "../api/samples";
 import { AutoAnnotationBanner } from "../components/AutoAnnotation";
+import { RunsLockedAlert } from "../components/RunsLocked";
 import {
   DataTable,
   type Checked,
@@ -582,6 +583,7 @@ export default function Runs() {
       ),
   });
   const config = useConfigOverview();
+  const locked = useRunsLocked();
   const { who } = useWho();
   const notify = useNotify();
   const queryClient = useQueryClient();
@@ -742,6 +744,7 @@ export default function Runs() {
   return (
     <>
       <PageTitle>Runs</PageTitle>
+      <RunsLockedAlert what="annotated, marked or unconfirmed" />
       <Paper
         variant="outlined"
         component="form"
@@ -784,6 +787,7 @@ export default function Runs() {
           label="Sample"
           value={fields.sample}
           onChange={set("sample")}
+          disabled={locked}
           sx={{ flex: "0 1 180px", minWidth: 120 }}
         >
           <MenuItem value="">
@@ -802,6 +806,7 @@ export default function Runs() {
           label="Chip"
           value={fields.chip}
           onChange={set("chip")}
+          disabled={locked}
           helperText="- to remove"
           sx={{ flex: "0 1 100px", minWidth: 70 }}
         />
@@ -810,6 +815,7 @@ export default function Runs() {
           onChange={setTags}
           options={knownTags}
           allowRemove
+          disabled={locked}
           placeholder="tag, or -tag to remove"
           // As wide as its pills, on one line: Notes gives way
           sx={{
@@ -822,17 +828,22 @@ export default function Runs() {
           label="Notes"
           value={fields.notes}
           onChange={set("notes")}
+          disabled={locked}
           sx={{ flex: "1 1 200px", minWidth: 80 }}
         />
         <Box className="buttons">
-          <Button type="submit" variant="contained" disabled={!runsText || annotate.isPending}>
+          <Button
+            type="submit"
+            variant="contained"
+            disabled={!runsText || locked || annotate.isPending}
+          >
             Annotate
           </Button>
         </Box>
         <Box className="buttons" sx={{ ml: "auto" }}>
           <Button
             variant="outlined"
-            disabled={!runsText || mark.isPending}
+            disabled={!runsText || locked || mark.isPending}
             endIcon={<ArrowDropDownIcon />}
             onClick={(e) => setMarkMenu(e.currentTarget)}
           >
@@ -898,7 +909,11 @@ export default function Runs() {
           </Menu>
           <Tooltip title="Send back to Pending: no new jobs until confirmed again, and out of its datasets. Results are kept.">
             <span>
-              <Button variant="outlined" disabled={!runsText} onClick={() => unconfirm.mutate()}>
+              <Button
+                variant="outlined"
+                disabled={!runsText || locked}
+                onClick={() => unconfirm.mutate()}
+              >
                 Unconfirm
               </Button>
             </span>

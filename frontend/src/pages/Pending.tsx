@@ -25,6 +25,7 @@ import {
 import { GroupToggle, useOpenGroups } from "../components/GroupToggle";
 import { ACTIVE_JOBS } from "../components/jobLaunch";
 import { useNotify } from "../components/notify";
+import { RunsLockedAlert } from "../components/RunsLocked";
 import { SuggestionChip } from "../components/Suggestion";
 import { plural } from "../format";
 import { useWho } from "../who";
@@ -38,7 +39,7 @@ function CharacteriseCell({
   sampleLabel,
 }: {
   item: Item;
-  onUse: (sample: string) => void;
+  onUse?: (sample: string) => void;
   sampleLabel: SampleLabel;
 }) {
   const { suggestion: s, characterise_job: job, run } = item;
@@ -46,7 +47,7 @@ function CharacteriseCell({
     return (
       <>
         <SuggestionChip suggestion={s} sampleName={sampleLabel(s.sample)} />{" "}
-        {s.sample && !run.sample && (
+        {s.sample && !run.sample && onUse && (
           <Button variant="outlined" onClick={() => onUse(s.sample!)}>
             Use {sampleLabel(s.sample)}
           </Button>
@@ -69,6 +70,7 @@ function CharacteriseCell({
 
 export default function Pending() {
   const status = useStatus();
+  const locked = status.data?.runs_locked ?? false;
   const pending = useQuery({
     queryKey: ["pending"],
     queryFn: () => call(client.GET("/api/pending")),
@@ -147,7 +149,9 @@ export default function Pending() {
                   <CharacteriseCell
                     item={item}
                     sampleLabel={sampleLabel}
-                    onUse={(sample) => assignSample.mutate({ run: run.run, sample })}
+                    onUse={
+                      locked ? undefined : (sample) => assignSample.mutate({ run: run.run, sample })
+                    }
                   />
                 </TableCell>
               )}
@@ -206,16 +210,17 @@ export default function Pending() {
                 A suggestion only fills in the sample; you still confirm.
               </Typography>
             )}
+            <RunsLockedAlert what="confirmed" />
             <ErrorAlert error={confirm.error ?? assignSample.error ?? applyAll.error} />
             <Box sx={{ display: "flex", gap: 1, mb: 1.5 }}>
               <Button
                 variant="contained"
-                disabled={!selected.length || confirm.isPending}
+                disabled={!selected.length || locked || confirm.isPending}
                 onClick={() => confirm.mutate(selected)}
               >
                 Confirm {selected.length ? plural(selected.length, "run") : "selected"}
               </Button>
-              {nSuggested > 0 && (
+              {nSuggested > 0 && !locked && (
                 <Button variant="outlined" onClick={() => applyAll.mutate()}>
                   Use the suggested sample for {plural(nSuggested, "run")}
                 </Button>

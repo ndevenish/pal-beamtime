@@ -78,7 +78,9 @@ Restarting the server is safe: condor and frontend jobs keep running and are
 picked up again. Jobs of the `local` backend are marked failed on restart.
 
 The visit's pages are at `/<visit name>/`; `/` lists the visits served. When the
-visit ends, turn off file watching in Settings (`server.watch: false`).
+visit ends, turn off file watching in Settings (`server.watch: false`), and
+once its runs are settled, lock them there (`server.runs_locked: true`) so
+nobody changes their samples, tags, marks or confirmation by mistake.
 To serve several visits from one server, list their configs in a visits
 file and run `pal serve --visits visits.yaml` (README, "Several visits").
 

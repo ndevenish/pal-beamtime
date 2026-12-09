@@ -190,6 +190,8 @@ def build_router(get_config: Callable[[], Config], db: Database) -> APIRouter:
         config = get_config()
         if db.run(run) is None:
             raise HTTPException(404, f"Unknown data collection {run}")
+        if config.server.runs_locked:
+            raise HTTPException(409, "The runs are locked: their samples can't change")
         by_id = {v: k for k, v in sample_ids(config).items()}
         key = by_id.get(int(body.get("blSampleId", -1)))
         if key is None:
