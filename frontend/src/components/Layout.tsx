@@ -1,17 +1,29 @@
+import ArrowDropDownIcon from "@mui/icons-material/ArrowDropDown";
 import SettingsIcon from "@mui/icons-material/SettingsOutlined";
 import AppBar from "@mui/material/AppBar";
 import Alert from "@mui/material/Alert";
 import Badge from "@mui/material/Badge";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Divider from "@mui/material/Divider";
 import IconButton from "@mui/material/IconButton";
+import Menu from "@mui/material/Menu";
+import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import Toolbar from "@mui/material/Toolbar";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
-import { isOutdated, ownBuild, ownCommit, useLiveUpdates, useStatus } from "../api/queries";
+import { visit, visitHref } from "../api/client";
+import {
+  isOutdated,
+  ownBuild,
+  ownCommit,
+  useLiveUpdates,
+  useStatus,
+  useVisits,
+} from "../api/queries";
 import { ago } from "../format";
 import { usesRoseTheme } from "../theme";
 import { setSiteTitle } from "../title";
@@ -59,6 +71,47 @@ function mightBeEditing(pathname: string): boolean {
 function buildTime(id: string | null): string {
   const m = id?.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})/);
   return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]} UTC` : "dev server";
+}
+
+/** The visit's name; with other visits on the server, a menu to go to one
+ * of them, at the same section (another page load: api/client.ts). */
+function VisitSwitcher() {
+  const visits = useVisits();
+  const { pathname } = useLocation();
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const others = visits.data?.visits.filter((v) => v.name !== visit) ?? [];
+  const name = <Typography sx={{ fontWeight: 600 }}>{visit}</Typography>;
+  if (!others.length) return name;
+  const section = pathname.split("/")[1] ?? "";
+  return (
+    <>
+      <Button
+        color="inherit"
+        onClick={(e) => setAnchor(e.currentTarget)}
+        endIcon={<ArrowDropDownIcon />}
+        title="Go to another visit"
+        sx={{ textTransform: "none", flexShrink: 0 }}
+      >
+        {name}
+      </Button>
+      <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
+        {others.map((v) => (
+          <MenuItem key={v.name} component="a" href={visitHref(v.name, section)}>
+            {v.name}
+            {v.pending > 0 && (
+              <Typography component="span" color="warning.main" sx={{ ml: 1 }}>
+                {v.pending} pending
+              </Typography>
+            )}
+          </MenuItem>
+        ))}
+        <Divider />
+        <MenuItem component="a" href="/">
+          All visits
+        </MenuItem>
+      </Menu>
+    </>
+  );
 }
 
 export default function Layout() {
@@ -123,7 +176,7 @@ export default function Layout() {
             alt="pal"
             sx={{ height: 48, width: 48, my: "-6px", flexShrink: 0, borderRadius: 0.5 }}
           />
-          <Typography sx={{ fontWeight: 600 }}>{s?.visit ?? "…"}</Typography>
+          <VisitSwitcher />
           <Box component="nav" sx={{ display: "flex", gap: 0.5, flexShrink: 0 }}>
             {NAV.filter((item) => !item.xes || s?.xes).map((item) => (
               <Button
@@ -164,7 +217,14 @@ export default function Layout() {
           <WhoField />
           {s && (
             <Typography variant="body2" color="text.secondary">
-              {s.active_jobs} active · scan {ago(v?.last_scan, v?.now) || "not yet"}
+              {s.active_jobs} active ·{" "}
+              {s.watching ? (
+                `scan ${ago(v?.last_scan, v?.now) || "not yet"}`
+              ) : (
+                <span title="This visit's data directories aren't scanned for new files: see Settings">
+                  not watching
+                </span>
+              )}
             </Typography>
           )}
           <Box sx={{ display: "flex", alignItems: "center", flexShrink: 0, gap: 0.5 }}>

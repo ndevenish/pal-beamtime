@@ -16,7 +16,7 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { call, client, type Schemas } from "../api/client";
+import { apiUrl, call, client, type Schemas } from "../api/client";
 import { useSampleDisplays } from "../api/samples";
 import {
   CancelJobButton,
@@ -113,7 +113,7 @@ export function MergingTable({ m }: { m: MergingSummary }) {
 /** Links to a product's MTZs (downloads) and merge reports (new tabs). */
 export function ProductFiles({ jobId, p }: { jobId: number; p: Product }) {
   const href = (name: string) =>
-    `/api/jobs/${jobId}/products/${encodeURIComponent(p.label)}/files/${name}`;
+    apiUrl(`/api/jobs/${jobId}/products/${encodeURIComponent(p.label)}/files/${name}`);
   const links: [Schemas["ProductRow"]["files"][number], string, boolean][] = [
     ["merged.mtz", "MTZ", true],
     ["merged_full.mtz", "full MTZ", true],

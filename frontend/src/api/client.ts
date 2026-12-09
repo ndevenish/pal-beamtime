@@ -8,7 +8,37 @@ export type TargetState = Schemas["TargetStateOut"];
 export type Preview = Schemas["Preview"];
 export type Outcome = Schemas["Outcome"];
 
-export const client = createClient<paths>({ baseUrl: "" });
+/**
+ * The visit this page shows: the first part of its URL (`/ue_261126_SFX/runs`),
+ * which is also where the visit's API is (`/ue_261126_SFX/api/...`). Null on
+ * the server's own pages (the list of visits at `/`). Fixed for the page's
+ * life: another visit is another page load.
+ */
+export const visit: string | null = visitOf(window.location.pathname);
+
+export function visitOf(pathname: string): string | null {
+  const first = pathname.split("/")[1];
+  return first ? decodeURIComponent(first) : null;
+}
+
+/** The URL of this visit's `path`, for what isn't fetched through `client`
+ * (images, downloads, event streams, the structure viewers). */
+export function apiUrl(path: string): string {
+  return visit ? `/${encodeURIComponent(visit)}${path}` : path;
+}
+
+/** Where a visit's pages are. Each visit is its own page load. */
+export function visitHref(name: string, page = ""): string {
+  return `/${encodeURIComponent(name)}/${page}`;
+}
+
+/** This visit's API. */
+export const client = createClient<paths>({
+  baseUrl: visit ? `/${encodeURIComponent(visit)}` : "",
+});
+
+/** The server's own API, over all its visits (`/api/visits`). */
+export const serverClient = createClient<paths>({ baseUrl: "" });
 
 /** An API error, with the server's messages as a list. */
 export class ApiError extends Error {
@@ -57,10 +87,10 @@ export function errorMessages(error: unknown): string[] {
 
 /** The whole log as plain text, with the logs in the job's subdirectories interleaved. */
 export function logUrl(jobId: number): string {
-  return `/api/jobs/${jobId}/log?interleave=true`;
+  return apiUrl(`/api/jobs/${jobId}/log?interleave=true`);
 }
 
 /** The log as server-sent events: see `GET /api/jobs/{job_id}/log/stream`. */
 export function logStreamUrl(jobId: number): string {
-  return `/api/jobs/${jobId}/log/stream`;
+  return apiUrl(`/api/jobs/${jobId}/log/stream`);
 }

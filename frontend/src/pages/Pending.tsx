@@ -1,3 +1,4 @@
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
@@ -10,6 +11,7 @@ import Typography from "@mui/material/Typography";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { call, client, type Schemas } from "../api/client";
+import { useStatus } from "../api/queries";
 import { useSampleDisplays, type SampleLabel } from "../api/samples";
 import {
   ErrorAlert,
@@ -66,6 +68,7 @@ function CharacteriseCell({
 }
 
 export default function Pending() {
+  const status = useStatus();
   const pending = useQuery({
     queryKey: ["pending"],
     queryFn: () => call(client.GET("/api/pending")),
@@ -321,6 +324,12 @@ export default function Pending() {
               </Table>
             </Box>
             <SectionTitle>Still arriving ({arriving.length})</SectionTitle>
+            {status.data && !status.data.watching && arriving.length > 0 && (
+              <Alert severity="info" sx={{ mb: 1 }}>
+                File watching is off for this visit, so these won't become ready. Turn it on in{" "}
+                <Link to="/config">Settings</Link> if their data is still coming.
+              </Alert>
+            )}
             <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
               {arriving.map((r) => (
                 <Link key={r} to={`/runs/${r}`}>

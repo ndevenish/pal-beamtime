@@ -52,7 +52,7 @@ VISITS_LOG_FORMAT = "%(asctime)s %(levelname)s [%(threadName)s] %(name)s: %(mess
 # Written into index.html by the Vite build (frontend/vite.config.ts)
 BUILD_META = re.compile(rb'<meta name="pal-build" content="([^"]+)"')
 # Polled every few seconds by each open page: not worth an access log line each
-QUIET_PATHS = ("/api/version", "/api/stale")
+QUIET_PATHS = ("/api/version", "/api/stale", "/api/visits")
 
 
 class QuietPolling(logging.Filter):
@@ -60,7 +60,10 @@ class QuietPolling(logging.Filter):
         # uvicorn.access args: (client, method, path, http version, status)
         args = record.args
         if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
-            return args[2].split("?", 1)[0] not in QUIET_PATHS
+            path = args[2].split("?", 1)[0]
+            # Also a visit's own: /<visit>/api/version
+            under_visit = "/" + path.lstrip("/").partition("/")[2]
+            return path not in QUIET_PATHS and under_visit not in QUIET_PATHS
         return True
 
 
@@ -419,11 +422,11 @@ def create_app(
             )
 
     def server_path(path: str) -> bool:
-        """Whether `path` is the server's, not a page of the frontend's."""
-        first, _, rest = path.partition("/")
-        if first in visits.engines:
-            path = rest
-        return path.startswith(SERVER_PREFIXES)
+        """Whether `path` is the server's, not a page of the frontend's: also
+        under a visit, or what would be one (so an unknown visit's API is a
+        404, not the frontend's page)."""
+        rest = path.partition("/")[2]
+        return path.startswith(SERVER_PREFIXES) or rest.startswith(SERVER_PREFIXES)
 
     def old_link(path: str, request: Request) -> RedirectResponse | None:
         """Pages had no visit in their URLs before: send them to the default

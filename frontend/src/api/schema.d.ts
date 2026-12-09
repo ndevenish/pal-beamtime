@@ -2311,6 +2311,11 @@ export interface components {
        * @description the cap on backend jobs of all the visits served together (visits.yaml), if there is one
        */
       shared_max_in_flight: number | null;
+      /**
+       * Watching
+       * @description the data directories are scanned for new files (server.watch)
+       */
+      watching: boolean;
     };
     /** FileInfo */
     FileInfo: {
@@ -3630,6 +3635,8 @@ export interface components {
        * @description the cap on backend jobs of all the visits together
        */
       max_in_flight: number | null;
+      /** Now */
+      now: number;
       /**
        * Unavailable
        * @description visits whose config couldn't be loaded when the server started (a restart retries them)

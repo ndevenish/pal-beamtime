@@ -1198,6 +1198,9 @@ class DetectorOut(Model):
 class Features(Model):
     backend: str
     max_in_flight: int
+    watching: bool = Field(
+        description="the data directories are scanned for new files (server.watch)"
+    )
     shared_max_in_flight: int | None = Field(
         description="the cap on backend jobs of all the visits served together "
         "(visits.yaml), if there is one"
@@ -2088,6 +2091,7 @@ class VisitsOut(Model):
         description="the cap on backend jobs of all the visits together"
     )
     active_jobs: int = Field(description="backend jobs active in all visits")
+    now: float
 
 
 def _visit_summary(engine: Engine, default: bool) -> VisitSummary:
@@ -2125,6 +2129,7 @@ def build_visits_router(visits: Visits) -> APIRouter:
             ],
             max_in_flight=visits.shared.limit if visits.shared else None,
             active_jobs=sum(e.scheduler.active_on_backend() for e in visits),
+            now=time.time(),
         )
 
     return api
@@ -3500,6 +3505,7 @@ def _config_routes(
             features=Features(
                 backend=cfg.backend.kind,
                 max_in_flight=cfg.backend.max_in_flight,
+                watching=cfg.server.watch,
                 shared_max_in_flight=(
                     engine.scheduler.shared.limit if engine.scheduler.shared else None
                 ),

@@ -121,7 +121,7 @@ def test_each_visit_has_its_own_api(tmp_path, clock):
         # The unprefixed API is the default visit's
         assert client.get("/api/status").json()["visit"] == "ue_b_SFX"
         assert client.get("/ue_a_SFX/api/nope").status_code == 404
-        assert client.get("/ue_c_SFX/api/status").status_code != 200
+        assert client.get("/ue_c_SFX/api/status").status_code == 404
 
         # A change through one visit's API stays in that visit
         r = client.post("/ue_a_SFX/api/annotate", json={"runs": "1", "sample": "cld"})

@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { SeriesViewer, type ViewerState } from "diffrant";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { call, client } from "../api/client";
+import { apiUrl, call, client } from "../api/client";
 import { JobIdLink, Link } from "../components/common";
 
 const STORAGE_KEY = "pal-image-viewer";
@@ -88,8 +88,8 @@ export default function ImageViewer() {
   );
   const getFrameUrls = useCallback(
     (f: number) => ({
-      imageUrl: `/api/runs/${run}/images/${f}`,
-      metadataUrl: `/api/runs/${run}/images/${f}/metadata`,
+      imageUrl: apiUrl(`/api/runs/${run}/images/${f}`),
+      metadataUrl: apiUrl(`/api/runs/${run}/images/${f}/metadata`),
     }),
     [run],
   );

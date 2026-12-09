@@ -8,7 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
-import { call, client, type Schemas } from "../api/client";
+import { apiUrl, call, client, type Schemas } from "../api/client";
 import { JobIdLink, Loaded, Muted } from "./common";
 
 type Line = Schemas["XesLineOut"];
@@ -695,7 +695,7 @@ function PlotTitle({
       <Typography variant="h3">{title}</Typography>
       {file && (
         <Link
-          href={`/api/jobs/${jobId}/spectra/${encodeURIComponent(file.name)}`}
+          href={apiUrl(`/api/jobs/${jobId}/spectra/${encodeURIComponent(file.name)}`)}
           download={file.name}
           variant="body2"
           title={`${file.name} · ${(file.size / 1024).toFixed(1)} kB`}

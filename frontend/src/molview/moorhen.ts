@@ -1,6 +1,7 @@
 import type { MoorhenInstance, MoorhenWebComponent } from "moorhen/web-component";
 import type { components } from "../api/schema";
 import { limitDictionaryFetches } from "./dictionaryFetch";
+import { apiBase } from "./api";
 
 const status = document.querySelector<HTMLParagraphElement>("#status")!;
 const controls = document.querySelector<HTMLLabelElement>("#blob-controls")!;
@@ -10,7 +11,7 @@ async function main() {
   limitDictionaryFetches();
   const params = new URLSearchParams(location.search);
   const job = Number(params.get("job"));
-  const base = `/api/jobs/${job}/dimple`;
+  const base = `${apiBase()}/jobs/${job}/dimple`;
   const response = await fetch(base);
   if (!response.ok) throw new Error(`No dimple result for job ${job} (${response.status})`);
   const result = (await response.json()) as components["schemas"]["DimpleResult"];

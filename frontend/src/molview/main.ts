@@ -13,6 +13,7 @@ import { load_maps_from_mtz, Viewer } from "gemmimol/gemmimol.js";
 import Gemmi from "gemmimol/vendor/wasm/gemmi.js";
 import type { components } from "../api/schema";
 import { limitDictionaryFetches } from "./dictionaryFetch";
+import { apiBase } from "./api";
 
 type Dimple = components["schemas"]["DimpleResult"];
 type Num3 = [number, number, number];
@@ -82,7 +83,7 @@ function sendSnapshot(viewer: Viewer) {
 async function main() {
   limitDictionaryFetches();
   if (snapshot) document.body.classList.add("snapshot");
-  const r = await fetch(`/api/jobs/${job}/dimple`);
+  const r = await fetch(`${apiBase()}/jobs/${job}/dimple`);
   if (!r.ok) throw new Error(`No dimple result for job ${job} (${r.status})`);
   const d = (await r.json()) as Dimple;
   if (!d.files.includes("final.pdb") || !d.files.includes("final.mtz")) {
@@ -102,7 +103,7 @@ async function main() {
   viewer.camera.zoom = viewer.camera.right / (VIEW_SPAN / 2);
   viewer.update_camera();
   const blob = d.blobs[Math.min(firstBlob, d.blobs.length - 1)];
-  const base = `/api/jobs/${job}/dimple`;
+  const base = `${apiBase()}/jobs/${job}/dimple`;
   viewer.load_model(`${base}/final.pdb`, { center: blob?.xyz as Num3 | undefined }, () => {
     load_maps_from_mtz(
       gemmi,

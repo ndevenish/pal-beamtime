@@ -8,6 +8,7 @@ import Typography from "@mui/material/Typography";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { DimplePreviews, MolviewMessage } from "../molview/main";
+import { apiUrl, visit } from "../api/client";
 import { JobIdLink } from "./common";
 
 /** The preview's side, in CSS pixels. */
@@ -17,6 +18,13 @@ export const DIMPLE_PREVIEW_SIZE = 200;
 const SNAPSHOT_TIMEOUT_MS = 120_000;
 
 let pending: Promise<unknown> = Promise.resolve();
+
+/** The structure viewers' query: the job, and the visit it is in. */
+function viewerQuery(job: number): string {
+  const query = new URLSearchParams({ job: String(job) });
+  if (visit) query.set("visit", visit);
+  return query.toString();
+}
 
 /** Render a dimple job's view of its best blob in a hidden molview page,
  * one at a time (each is a WebGL context and a few MB of maps), and
@@ -42,7 +50,7 @@ function snapshot(job: number): Promise<DimplePreviews> {
         reject(new Error("The structure took too long to load"));
       }, SNAPSHOT_TIMEOUT_MS);
       window.addEventListener("message", onMessage);
-      iframe.src = `/molview.html?job=${job}&snapshot`;
+      iframe.src = `/molview.html?${viewerQuery(job)}&snapshot`;
       iframe.title = "structure snapshot";
       iframe.setAttribute("aria-hidden", "true");
       // On screen but invisible: browsers may stop drawing iframes that are
@@ -66,7 +74,8 @@ function snapshot(job: number): Promise<DimplePreviews> {
 }
 
 async function loadPreviews(job: number): Promise<DimplePreviews> {
-  const url = (theme: keyof DimplePreviews) => `/api/jobs/${job}/dimple/previews/${theme}.png`;
+  const url = (theme: keyof DimplePreviews) =>
+    apiUrl(`/api/jobs/${job}/dimple/previews/${theme}.png`);
   const saved = async (theme: keyof DimplePreviews) => {
     const response = await fetch(url(theme));
     if (!response.ok) return undefined;
@@ -104,7 +113,7 @@ export function DimplePreview({ jobId, title }: { jobId: number; title: string }
     meta: { live: false },
   });
   // Moorhen's threaded WebAssembly requires a cross-origin isolated page.
-  const viewer = `/${window.crossOriginIsolated ? "moorhen" : "molview"}.html?job=${jobId}`;
+  const viewer = `/${window.crossOriginIsolated ? "moorhen" : "molview"}.html?${viewerQuery(jobId)}`;
   return (
     <>
       <ButtonBase

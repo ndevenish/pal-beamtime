@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import { call, client } from "./client";
+import { call, client, serverClient } from "./client";
 
 /** Queries shared by several pages. Pages with their own data query inline. */
 
@@ -67,5 +67,14 @@ export function useConfigOverview() {
   return useQuery({
     queryKey: ["config"],
     queryFn: () => call(client.GET("/api/config")),
+  });
+}
+
+/** The visits the server serves (`/api/visits`), from any of them. */
+export function useVisits() {
+  return useQuery({
+    queryKey: ["visits"],
+    queryFn: () => call(serverClient.GET("/api/visits")),
+    refetchInterval: 30_000,
   });
 }

@@ -1,12 +1,17 @@
+import FormControlLabel from "@mui/material/FormControlLabel";
+import Switch from "@mui/material/Switch";
 import Table from "@mui/material/Table";
 import TableBody from "@mui/material/TableBody";
 import TableCell from "@mui/material/TableCell";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { call, client } from "../../api/client";
 import { useConfigOverview } from "../../api/queries";
 import { useSampleDisplays } from "../../api/samples";
 import {
+  ErrorAlert,
   JobText,
   Link,
   Loaded,
@@ -15,7 +20,45 @@ import {
   SectionTitle,
   StateChip,
 } from "../../components/common";
+import { useNotify } from "../../components/notify";
 import { fmtTime } from "../../format";
+import { useWho } from "../../who";
+
+/** File watching (server.watch): off once the visit is over, so the data
+ * directories aren't scanned any more. Saved straight away, like a note. */
+function WatchSwitch({ watching }: { watching: boolean }) {
+  const { who } = useWho();
+  const notify = useNotify();
+  const queryClient = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: (watch: boolean) =>
+      call(client.POST("/api/config/watch", { body: { watch, who } })),
+    onSuccess: (_, watch) => {
+      notify(watch ? "Watching for new files" : "Stopped watching for new files");
+      queryClient.invalidateQueries();
+    },
+  });
+  return (
+    <>
+      <FormControlLabel
+        control={
+          <Switch
+            checked={watching}
+            disabled={mutation.isPending}
+            onChange={(e) => mutation.mutate(e.target.checked)}
+          />
+        }
+        label={watching ? "On" : "Off"}
+        title={
+          watching
+            ? "Turn off once the visit is over: no new runs are looked for, but processing goes on"
+            : "Scan the data directories for new and growing files again"
+        }
+      />
+      <ErrorAlert error={mutation.error} title="Not saved." />
+    </>
+  );
+}
 
 export default function Overview() {
   const config = useConfigOverview();
@@ -78,14 +121,22 @@ export default function Overview() {
             <Table sx={{ width: "auto" }}>
               <TableBody>
                 {[
-                  ["Backend", `${f.backend} (max ${f.max_in_flight} in flight)`],
+                  ["Watch for new files", <WatchSwitch key="watch" watching={f.watching} />],
+                  [
+                    "Backend",
+                    `${f.backend} (max ${f.max_in_flight} in flight` +
+                      (f.shared_max_in_flight != null
+                        ? `, ${f.shared_max_in_flight} with the other visits`
+                        : "") +
+                      ")",
+                  ],
                   ["DCServer-compatible API", f.dcserver_api ? "on at /dcserver/" : "off"],
                   ["RabbitMQ notifications", f.rabbitmq ? "on" : "off"],
                   ["ssx-live results files", f.hitfind_results ?? "off"],
                   ["NeXus generation", f.nexus ?? "off"],
                   ["Characterise", c.characterise.enabled ? "on" : "off"],
                 ].map(([k, v]) => (
-                  <TableRow key={k}>
+                  <TableRow key={String(k)}>
                     <TableCell>{k}</TableCell>
                     <TableCell>{v}</TableCell>
                   </TableRow>

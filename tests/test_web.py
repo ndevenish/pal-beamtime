@@ -93,6 +93,8 @@ def test_polling_kept_out_of_access_log():
     assert not quiet.filter(record("/api/version"))
     assert not quiet.filter(record("/api/stale?x=1"))
     assert quiet.filter(record("/api/runs"))
+    assert not quiet.filter(record("/ue_a_SFX/api/version"))
+    assert quiet.filter(record("/ue_a_SFX/api/runs"))
     assert any(
         isinstance(f, QuietPolling) for f in logging.getLogger("uvicorn.access").filters
     )

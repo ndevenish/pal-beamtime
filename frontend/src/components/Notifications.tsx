@@ -13,7 +13,7 @@ import Typography from "@mui/material/Typography";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link as RouterLink } from "react-router";
-import { call, client, type Schemas } from "../api/client";
+import { call, client, type Schemas, visit } from "../api/client";
 import { ago } from "../format";
 import { JobIdLink, JobText } from "./common";
 
@@ -23,11 +23,15 @@ const SEVERITY_ORDER: Notification["severity"][] = ["error", "warning", "info", 
 
 /** Dismissed notification ids, per browser. A notification keeps its id while
  * it applies, so a dismissed one stays dismissed across pages and reloads. */
-const KEY = "pal-dismissed-notifications";
+const LEGACY_KEY = "pal-dismissed-notifications";
+// Per visit: each has its own notifications, and their ids can repeat
+const KEY = `${LEGACY_KEY}:${visit ?? ""}`;
 
 function loadDismissed(): string[] {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(KEY) ?? "[]");
+    // Those dismissed before there were visits, until this visit's are saved
+    const stored = localStorage.getItem(KEY) ?? localStorage.getItem(LEGACY_KEY);
+    const value: unknown = JSON.parse(stored ?? "[]");
     return Array.isArray(value) ? value.filter((v) => typeof v === "string") : [];
   } catch {
     return [];

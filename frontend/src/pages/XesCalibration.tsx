@@ -19,7 +19,7 @@ import Typography from "@mui/material/Typography";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { useSearchParams } from "react-router";
-import { call, client, type Job, type Schemas } from "../api/client";
+import { apiUrl, call, client, type Job, type Schemas } from "../api/client";
 import {
   ErrorAlert,
   JobIdLink,
@@ -147,7 +147,7 @@ function Images({ detail }: { detail: Detail }) {
       }}
     >
       {shown.map(([name, title, about]) => {
-        const src = `/api/xes/calibrations/${detail.job.id}/images/${name}`;
+        const src = apiUrl(`/api/xes/calibrations/${detail.job.id}/images/${name}`);
         return (
           <Box key={name}>
             <Typography sx={{ fontWeight: 600 }}>{title}</Typography>
