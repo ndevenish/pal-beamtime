@@ -77,6 +77,11 @@ starts them detached and a later tick on the same host picks up the result.
 Restarting the server is safe: condor and frontend jobs keep running and are
 picked up again. Jobs of the `local` backend are marked failed on restart.
 
+The visit's pages are at `/<visit name>/` (`/` redirects there). When the
+visit ends, turn off file watching in Settings (`server.watch: false`).
+To serve several visits from one server, list their configs in a visits
+file and run `pal serve --visits visits.yaml` (README, "Several visits").
+
 ## ssx-live (optional)
 
 ssx-live needs the `pal-support` branch, which adds:

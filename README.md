@@ -357,6 +357,41 @@ a custom approach, move any references to it. The deletion preview shows
 its job usage and lets you opt into permanently deleting those jobs and
 their output directories. By default, deletion keeps the jobs and files.
 
+## Several visits
+
+Each visit (e.g. `ue_261126_SFX`) is one `pal.yaml` with its own database,
+`proc/` tree, samples, datasets, geometry, approaches and config history.
+One server can serve several, for instance once their data is brought home,
+from a visits file:
+
+```yaml
+# visits.yaml
+visits:
+  - /data/ue_261126_SFX/proc/pal.yaml
+  - ../ue_250512_SFX/proc/pal.yaml   # relative to this file
+default: ue_261126_SFX   # where the unprefixed /api, /dcserver and old links go
+max_in_flight: 200       # backend jobs of all the visits together
+port: 8000               # host/port: else the default visit's server settings
+```
+
+```sh
+pal serve --visits visits.yaml       # or PAL_VISITS=visits.yaml
+pal tick --visits visits.yaml        # one pass of each, for cron
+```
+
+Each visit's pages are under its name (`visit.name`): `/ue_261126_SFX/runs`,
+with its API at `/ue_261126_SFX/api/...`. `/` lists the visits with what
+needs attention, and the header's visit name switches between them. A
+visit's own `backend.max_in_flight` still applies within the shared cap.
+A visit whose config won't load at startup is listed but not served; a
+restart tries again. The CLI's other commands work on one visit's config
+with `-c`, as before. Served on its own (`pal serve -c pal.yaml`), a visit
+is at `/<its name>/` too, and `/` goes there.
+
+Once a visit is over, turn its file watching off (Settings, or
+`server.watch: false`): its data directories aren't scanned any more, so
+no new runs appear, but confirming, reprocessing and reducing go on.
+
 ## Optional parts
 
 All can be switched off; processing never depends on them.
@@ -373,7 +408,7 @@ All can be switched off; processing never depends on them.
 
 | Command | Purpose |
 | --- | --- |
-| `pal serve` | Web UI + JSON API + watcher + scheduler |
+| `pal serve` | Web UI + JSON API + watcher + scheduler (`--visits FILE` for several visits) |
 | `pal check` | Validate config, list missing files |
 | `pal status` | Runs and integrate state |
 | `pal resolve RUN` | Resolved parameters for a run, or what's missing |
@@ -384,7 +419,7 @@ All can be switched off; processing never depends on them.
 | `pal extract RUN FRAMES [-o OUT]` | Copy frames of a run (from 1: `17`, `10-20`, `1,5,10-12`) into a standalone .nxs that doesn't need the h5, with the same geometry |
 | `pal rayonix2nxs FILE.h5 [-o OUT] [-d MM] ...` | Convert any Rayonix h5 to NeXus |
 | `pal reprocess STAGE [--yes]` | Show (then queue) stale targets |
-| `pal tick` | One watcher + scheduler pass, for cron instead of `serve` |
+| `pal tick` | One watcher + scheduler pass, for cron instead of `serve` (`--visits FILE`: each visit's) |
 | `pal fixtures OUT` | JSON fixtures for ssx-live's contract tests |
 
 ## Development
