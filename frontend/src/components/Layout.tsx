@@ -122,7 +122,12 @@ export default function Layout() {
       <HeaderBar>
         <VisitSwitcher />
         <Box component="nav" sx={{ display: "flex", gap: 0.5, flexShrink: 0 }}>
-          {NAV.filter((item) => !item.xes || s?.xes).map((item) => (
+          {NAV.filter(
+            (item) =>
+              (!item.xes || s?.xes) &&
+              // A finished visit (not watched) has nothing new to confirm
+              !(item.label === "Pending" && s && !s.watching && !s.pending),
+          ).map((item) => (
             <Button
               key={item.to}
               component={NavLink}
