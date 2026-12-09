@@ -2268,6 +2268,11 @@ export interface components {
       nexus: string | null;
       /** Rabbitmq */
       rabbitmq: boolean;
+      /**
+       * Shared Max In Flight
+       * @description the cap on backend jobs of all the visits served together (visits.yaml), if there is one
+       */
+      shared_max_in_flight: number | null;
     };
     /** FileInfo */
     FileInfo: {

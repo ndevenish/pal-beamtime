@@ -1192,6 +1192,10 @@ class DetectorOut(Model):
 class Features(Model):
     backend: str
     max_in_flight: int
+    shared_max_in_flight: int | None = Field(
+        description="the cap on backend jobs of all the visits served together "
+        "(visits.yaml), if there is one"
+    )
     dcserver_api: bool
     rabbitmq: bool
     hitfind_results: str | None
@@ -3405,6 +3409,9 @@ def _config_routes(
             features=Features(
                 backend=cfg.backend.kind,
                 max_in_flight=cfg.backend.max_in_flight,
+                shared_max_in_flight=(
+                    engine.scheduler.shared.limit if engine.scheduler.shared else None
+                ),
                 dcserver_api=cfg.features.dcserver_api,
                 rabbitmq=engine.publisher.enabled,
                 hitfind_results=(
