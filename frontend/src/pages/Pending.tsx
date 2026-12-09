@@ -132,14 +132,16 @@ export default function Pending() {
           const pad = indent ? { pl: 4 } : undefined;
           return (
             <TableRow key={run.run} hover>
-              <TableCell padding="checkbox" sx={pad}>
-                {plan && (
-                  <Checkbox
-                    checked={!unticked.has(run.run)}
-                    onChange={(e) => setTicked([run.run], e.target.checked)}
-                  />
-                )}
-              </TableCell>
+              {!locked && (
+                <TableCell padding="checkbox" sx={pad}>
+                  {plan && (
+                    <Checkbox
+                      checked={!unticked.has(run.run)}
+                      onChange={(e) => setTicked([run.run], e.target.checked)}
+                    />
+                  )}
+                </TableCell>
+              )}
               <TableCell sx={pad}>
                 <Link to={`/runs/${run.run}`}>{run.run}</Link>
               </TableCell>
@@ -212,34 +214,38 @@ export default function Pending() {
             )}
             <RunsLockedAlert what="confirmed" />
             <ErrorAlert error={confirm.error ?? assignSample.error ?? applyAll.error} />
-            <Box sx={{ display: "flex", gap: 1, mb: 1.5 }}>
-              <Button
-                variant="contained"
-                disabled={!selected.length || locked || confirm.isPending}
-                onClick={() => confirm.mutate(selected)}
-              >
-                Confirm {selected.length ? plural(selected.length, "run") : "selected"}
-              </Button>
-              {nSuggested > 0 && !locked && (
-                <Button variant="outlined" onClick={() => applyAll.mutate()}>
-                  Use the suggested sample for {plural(nSuggested, "run")}
+            {!locked && (
+              <Box sx={{ display: "flex", gap: 1, mb: 1.5 }}>
+                <Button
+                  variant="contained"
+                  disabled={!selected.length || confirm.isPending}
+                  onClick={() => confirm.mutate(selected)}
+                >
+                  Confirm {selected.length ? plural(selected.length, "run") : "selected"}
                 </Button>
-              )}
-            </Box>
+                {nSuggested > 0 && (
+                  <Button variant="outlined" onClick={() => applyAll.mutate()}>
+                    Use the suggested sample for {plural(nSuggested, "run")}
+                  </Button>
+                )}
+              </Box>
+            )}
             <Box sx={{ overflowX: "auto" }}>
               <Table>
                 <TableHead>
                   <TableRow>
-                    <TableCell padding="checkbox">
-                      <Checkbox
-                        checked={!!selectable.length && selected.length === selectable.length}
-                        indeterminate={!!selected.length && selected.length < selectable.length}
-                        disabled={!selectable.length}
-                        onChange={(e) =>
-                          setUnticked(e.target.checked ? new Set() : new Set(selectable))
-                        }
-                      />
-                    </TableCell>
+                    {!locked && (
+                      <TableCell padding="checkbox">
+                        <Checkbox
+                          checked={!!selectable.length && selected.length === selectable.length}
+                          indeterminate={!!selected.length && selected.length < selectable.length}
+                          disabled={!selectable.length}
+                          onChange={(e) =>
+                            setUnticked(e.target.checked ? new Set() : new Set(selectable))
+                          }
+                        />
+                      </TableCell>
+                    )}
                     <TableCell>Run</TableCell>
                     <TableCell align="right">Frames</TableCell>
                     {ch.enabled && <TableCell>Characterise</TableCell>}
@@ -273,15 +279,17 @@ export default function Pending() {
                       );
                     return [
                       <TableRow key={`group-${group.first}`} hover sx={{ bgcolor: "action.hover" }}>
-                        <TableCell padding="checkbox">
-                          {runs.length > 0 && (
-                            <Checkbox
-                              checked={ticked === runs.length}
-                              indeterminate={ticked > 0 && ticked < runs.length}
-                              onChange={(e) => setTicked(runs, e.target.checked)}
-                            />
-                          )}
-                        </TableCell>
+                        {!locked && (
+                          <TableCell padding="checkbox">
+                            {runs.length > 0 && (
+                              <Checkbox
+                                checked={ticked === runs.length}
+                                indeterminate={ticked > 0 && ticked < runs.length}
+                                onChange={(e) => setTicked(runs, e.target.checked)}
+                              />
+                            )}
+                          </TableCell>
+                        )}
                         <TableCell sx={{ whiteSpace: "nowrap" }}>
                           <GroupToggle open={expanded} onClick={() => toggle(group.first)} />
                           {groupLabel(group, sampleLabel)}{" "}

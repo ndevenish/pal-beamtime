@@ -38,7 +38,6 @@ export function TagsInput({
   label = "Tags",
   placeholder,
   helperText,
-  disabled,
   sx,
 }: {
   value: string[];
@@ -48,7 +47,6 @@ export function TagsInput({
   label?: string;
   placeholder?: string;
   helperText?: string;
-  disabled?: boolean;
   sx?: SxProps<Theme>;
 }) {
   const [input, setInput] = useState("");
@@ -62,7 +60,6 @@ export function TagsInput({
       multiple
       freeSolo
       size="small"
-      disabled={disabled}
       options={(allowRemove ? [...options, ...options.map((o) => `-${o}`)] : options).filter(
         (o) => !value.includes(o),
       )}

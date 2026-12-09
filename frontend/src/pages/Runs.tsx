@@ -750,7 +750,7 @@ export default function Runs() {
         component="form"
         onSubmit={(e) => {
           e.preventDefault();
-          annotate.mutate();
+          if (!locked) annotate.mutate();
         }}
         sx={{
           p: 1.5,
@@ -778,105 +778,105 @@ export default function Runs() {
           value={runsText}
           onChange={(e) => typeRuns(e.target.value)}
           required
-          helperText="or select rows; 156- = new runs too"
+          helperText={locked ? "or select rows" : "or select rows; 156- = new runs too"}
           {...clearable(runsText, clearRuns)}
           sx={{ flex: "0 1 170px", minWidth: 120 }}
         />
-        <TextField
-          select
-          label="Sample"
-          value={fields.sample}
-          onChange={set("sample")}
-          disabled={locked}
-          sx={{ flex: "0 1 180px", minWidth: 120 }}
-        >
-          <MenuItem value="">
-            <em>(unchanged)</em>
-          </MenuItem>
-          <MenuItem value={NO_SAMPLE}>
-            <em>No sample</em>
-          </MenuItem>
-          {[...samples].map(([key, sample]) => (
-            <MenuItem key={key} value={key}>
-              {sample.label}
-            </MenuItem>
-          ))}
-        </TextField>
-        <TextField
-          label="Chip"
-          value={fields.chip}
-          onChange={set("chip")}
-          disabled={locked}
-          helperText="- to remove"
-          sx={{ flex: "0 1 100px", minWidth: 70 }}
-        />
-        <TagsInput
-          value={tags}
-          onChange={setTags}
-          options={knownTags}
-          allowRemove
-          disabled={locked}
-          placeholder="tag, or -tag to remove"
-          // As wide as its pills, on one line: Notes gives way
-          sx={{
-            flex: "0 0 auto",
-            minWidth: 180,
-            "& .MuiAutocomplete-inputRoot": { flexWrap: "nowrap" },
-          }}
-        />
-        <TextField
-          label="Notes"
-          value={fields.notes}
-          onChange={set("notes")}
-          disabled={locked}
-          sx={{ flex: "1 1 200px", minWidth: 80 }}
-        />
-        <Box className="buttons">
-          <Button
-            type="submit"
-            variant="contained"
-            disabled={!runsText || locked || annotate.isPending}
-          >
-            Annotate
-          </Button>
-        </Box>
-        <Box className="buttons" sx={{ ml: "auto" }}>
-          <Button
-            variant="outlined"
-            disabled={!runsText || locked || mark.isPending}
-            endIcon={<ArrowDropDownIcon />}
-            onClick={(e) => setMarkMenu(e.currentTarget)}
-          >
-            Mark
-          </Button>
-          <Menu anchorEl={markMenu} open={!!markMenu} onClose={() => setMarkMenu(null)}>
-            <ListSubheader sx={{ lineHeight: 2.5 }}>Not for processing:</ListSubheader>
-            {(config.data?.run_marks ?? []).map((m) => (
-              <MenuItem
-                key={m}
-                title={
-                  m === "hidden"
-                    ? "The run counts as bad, and is kept off the list unless Show hidden is on."
-                    : undefined
-                }
-                onClick={() => {
-                  setMarkMenu(null);
-                  mark.mutate(m);
-                }}
-              >
-                {m}
-              </MenuItem>
-            ))}
-            <Divider />
-            <MenuItem
-              onClick={() => {
-                setMarkMenu(null);
-                mark.mutate(null);
-              }}
+        {!locked && (
+          <>
+            <TextField
+              select
+              label="Sample"
+              value={fields.sample}
+              onChange={set("sample")}
+              sx={{ flex: "0 1 180px", minWidth: 120 }}
             >
-              Unmark
-            </MenuItem>
-          </Menu>
+              <MenuItem value="">
+                <em>(unchanged)</em>
+              </MenuItem>
+              <MenuItem value={NO_SAMPLE}>
+                <em>No sample</em>
+              </MenuItem>
+              {[...samples].map(([key, sample]) => (
+                <MenuItem key={key} value={key}>
+                  {sample.label}
+                </MenuItem>
+              ))}
+            </TextField>
+            <TextField
+              label="Chip"
+              value={fields.chip}
+              onChange={set("chip")}
+              helperText="- to remove"
+              sx={{ flex: "0 1 100px", minWidth: 70 }}
+            />
+            <TagsInput
+              value={tags}
+              onChange={setTags}
+              options={knownTags}
+              allowRemove
+              placeholder="tag, or -tag to remove"
+              // As wide as its pills, on one line: Notes gives way
+              sx={{
+                flex: "0 0 auto",
+                minWidth: 180,
+                "& .MuiAutocomplete-inputRoot": { flexWrap: "nowrap" },
+              }}
+            />
+            <TextField
+              label="Notes"
+              value={fields.notes}
+              onChange={set("notes")}
+              sx={{ flex: "1 1 200px", minWidth: 80 }}
+            />
+            <Box className="buttons">
+              <Button type="submit" variant="contained" disabled={!runsText || annotate.isPending}>
+                Annotate
+              </Button>
+            </Box>
+          </>
+        )}
+        <Box className="buttons" sx={{ ml: "auto" }}>
+          {!locked && (
+            <>
+              <Button
+                variant="outlined"
+                disabled={!runsText || mark.isPending}
+                endIcon={<ArrowDropDownIcon />}
+                onClick={(e) => setMarkMenu(e.currentTarget)}
+              >
+                Mark
+              </Button>
+              <Menu anchorEl={markMenu} open={!!markMenu} onClose={() => setMarkMenu(null)}>
+                <ListSubheader sx={{ lineHeight: 2.5 }}>Not for processing:</ListSubheader>
+                {(config.data?.run_marks ?? []).map((m) => (
+                  <MenuItem
+                    key={m}
+                    title={
+                      m === "hidden"
+                        ? "The run counts as bad, and is kept off the list unless Show hidden is on."
+                        : undefined
+                    }
+                    onClick={() => {
+                      setMarkMenu(null);
+                      mark.mutate(m);
+                    }}
+                  >
+                    {m}
+                  </MenuItem>
+                ))}
+                <Divider />
+                <MenuItem
+                  onClick={() => {
+                    setMarkMenu(null);
+                    mark.mutate(null);
+                  }}
+                >
+                  Unmark
+                </MenuItem>
+              </Menu>
+            </>
+          )}
           <Button
             variant="outlined"
             disabled={!runsText || rerun.pending}
@@ -907,17 +907,15 @@ export default function Runs() {
               </MenuItem>
             ))}
           </Menu>
-          <Tooltip title="Send back to Pending: no new jobs until confirmed again, and out of its datasets. Results are kept.">
-            <span>
-              <Button
-                variant="outlined"
-                disabled={!runsText || locked}
-                onClick={() => unconfirm.mutate()}
-              >
-                Unconfirm
-              </Button>
-            </span>
-          </Tooltip>
+          {!locked && (
+            <Tooltip title="Send back to Pending: no new jobs until confirmed again, and out of its datasets. Results are kept.">
+              <span>
+                <Button variant="outlined" disabled={!runsText} onClick={() => unconfirm.mutate()}>
+                  Unconfirm
+                </Button>
+              </span>
+            </Tooltip>
+          )}
         </Box>
       </Paper>
       <ErrorAlert error={error} />
