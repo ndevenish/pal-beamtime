@@ -216,3 +216,15 @@ def test_tick_visits(tmp_path, clock):
     assert result.exit_code == 0, result.output
     assert set(json.loads(result.output)) == {"ue_a_SFX", "ue_b_SFX"}
     assert len(Database(b.load().db_path()).runs()) == 2
+
+
+def test_watching_toggled_from_the_ui(factory):
+    app = create_app(factory.path, backend=FakeBackend(), background=False)
+    with TestClient(app) as client:
+        r = client.post("/api/config/watch", json={"watch": False, "who": "t"})
+        assert r.status_code == 200, r.text
+        assert "watch: false" in factory.path.read_text()
+        assert client.get("/api/status").json()["watching"] is False
+        client.post("/api/config/watch", json={"watch": True, "who": "t"})
+        assert "watch:" not in factory.path.read_text()
+        assert app.state.engine.config.server.watch is True

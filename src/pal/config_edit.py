@@ -379,6 +379,22 @@ def set_approach_note(stage: str, name: str, note: str | None) -> Edit:
     return edit
 
 
+def set_watch(watch: bool) -> Edit:
+    """Scan the data directories for files (`server.watch`), or not, once the
+    visit is over. Left out when on, the default."""
+
+    def edit(doc: CommentedMap) -> None:
+        server = _section(doc, "server")
+        if watch:
+            server.pop("watch", None)
+            if not server:
+                del doc["server"]
+        else:
+            server["watch"] = False
+
+    return edit
+
+
 RANGE_KINDS = ("geometry", "mask", "distance", "xes_calibration")
 
 

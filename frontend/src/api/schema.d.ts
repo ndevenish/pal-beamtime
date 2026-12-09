@@ -460,6 +460,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/config/watch": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Config Watch
+     * @description Turn file watching (`server.watch`) on or off, straight away like a
+     *     note: it changes no results, only whether new files are looked for.
+     */
+    post: operations["config_watch_api_config_watch_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/confirm": {
     parameters: {
       query?: never;
@@ -3617,6 +3638,16 @@ export interface components {
       /** Visits */
       visits: components["schemas"]["VisitSummary"][];
     };
+    /** WatchBody */
+    WatchBody: {
+      /** Watch */
+      watch: boolean;
+      /**
+       * Who
+       * @default
+       */
+      who?: string;
+    };
     /** WhoBody */
     WhoBody: {
       /**
@@ -4790,6 +4821,39 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Preview"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  config_watch_api_config_watch_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["WatchBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Committed"];
         };
       };
       /** @description Validation Error */

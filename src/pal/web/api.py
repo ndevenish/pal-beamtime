@@ -69,6 +69,7 @@ from ..config_edit import (
     set_dataset_note,
     set_range_table,
     set_sample,
+    set_watch,
     split_list,
     split_ranges,
 )
@@ -738,6 +739,11 @@ class CalibrateOutcome(Model):
 class NoteBody(Model):
     who: str = ""
     note: str = Field(description="empty removes it")
+
+
+class WatchBody(Model):
+    who: str = ""
+    watch: bool
 
 
 class DatasetFavorites(Model):
@@ -2799,6 +2805,17 @@ def build_router(engine: Engine) -> APIRouter:
             engine,
             set_dataset_note(name, body.note),
             f"Note on dataset {name}",
+            who(request, body.who),
+        )
+
+    @api.post("/config/watch")
+    def config_watch(body: WatchBody, request: Request) -> Committed:
+        """Turn file watching (`server.watch`) on or off, straight away like a
+        note: it changes no results, only whether new files are looked for."""
+        return _save_note(
+            engine,
+            set_watch(body.watch),
+            "Watch for new files" if body.watch else "Stop watching for new files",
             who(request, body.who),
         )
 
