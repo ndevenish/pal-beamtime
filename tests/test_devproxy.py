@@ -40,6 +40,9 @@ def test_pages_come_from_vite(factory):
         # (an asset's URL), not `?url=`
         client.get("/node_modules/x/gemmi.wasm?import&url")
         assert seen[-1].url.query == b"import&url"
+        # Sources under an api/ directory are Vite's, not a visit's API
+        assert client.get("/src/api/client.ts").text == "vite /src/api/client.ts"
+        assert client.get("/ue_nope_SFX/api/status").status_code == 404
         # pal's own routes aren't forwarded
         assert client.get("/api/status").status_code == 200
         assert client.get("/api/nope").status_code == 404

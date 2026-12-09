@@ -25,7 +25,7 @@ from ..jobs import Backend, make_backend
 from ..pipeline import all_targets, memoized, target_state
 from ..publish import Publisher
 from ..scheduler import Scheduler, SharedLimit
-from ..visits import PAGES, VisitsFile, load_visits, name_problem
+from ..visits import NAME, PAGES, RESERVED, VisitsFile, load_visits, name_problem
 from ..watcher import Watcher
 from . import api
 from .devproxy import ViteProxy
@@ -425,8 +425,11 @@ def create_app(
         """Whether `path` is the server's, not a page of the frontend's: also
         under a visit, or what would be one (so an unknown visit's API is a
         404, not the frontend's page)."""
-        rest = path.partition("/")[2]
-        return path.startswith(SERVER_PREFIXES) or rest.startswith(SERVER_PREFIXES)
+        first, _, rest = path.partition("/")
+        could_be_visit = NAME.fullmatch(first) is not None and first not in RESERVED
+        return path.startswith(SERVER_PREFIXES) or (
+            could_be_visit and rest.startswith(SERVER_PREFIXES)
+        )
 
     def old_link(path: str, request: Request) -> RedirectResponse | None:
         """Pages had no visit in their URLs before: send them to the default
