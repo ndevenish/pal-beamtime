@@ -355,3 +355,23 @@ def test_moving_the_datasets_of_an_approach(factory):
         move_datasets("integrate", "v2", "v2")
     with pytest.raises(EditError, match="can't be chosen"):
         move_datasets("characterise", "v2", "v3")
+
+
+def test_extends_merges_params():
+    """A list param adds to the inherited one, tables merge key by key, and
+    anything else replaces the inherited value."""
+    text = EXAMPLE.read_text().replace(
+        "  integrate:\n    current: default-v1",
+        "  integrate:\n    current: default-v1\n    available:\n"
+        "      a:\n        extends: experimental-v1\n"
+        "        params: {extra_args: [x=1, y=2], nproc: 4, t: {p: 1, q: 2}}\n"
+        "      b:\n        extends: a\n"
+        "        params: {extra_args: [z=3], nproc: 8, t: {q: 3}}",
+    )
+    b = config_from_text(text).approach("integrate", "b")[1]
+    assert b.params == {
+        "module": "dials/experimental",
+        "extra_args": ["x=1", "y=2", "z=3"],
+        "nproc": 8,
+        "t": {"p": 1, "q": 3},
+    }

@@ -414,9 +414,26 @@ class XesConfig(Strict):
         return value
 
 
+def merge_params(base: dict[str, Any], own: dict[str, Any]) -> dict[str, Any]:
+    """`own` merged over `base`: tables are merged key by key, a list is added
+    to the end of the base's list (so `extra_args` add to the inherited ones),
+    and anything else replaces the base's value."""
+    out = dict(base)
+    for key, value in own.items():
+        old = out.get(key)
+        if isinstance(old, dict) and isinstance(value, dict):
+            out[key] = merge_params(old, value)
+        elif isinstance(old, list) and isinstance(value, list):
+            out[key] = [*old, *value]
+        else:
+            out[key] = value
+    return out
+
+
 class Approach(Strict):
     # Either a full script, or `extends` another approach of the same stage and
-    # overrides some of its fields (params are merged key by key).
+    # overrides some of its fields. Params are merged over the base's
+    # (`merge_params`): lists such as `extra_args` add to the base's.
     # `note`: what the approach is for, for people. It isn't inherited and,
     # like `extends`, isn't in the fingerprint, so it changes no results.
     note: str | None = None
@@ -432,7 +449,7 @@ class Approach(Strict):
         """This approach with unset fields taken from `base`."""
         data = base.model_dump()
         own = self.model_dump(include=self.model_fields_set)
-        params = {**base.params, **own.pop("params", {})}
+        params = merge_params(base.params, own.pop("params", {}))
         data.update(own)
         data["params"] = params
         data["extends"] = self.extends

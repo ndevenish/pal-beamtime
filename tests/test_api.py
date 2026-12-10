@@ -666,6 +666,28 @@ def test_approach_new_and_current(app_client):
     tuned = next(i for i in stages["integrate"]["items"] if i["name"] == "tuned-v2")
     assert tuned["in_file"] and tuned["extends"] == "default-v1"
 
+    # Extending it, the edit form gets only what the file sets for it
+    preview = client.post(
+        "/api/config/approaches/preview",
+        json={
+            "base_hash": _base(engine),
+            "stage": "integrate",
+            "name": "child-v1",
+            "extends": "tuned-v2",
+            "params": "extra_args: [z=3]",
+        },
+    ).json()
+    client.post(
+        "/api/config/commit",
+        json={"new_text": preview["new_text"], "base_hash": preview["base_hash"]},
+    )
+    stages = {
+        s["stage"]: s for s in client.get("/api/config/approaches").json()["stages"]
+    }
+    child = next(i for i in stages["integrate"]["items"] if i["name"] == "child-v1")
+    assert child["own_params_yaml"] == "extra_args:\n- z=3"
+    assert child["params_yaml"] == "extra_args:\n- min_spot_size=3\n- z=3"
+
     bad = client.post(
         "/api/config/approaches/preview",
         json={

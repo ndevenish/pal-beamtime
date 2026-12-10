@@ -1722,6 +1722,8 @@ export interface components {
       name: string;
       /** Note */
       note: string | null;
+      /** Own Params Yaml */
+      own_params_yaml: string;
       /** Own Script */
       own_script: boolean;
       /** Params Yaml */

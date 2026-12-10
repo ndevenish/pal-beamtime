@@ -348,7 +348,10 @@ jobs and products move to the new name, and stay current unless the same
 edit changed what the dataset is made of. (Their directories keep the old
 name.) Samples that are in use can't be renamed or deleted. Space groups and
 unit cells are checked against each other (gemmi). New approaches can
-`extend` an existing one and override its `params`.
+`extend` an existing one and override its `params`, which are merged over
+the inherited ones: a list such as `extra_args` adds to the inherited list
+(so a child needs to give only its extra arguments), a table is merged key
+by key, and any other value replaces the inherited one.
 
 On the Approaches page, retire an approach to hide it from new selections.
 Existing dataset assignments, defaults, inherited recipes and job results

@@ -111,7 +111,7 @@ function ApproachForm({
         name: item.name,
         note: item.note ?? "",
         extends: item.extends ?? "",
-        params: item.params_yaml,
+        params: item.own_params_yaml,
         series_repeat: item.series_repeat != null ? String(item.series_repeat) : "",
         group_labels: (item.group_labels ?? []).join(", "),
         make_current: false,
@@ -207,7 +207,11 @@ function ApproachForm({
           value={v.params}
           onChange={set("params")}
           placeholder={PLACEHOLDERS[stage.stage]}
-          helperText={item ? undefined : "Merged over the params of the approach it extends."}
+          helperText={
+            ownScript
+              ? undefined
+              : "Merged over the params of the approach it extends: a list (e.g. extra_args) adds to its list, a table is merged key by key, anything else replaces its value."
+          }
           slotProps={{ htmlInput: { style: { fontFamily: "monospace", fontSize: 12 } } }}
         />
         {stage.stage === "reduce" && (

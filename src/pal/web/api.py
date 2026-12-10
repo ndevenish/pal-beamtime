@@ -1451,6 +1451,9 @@ class ApproachRow(Model):
     group_labels: list[str] | None
     requires_pdb: bool
     params_yaml: str
+    # What the approach's own entry in the file sets, over those of the one it
+    # extends (all of params_yaml if it extends none)
+    own_params_yaml: str
     in_file: bool
     builtin: bool
     own_script: bool
@@ -4311,15 +4314,24 @@ def _config_routes(
         text, hash_ = engine.editor.read()
         try:
             doc = load_doc(text)
+            # Each approach's own entry in the file, whose params the edit
+            # form shows (the resolved ones include what it inherits)
             in_file = {
-                stage: set(
+                stage: dict(
                     ((doc.get("approaches") or {}).get(stage) or {}).get("available")
                     or {}
                 )
                 for stage in STAGES
             }
         except Exception:  # noqa: BLE001
-            in_file = {stage: set() for stage in STAGES}
+            in_file = {stage: {} for stage in STAGES}
+
+        def params_yaml(params: Any) -> str:
+            if not params or not isinstance(params, dict):
+                return ""
+            plain = json.loads(json.dumps(params))  # ruamel types to plain ones
+            return yaml.safe_dump(plain, default_flow_style=False).strip()
+
         stages = []
         for stage in STAGES:
             sa = cfg.approaches[stage]
@@ -4334,10 +4346,11 @@ def _config_routes(
                     series_repeat=a.series_repeat,
                     group_labels=a.group_labels,
                     requires_pdb=a.requires_pdb,
-                    params_yaml=(
-                        yaml.safe_dump(a.params, default_flow_style=False).strip()
-                        if a.params
-                        else ""
+                    params_yaml=params_yaml(a.params),
+                    own_params_yaml=params_yaml(
+                        (in_file[stage].get(name) or {}).get("params")
+                        if name in in_file[stage]
+                        else a.params
                     ),
                     in_file=name in in_file[stage],
                     builtin=name in BUILTIN_APPROACHES.get(stage, {}),
