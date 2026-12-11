@@ -11,6 +11,7 @@ import Typography from "@mui/material/Typography";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { call, client, type TargetState } from "../api/client";
+import { useCanEdit } from "../api/queries";
 import { useSampleDisplays } from "../api/samples";
 import {
   ErrorAlert,
@@ -47,6 +48,7 @@ function StageTable({
   onReprocess: (targets: string[]) => void;
   busy: boolean;
 }) {
+  const canEdit = useCanEdit();
   const [unticked, setUnticked] = useState<Set<string>>(new Set());
   const { isOpen, toggle } = useOpenGroups();
   const { sampleLabel } = useSampleDisplays();
@@ -97,7 +99,8 @@ function StageTable({
         <>
           <Button
             variant="contained"
-            disabled={!selected.length || busy}
+            disabled={!selected.length || busy || !canEdit}
+            title={canEdit ? undefined : "View only: you can't change this visit"}
             onClick={() => onReprocess(selected)}
             sx={{ mb: 1 }}
           >

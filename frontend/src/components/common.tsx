@@ -13,6 +13,7 @@ import { useMutation, useQueryClient, type UseQueryResult } from "@tanstack/reac
 import type { ReactNode } from "react";
 import { Link as RouterLink, useMatch } from "react-router";
 import { call, client, errorMessages, type Job } from "../api/client";
+import { useCanEdit } from "../api/queries";
 import { ago } from "../format";
 import { useNotify } from "./notify";
 import { usePageTitle } from "../title";
@@ -50,6 +51,7 @@ export const ACTIVE_JOB_STATES = ["queued", "submitted", "running", "held"];
 
 /** Cancel a job: shown only while it is active. */
 export function CancelJobButton({ jobId, state }: { jobId: number; state: string }) {
+  const canEdit = useCanEdit();
   const queryClient = useQueryClient();
   const notify = useNotify();
   const cancel = useMutation({
@@ -72,7 +74,7 @@ export function CancelJobButton({ jobId, state }: { jobId: number; state: string
         "error",
       ),
   });
-  if (!ACTIVE_JOB_STATES.includes(state)) return null;
+  if (!ACTIVE_JOB_STATES.includes(state) || !canEdit) return null;
   return (
     <Tooltip title="Cancel">
       <IconButton

@@ -8,7 +8,7 @@ import Typography from "@mui/material/Typography";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { DimplePreviews, MolviewMessage } from "../molview/main";
-import { apiUrl, visit } from "../api/client";
+import { apiUrl, CSRF_HEADERS, visit } from "../api/client";
 import { JobIdLink } from "./common";
 
 /** The preview's side, in CSS pixels. */
@@ -93,7 +93,7 @@ async function loadPreviews(job: number): Promise<DimplePreviews> {
     if (theme === "dark" ? dark : light) continue;
     void fetch(images[theme])
       .then((response) => response.blob())
-      .then((blob) => fetch(url(theme), { method: "PUT", body: blob }))
+      .then((blob) => fetch(url(theme), { method: "PUT", body: blob, headers: CSRF_HEADERS }))
       .catch(() => undefined);
   }
   return { dark: dark ?? images.dark, light: light ?? images.light };

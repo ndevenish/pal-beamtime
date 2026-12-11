@@ -21,6 +21,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { useLocation, useSearchParams } from "react-router";
 import { call, client, type Schemas } from "../api/client";
+import { useCanEdit } from "../api/queries";
 import { useSampleDisplays, type SampleLabel } from "../api/samples";
 import {
   ErrorAlert,
@@ -302,6 +303,7 @@ type Action = { label: string; run: () => void; tip?: string; needed: boolean; b
 
 /** The card's buttons: what the dataset needs first, the rest in a menu. */
 function Actions({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => void }) {
+  const canEdit = useCanEdit();
   const { queue, error } = useQueue();
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const kind = datasetKind(d);
@@ -377,6 +379,7 @@ function Actions({ d, onReduce }: { d: Dataset; onReduce: (stage: Stage) => void
   actions.sort((a, b) => Number(b.needed) - Number(a.needed));
   const shown = actions.slice(0, 2);
   const rest = actions.slice(2);
+  if (!canEdit) return null;
   return (
     <Box sx={{ ...above, display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center" }}>
       {shown.map((a) => {

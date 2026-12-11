@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import { call, client, serverClient } from "./client";
+import { call, client, serverClient, visit } from "./client";
 
 /** Queries shared by several pages. Pages with their own data query inline. */
 
@@ -63,10 +63,30 @@ export function useStatus() {
   });
 }
 
-/** Whether the visit's runs are locked (server.runs_locked): their metadata
- * (sample, chip, tags, notes, marks, confirmation) can't be changed. */
+/** Who is logged in, and what they may do on each visit (`/api/me`). */
+export function useMe() {
+  return useQuery({
+    queryKey: ["me"],
+    queryFn: () => call(serverClient.GET("/api/me")),
+    staleTime: 60_000,
+    meta: { live: false },
+  });
+}
+
+/** Whether this visit can be changed by whoever is logged in. True until
+ * known (the server refuses what it must regardless). */
+export function useCanEdit(): boolean {
+  const me = useMe().data;
+  if (!me || !visit) return true;
+  return me.visits.find((v) => v.name === visit)?.can_edit ?? false;
+}
+
+/** Whether the visit's runs are locked (server.runs_locked), or this user
+ * can only view the visit: their metadata (sample, chip, tags, notes, marks,
+ * confirmation) can't be changed. */
 export function useRunsLocked(): boolean {
-  return useStatus().data?.runs_locked ?? false;
+  const canEdit = useCanEdit();
+  return (useStatus().data?.runs_locked ?? false) || !canEdit;
 }
 
 export function useConfigOverview() {

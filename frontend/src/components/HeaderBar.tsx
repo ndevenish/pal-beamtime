@@ -1,13 +1,73 @@
+import AccountCircleIcon from "@mui/icons-material/AccountCircle";
 import AppBar from "@mui/material/AppBar";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import ListItemText from "@mui/material/ListItemText";
+import Menu from "@mui/material/Menu";
+import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import Toolbar from "@mui/material/Toolbar";
-import type { ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { useMe } from "../api/queries";
 import logo from "../assets/Marv.png";
 import { usesRoseTheme } from "../theme";
 import { useWho } from "../who";
 
+/** Logging out is a POST, so a link elsewhere can't do it: a form. */
+function LogoutForm({ action, formRef }: { action: string; formRef: React.Ref<HTMLFormElement> }) {
+  return <form ref={formRef} method="post" action={action} style={{ display: "none" }} />;
+}
+
+/** Who is using pal: the logged-in user with a Log out item (users and oidc
+ * modes), else the name field, plus Log out when the shared password is set. */
 export function WhoField() {
+  const { fixed, displayName, who } = useWho();
+  const me = useMe().data;
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const form = useRef<HTMLFormElement>(null);
+  if (fixed) {
+    return (
+      <>
+        <Button
+          color="inherit"
+          startIcon={<AccountCircleIcon />}
+          onClick={(e) => setAnchor(e.currentTarget)}
+          title={`Logged in as ${who}: recorded with every change you make`}
+          sx={{ textTransform: "none", flexShrink: 0 }}
+        >
+          {displayName}
+        </Button>
+        <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
+          <MenuItem disabled>
+            <ListItemText primary={displayName} secondary={who} />
+          </MenuItem>
+          {me?.logout && <MenuItem onClick={() => form.current?.submit()}>Log out</MenuItem>}
+        </Menu>
+        {me?.logout && <LogoutForm action={me.logout} formRef={form} />}
+      </>
+    );
+  }
+  return (
+    <>
+      <NameField />
+      {me?.logout && (
+        <>
+          <Button
+            color="inherit"
+            size="small"
+            onClick={() => form.current?.submit()}
+            sx={{ flexShrink: 0 }}
+          >
+            Log out
+          </Button>
+          <LogoutForm action={me.logout} formRef={form} />
+        </>
+      )}
+    </>
+  );
+}
+
+function NameField() {
   const { who, setWho } = useWho();
   // Uncontrolled, so typing doesn't save on every key; remounted when the name changes elsewhere
   return (

@@ -1,4 +1,4 @@
-import createClient from "openapi-fetch";
+import createClient, { type Middleware } from "openapi-fetch";
 import type { components, paths } from "./schema";
 
 export type Schemas = components["schemas"];
@@ -32,13 +32,34 @@ export function visitHref(name: string, page = ""): string {
   return `/${encodeURIComponent(name)}/${page}`;
 }
 
+/** Sent with every request: with a login, the server refuses changes
+ * without it or a JSON body, which a cross-site form can't send. */
+export const CSRF_HEADERS = { "X-Pal-Request": "1" };
+
+/** Where to log in, coming back to this page afterwards. */
+export function loginUrl(): string {
+  const here = window.location.pathname + window.location.search;
+  return `/auth/login?next=${encodeURIComponent(here)}`;
+}
+
+/** Not logged in (the session ran out): to the login page, and back here after. */
+const loginOn401: Middleware = {
+  onResponse({ response }) {
+    if (response.status === 401) window.location.assign(loginUrl());
+    return response;
+  },
+};
+
 /** This visit's API. */
 export const client = createClient<paths>({
   baseUrl: visit ? `/${encodeURIComponent(visit)}` : "",
+  headers: CSRF_HEADERS,
 });
+client.use(loginOn401);
 
-/** The server's own API, over all its visits (`/api/visits`). */
-export const serverClient = createClient<paths>({ baseUrl: "" });
+/** The server's own API, over all its visits (`/api/visits`, `/api/me`). */
+export const serverClient = createClient<paths>({ baseUrl: "", headers: CSRF_HEADERS });
+serverClient.use(loginOn401);
 
 /** An API error, with the server's messages as a list. */
 export class ApiError extends Error {

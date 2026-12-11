@@ -7,6 +7,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ErrorAlert, Muted } from "./common";
 import { useNotify } from "./notify";
+import { useCanEdit } from "../api/queries";
 import { useWho } from "../who";
 
 /** A note (a dataset's, an approach's), edited in place and saved straight
@@ -26,6 +27,7 @@ export function NoteEditor({
 }) {
   const [text, setText] = useState<string | null>(null);
   const { who } = useWho();
+  const canEdit = useCanEdit();
   const notify = useNotify();
   const queryClient = useQueryClient();
   const mutation = useMutation({
@@ -45,7 +47,7 @@ export function NoteEditor({
         {note || <Muted>No note.</Muted>}
       </Typography>
     );
-    const button = (
+    const button = canEdit && (
       <Button size="small" onClick={() => setText(note)}>
         {note ? "Edit note" : "Add a note"}
       </Button>

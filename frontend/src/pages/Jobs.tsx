@@ -24,6 +24,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type MouseEvent } from "react";
 import { useSearchParams } from "react-router";
 import { call, client, type Job } from "../api/client";
+import { useCanEdit } from "../api/queries";
 import { DataTable, type Column, type Selection } from "../components/DataTable";
 import {
   ACTIVE_JOB_STATES,
@@ -97,6 +98,7 @@ export default function Jobs() {
     onSuccess: () => queryClient.invalidateQueries(),
   });
   const { who } = useWho();
+  const canEdit = useCanEdit();
   const notify = useNotify();
   const [queueMenu, setQueueMenu] = useState<{ anchor: HTMLElement; id: number } | null>(null);
   const queueJob = jobs.data?.find((job) => job.id === queueMenu?.id);
@@ -188,7 +190,7 @@ export default function Jobs() {
   };
   const toggle = (ids: number[]) => setMany(ids, !ids.every((id) => selected.has(id)));
   const selection: Selection<Job> | undefined =
-    selectable.length > 0
+    selectable.length > 0 && canEdit
       ? {
           checked: (j) => selected.has(j.id),
           onToggle: (j) => toggle([j.id]),
@@ -342,7 +344,7 @@ export default function Jobs() {
       render: (row) => (
         <Box sx={{ display: "flex", gap: 1, alignItems: "center", height: "100%" }}>
           <LogLink jobId={row.id} />
-          {row.queue_actions.length > 0 && (
+          {canEdit && row.queue_actions.length > 0 && (
             <Tooltip title="Queue actions">
               <IconButton
                 size="small"
@@ -356,32 +358,35 @@ export default function Jobs() {
               </IconButton>
             </Tooltip>
           )}
-          {ACTIVE_JOB_STATES.includes(row.state) && (
+          {canEdit && ACTIVE_JOB_STATES.includes(row.state) && (
             <Tooltip title="Cancel">
               <IconButton size="small" aria-label="Cancel" onClick={() => cancel.mutate(row.id)}>
                 <CancelIcon fontSize="small" />
               </IconButton>
             </Tooltip>
           )}
-          {!row.held_by && row.state !== "running" && ACTIVE_JOB_STATES.includes(row.state) && (
-            <Tooltip
-              title={
-                row.state === "held"
-                  ? "Hold: remove from condor; it stays held until released"
-                  : "Hold: won't run until released"
-              }
-            >
-              <IconButton
-                size="small"
-                aria-label="Hold"
-                disabled={holdOne.isPending}
-                onClick={() => holdOne.mutate(row.id)}
+          {canEdit &&
+            !row.held_by &&
+            row.state !== "running" &&
+            ACTIVE_JOB_STATES.includes(row.state) && (
+              <Tooltip
+                title={
+                  row.state === "held"
+                    ? "Hold: remove from condor; it stays held until released"
+                    : "Hold: won't run until released"
+                }
               >
-                <PauseIcon fontSize="small" />
-              </IconButton>
-            </Tooltip>
-          )}
-          {row.held_by !== null && (
+                <IconButton
+                  size="small"
+                  aria-label="Hold"
+                  disabled={holdOne.isPending}
+                  onClick={() => holdOne.mutate(row.id)}
+                >
+                  <PauseIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            )}
+          {canEdit && row.held_by !== null && (
             <Tooltip title={`Release the hold by ${row.held_by}: back in the queue`}>
               <IconButton
                 size="small"
@@ -393,7 +398,7 @@ export default function Jobs() {
               </IconButton>
             </Tooltip>
           )}
-          {row.state === "held" && (
+          {canEdit && row.state === "held" && (
             <Tooltip title="Remove from condor and queue again">
               <IconButton
                 size="small"
@@ -405,7 +410,7 @@ export default function Jobs() {
               </IconButton>
             </Tooltip>
           )}
-          {(row.state === "failed" || row.state === "cancelled") && (
+          {canEdit && (row.state === "failed" || row.state === "cancelled") && (
             <Tooltip
               title={
                 row.cleared_at
@@ -427,7 +432,7 @@ export default function Jobs() {
               </IconButton>
             </Tooltip>
           )}
-          {row.state === "failed" && (
+          {canEdit && row.state === "failed" && (
             <Tooltip title="Retry">
               <IconButton
                 size="small"
@@ -482,7 +487,7 @@ export default function Jobs() {
           }
           label="Show cleared"
         />
-        {state === "failed" && clearable.length > 0 && (
+        {canEdit && state === "failed" && clearable.length > 0 && (
           <Button
             variant="outlined"
             disabled={clear.isPending}
@@ -548,14 +553,16 @@ export default function Jobs() {
           severity="warning"
           sx={{ mb: 2 }}
           action={
-            <Button
-              color="inherit"
-              size="small"
-              disabled={retry.isPending}
-              onClick={() => retry.mutate(condorHeld.map((j) => j.id))}
-            >
-              Retry all {condorHeld.length}
-            </Button>
+            canEdit && (
+              <Button
+                color="inherit"
+                size="small"
+                disabled={retry.isPending}
+                onClick={() => retry.mutate(condorHeld.map((j) => j.id))}
+              >
+                Retry all {condorHeld.length}
+              </Button>
+            )
           }
         >
           {plural(condorHeld.length, "job")} held by condor. Retrying removes them and queues them
@@ -567,14 +574,16 @@ export default function Jobs() {
           severity="info"
           sx={{ mb: 2 }}
           action={
-            <Button
-              color="inherit"
-              size="small"
-              disabled={releaseMany.isPending}
-              onClick={() => releaseMany.mutate(personHeld.map((j) => j.id))}
-            >
-              Release all {personHeld.length}
-            </Button>
+            canEdit && (
+              <Button
+                color="inherit"
+                size="small"
+                disabled={releaseMany.isPending}
+                onClick={() => releaseMany.mutate(personHeld.map((j) => j.id))}
+              >
+                Release all {personHeld.length}
+              </Button>
+            )
           }
         >
           {plural(personHeld.length, "job")} held by a person. They won't run until released or

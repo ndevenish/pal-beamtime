@@ -8,7 +8,7 @@ import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { call, client } from "../../api/client";
-import { useConfigOverview } from "../../api/queries";
+import { useCanEdit, useConfigOverview } from "../../api/queries";
 import { useSampleDisplays } from "../../api/samples";
 import {
   ErrorAlert,
@@ -27,6 +27,7 @@ import { useWho } from "../../who";
 /** File watching (server.watch): off once the visit is over, so the data
  * directories aren't scanned any more. Saved straight away, like a note. */
 function WatchSwitch({ watching }: { watching: boolean }) {
+  const canEdit = useCanEdit();
   const { who } = useWho();
   const notify = useNotify();
   const queryClient = useQueryClient();
@@ -44,7 +45,7 @@ function WatchSwitch({ watching }: { watching: boolean }) {
         control={
           <Switch
             checked={watching}
-            disabled={mutation.isPending}
+            disabled={mutation.isPending || !canEdit}
             onChange={(e) => mutation.mutate(e.target.checked)}
           />
         }
@@ -63,6 +64,7 @@ function WatchSwitch({ watching }: { watching: boolean }) {
 /** Runs locked (server.runs_locked): their metadata can't be changed any
  * more. Saved straight away, like a note. */
 function RunsLockedSwitch({ locked }: { locked: boolean }) {
+  const canEdit = useCanEdit();
   const { who } = useWho();
   const notify = useNotify();
   const queryClient = useQueryClient();
@@ -80,7 +82,7 @@ function RunsLockedSwitch({ locked }: { locked: boolean }) {
         control={
           <Switch
             checked={locked}
-            disabled={mutation.isPending}
+            disabled={mutation.isPending || !canEdit}
             onChange={(e) => mutation.mutate(e.target.checked)}
           />
         }

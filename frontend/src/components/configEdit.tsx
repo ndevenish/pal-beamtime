@@ -13,6 +13,7 @@ import Typography from "@mui/material/Typography";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { call, client, type Preview, type Schemas } from "../api/client";
+import { useCanEdit } from "../api/queries";
 import { useWho } from "../who";
 import { ErrorAlert, JobText, Muted } from "./common";
 import { useNotify } from "./notify";
@@ -203,7 +204,7 @@ function PreviewDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const { who, setWho } = useWho();
+  const { who, setWho, fixed } = useWho();
   const [name, setName] = useState(who);
   const [message, setMessage] = useState(preview.message);
   const [deleteJobs, setDeleteJobs] = useState(false);
@@ -227,7 +228,7 @@ function PreviewDialog({
         }),
       ),
     onSuccess: () => {
-      if (name !== who) setWho(name);
+      if (!fixed && name !== who) setWho(name);
       notify("Saved");
       queryClient.invalidateQueries();
       onSaved();
@@ -297,7 +298,8 @@ function PreviewDialog({
             <TextField
               label="Who"
               required
-              value={name}
+              value={fixed ? who : name}
+              disabled={fixed}
               onChange={(e) => setName(e.target.value)}
             />
             <TextField
@@ -359,11 +361,13 @@ export function useConfigEdit(onSaved?: () => void) {
 
 /** Submits the form; while `checking` it is disabled and shows a spinner. */
 export function CheckButton({ checking, disabled }: { checking?: boolean; disabled?: boolean }) {
+  const canEdit = useCanEdit();
   return (
     <Button
       type="submit"
       variant="contained"
-      disabled={checking || disabled}
+      disabled={checking || disabled || !canEdit}
+      title={canEdit ? undefined : "View only: you can't change this visit"}
       startIcon={checking ? <CircularProgress size={16} color="inherit" /> : undefined}
     >
       {checking ? "Checking…" : "Check"}

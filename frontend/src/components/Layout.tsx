@@ -18,6 +18,7 @@ import {
   ownBuild,
   ownCommit,
   useLiveUpdates,
+  useCanEdit,
   useStatus,
   useVisits,
 } from "../api/queries";
@@ -95,6 +96,7 @@ export default function Layout() {
   const live = useLiveUpdates();
   const status = useStatus();
   const s = status.data;
+  const canEdit = useCanEdit();
   const v = live.data;
   const { pathname } = useLocation();
   const outdated = isOutdated(v?.build);
@@ -173,6 +175,9 @@ export default function Layout() {
               <span title="This visit's data directories aren't scanned for new files: see Settings">
                 not watching
               </span>
+            )}
+            {!canEdit && (
+              <span title="You can look at this visit but not change it"> · view only</span>
             )}
             {s.runs_locked && (
               <span title="This visit's runs can't be annotated, marked or confirmed: see Settings">
