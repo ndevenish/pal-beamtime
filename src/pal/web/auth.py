@@ -434,7 +434,11 @@ def login_page(
         )
     return HTMLResponse(
         PAGE.format(
-            error=f'<p class="error" role="alert">{esc(error)}</p>' if error else "",
+            error=(
+                f'<p class="error" role="alert">{html.escape(error, quote=False)}</p>'
+                if error
+                else ""
+            ),
             controls=controls,
             version=esc(_version()),
         ),
