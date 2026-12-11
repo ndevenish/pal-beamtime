@@ -163,6 +163,7 @@ auth:
   oidc:
     issuer: https://keycloak.example.org/realms/pal   # discovery: {issuer}/.well-known/openid-configuration
     client_id: pal
+    display_name: Keycloak       # login button: "Log in with <display_name>"
     client_secret_file: auth/oidc-secret
     scopes: [openid, profile, email]
     username_claim: fedid        # unique, stable username; preferred_username for stock Keycloak
@@ -245,17 +246,55 @@ later can't slip through unprotected.
 
 ### Endpoints
 
-- `GET /auth/login?next=...`: in password and users modes, a small
-  server-rendered HTML form (no SPA needed, so it works without the
-  frontend build); `POST /auth/login` checks the credentials. In oidc mode it
-  redirects to the IdP. `next` must be a same-origin path.
+- `GET /auth/login?next=...`: the login page (below). `next` must be a
+  same-origin path (starts with `/`, not `//`), else it is dropped for `/`.
+  In password and users modes `POST /auth/login` checks the credentials.
+- `GET /auth/oidc/start?next=...`: oidc mode only. Sets the state cookie and
+  redirects to the IdP. The login page's button points here; nothing
+  redirects to the IdP without a click.
 - `GET /auth/callback`: the OIDC code exchange (code flow + PKCE).
 - `POST /auth/logout`: clears the cookie, and in oidc mode redirects to the
-  IdP's `end_session_endpoint` with `id_token_hint` if the provider has one.
+  IdP's `end_session_endpoint` with `client_id`, `id_token_hint` and
+  `post_logout_redirect_uri` (`public_url` + `/`) if the provider has one.
 - Unauthenticated requests: pages redirect to `/auth/login?next=<path>`;
   `/api`, `/dcserver` and `/expeye` get 401 JSON. The frontend's
   openapi-fetch client (`api/client.ts`) sends a 401 to the login page,
   keeping the current path in `next`.
+
+### Login page
+
+The front page anyone not logged in lands on, modelled on ssx-live's
+`LoginScreen` (`ssx/live/frontend/src/AppContent.tsx`): a centred card on a
+dark diagonal gradient (`linear-gradient(135deg, #2c3e50, #34495e)`), the
+logo at the top of the card at its full width, and below it the login
+controls.
+
+- **Logo:** Marv (`~/Marv_wide.jpg`, 1376×768, 770 KB). Check in a resized
+  copy, as ssx-live does with `frontend/public/logo-large.webp`: about 800 px
+  wide, WebP (or JPEG if WebP is a nuisance), well under 100 KB, as
+  `src/pal/web/auth_static/marv.webp`, served at
+  `/auth/static/marv.webp`. Alt text "PAL Marv". Make sure the wheel
+  includes it (it is package data, like `jobtools/`). Don't put it in the
+  Vite build: the page must work without the frontend built.
+- **Server-rendered**, one small HTML template with inline CSS: no SPA, no
+  MUI, no external fonts or scripts. `/auth/static/*` and `/auth/login` are
+  on the route walk's allowlist.
+- **oidc mode:** a single large "Log in with Keycloak" button (the label
+  follows a configurable `oidc.display_name`, default "Keycloak", so
+  production can say the facility's name) linking to
+  `/auth/oidc/start?next=...`. This is the landing page; pages don't jump
+  straight to the IdP, so people see where they are first, as in ssx-live.
+- **password / users modes:** the name (or username) and password fields and
+  a Log in button in the same card. A failed login re-renders the page with
+  an error under the logo and the name kept.
+- **Errors:** a callback failure (state mismatch, IdP `error=`, missing
+  username claim, not allowed) comes back to this page with a short message
+  in the card, not a bare error response, and never auto-retries. ssx-live
+  redirects a failed exchange straight back to `/auth/login`; with an
+  automatic redirect that would loop silently.
+- When already logged in, `/auth/login` redirects to `next`.
+- Below the button, the visit names are *not* shown (they'd reveal visits
+  to anonymous users); a footer line with the pal version is fine.
 
 ### Passwords
 
@@ -270,6 +309,44 @@ later can't slip through unprotected.
   example 10 a minute), and log failures.
 
 ### OIDC
+
+ssx-live is the reference for how our Keycloak behaves; pal's flow should
+match it except where noted. Its code is in `ssx/live/backend/src/`:
+`services/oidc.rs` (client, discovery, token exchange, logout URL) and
+`routes/auth.rs` (`/auth/login`, `/auth/callback`, `/auth/logout`,
+`/api/auth/me`). What it does:
+
+- `KEYCLOAK_URL` is the realm URL (e.g. `http://localhost:8080/realms/master/`
+  in its dev `.env`), with the trailing `/` trimmed, used as the issuer for
+  discovery. pal's `oidc.issuer` is the same value; trim it the same way.
+- Confidential client (`CLIENT_ID`/`CLIENT_SECRET`, client `ssx-live`),
+  redirect URI `ROOT_URL` + `auth/callback`. pal: `public_url` +
+  `/auth/callback`; register it on the Keycloak client.
+- Authorization code flow with PKCE S256, a random state (CSRF token) and
+  nonce, scopes `openid profile email`. State, nonce and verifier go in a
+  5-minute HttpOnly SameSite=Lax cookie (`auth`), the `redirect_to` path in
+  another; the callback checks the returned state against the cookie and
+  removes it. pal keeps `next` in the same signed state cookie.
+- The facility's realm returns the username as a top-level `fedid` claim in
+  the ID token (ssx-live's `DiamondClaims`). ssx-live falls back to
+  `preferred_username`, then `email`, then `sub`. pal does *not* fall back
+  (see below): usernames are matched against the access lists, and a
+  fallback value could look like someone else's fedid.
+- Display name from `name`; email kept too.
+- It verifies the ID token's signature (openidconnect crate, JWKS) and the
+  `at_hash`. pal may rely on TLS instead (next point), but this is what
+  "matches ssx-live" would add if a JWT library becomes acceptable.
+- It keeps the raw ID token in its own cookie, path `/auth/logout`, solely
+  as the `id_token_hint` for logout. pal does the same (a separate
+  `pal_id_token` cookie with that path), rather than bloating `pal_session`.
+- Logout clears the cookies and redirects to the discovered
+  `end_session_endpoint` with `client_id`, `post_logout_redirect_uri` =
+  `ROOT_URL` and `id_token_hint`, or to `/` if the provider has none. Add
+  pal's `public_url` + `/` to the client's valid post-logout redirect URIs.
+- Its front page shows a "Log in with Keycloak" button when `/api/auth/me`
+  returns null (see Login page).
+
+pal's own rules:
 
 - Discover endpoints from `{issuer}/.well-known/openid-configuration` at
   startup, with httpx (already a dependency). If the issuer is unreachable,
@@ -363,7 +440,8 @@ docker run -d --name pal-kc -p 8080:8080 \
 - users `alice` (fedid `abc12345`, group `sfx-team`) and `bob` (fedid
   `def45678`, no group), with known passwords.
 
-The test drives the login with httpx: follow the redirect to Keycloak, post
+The test drives the login with httpx: GET `/auth/oidc/start`, follow the
+redirect to Keycloak, post
 the login form, follow back to `/auth/callback`, and then check `/api/me`
 and the per-visit access for alice and bob. Do the same by hand in a browser
 once, with `pal serve --visits` and a two-visit `pal demo` setup, checking
@@ -396,7 +474,8 @@ logout too.
 5. UI shows central backend settings.
 6. The auth config model, the `visits` entry mapping form, and the
    secret/password/users/tokens files with their CLI commands.
-7. Sessions, `/auth/*` for the password and users modes, the access
+7. Sessions, `/auth/*` and the login page with the Marv logo for the
+   password and users modes, the access
    dependency with the route-walk test, and `/api/me`.
 8. Frontend: login redirect on 401, user display and logout, view-only mode,
    and filtered visits.
