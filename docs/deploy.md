@@ -87,6 +87,36 @@ Put the cluster settings (`backend:`, `frontend:`) in the visits file rather
 than each `pal.yaml`, so one cap covers every visit's jobs; edits to it are
 picked up without a restart. With cron, use `pal tick --visits visits.yaml`.
 
+### Logging in
+
+To make people log in, add an `auth` section to the visits file (README,
+"Logging in"); serve even a single visit that way. With local users:
+
+```sh
+pal user add abc12345 --display "Ann Example" --visits visits.yaml   # asks for the password
+pal user add def45678 --group sfx-team --visits visits.yaml
+```
+
+and list them under `admins` or each visit's `viewers`/`editors`. The keys
+and hashes go in `auth/` next to the visits file (mode 0600); keep that out of
+git, and keep the visits file free of secrets, as it may be shown or copied.
+
+With Keycloak (`mode: oidc`), register a confidential client with the
+standard flow and PKCE (S256), the redirect URI `<public_url>/auth/callback`,
+and `<public_url>/` as a valid post-logout redirect URI; put its secret in
+`auth/oidc-secret`. The facility's realm gives the username as `fedid`; a
+stock Keycloak needs a "User Attribute" protocol mapper adding the
+attribute to the ID token and userinfo (tests/keycloak/pal-realm.json is a
+working example), or `username_claim: preferred_username`. If the
+provider can't be reached at startup, a banner says so and each login
+tries again.
+
+Set `public_url` to the address in people's browsers. Behind a reverse proxy
+on this host, set `behind_proxy: true` as well; the client address is then
+read from X-Forwarded-For. **Don't put 127.0.0.1 in `trusted_networks`**
+while people use `ssh -L` or a proxy on the same host: their connections
+come from 127.0.0.1 and would skip the login.
+
 ## ssx-live (optional)
 
 ssx-live needs the `pal-support` branch, which adds:
@@ -98,7 +128,8 @@ ssx-live needs the `pal-support` branch, which adds:
 | `SSX_LIVE_NO_ZOCALO=1` | Run without RabbitMQ: pages update on reload, not live |
 
 and lets full-access (e.g. `--anonymous`) users read sessions not named in
-Diamond's scheme. Point it at pal:
+Diamond's scheme. Point it at pal (without `auth` in the visits file, the
+tokens below are ignored):
 
 ```sh
 SSX_LIVE_NO_ZOCALO=1 SSX_LIVE_BEAMLINE=pal \
@@ -109,6 +140,18 @@ COOKIE_KEY=$(openssl rand -base64 64 | tr -d '\n') CLIENT_SECRET=unused \
 ROOT_URL=http://127.0.0.1:3000/ BIND_ADDR=127.0.0.1:3000 \
 ssx-live --anonymous
 ```
+
+When pal needs a login, give ssx-live an API token: it sends `DCSERVER_TOKEN`
+and `EXPEYE_TOKEN` as `Authorization: Bearer ...`, which is what pal expects.
+Its sample picker changes annotations, so it needs edit rights on the visit:
+
+```sh
+pal token create ssx-live --visit ue_261126_SFX --role edit --visits visits.yaml > ssx-live.token
+# then DCSERVER_TOKEN_FILE=ssx-live.token EXPEYE_TOKEN_FILE=ssx-live.token
+```
+
+Its `/dcserver` and `/expeye` URLs are the default visit's; another visit's
+are `/<visit>/dcserver/` and `/<visit>/expeye/`.
 
 Building ssx-live needs HDF5 with the bitshuffle/lz4 plugins: either the
 container image, or `HDF5_DIR` pointing at a conda environment that has them

@@ -421,6 +421,82 @@ Once a visit is over, turn its file watching off (Settings, or
 `server.watch: false`): its data directories aren't scanned any more, so
 no new runs appear, but confirming, reprocessing and reducing go on.
 
+## Logging in
+
+Without a login (the default), anyone who can reach the server can do
+anything, and the name typed in the header is recorded with each change.
+To require one, give the visits file an `auth` section; a single visit is
+protected by serving it from a one-entry visits file (`pal serve -c` never
+asks for a login).
+
+```yaml
+# visits.yaml
+visits:
+  - config: /data/ue_261126_SFX/proc/pal.yaml
+    viewers: ["@sfx-team", xyz98765]   # usernames, or @group
+    editors: [abc12345, def45678]      # editors can view too
+  - ../ue_250512_SFX/proc/pal.yaml     # no lists: admins only (or default_access)
+default_access: null   # view or edit: what anyone logged in gets on a visit with no lists
+auth:
+  mode: users          # none | password | users | oidc
+  admins: [abc12345]   # every right on every visit
+  session_hours: 12
+  public_url: https://pal.example.org  # behind a proxy or tunnel; https makes cookies Secure
+  # Relative to this file; all made by the commands below
+  secret_file: auth/secret             # the cookie key, made if missing
+  password_file: auth/password
+  users_file: auth/users.yaml
+  tokens_file: auth/tokens.yaml
+  trusted_networks: []                 # CIDRs that skip the login: see below
+  behind_proxy: false                  # true: believe X-Forwarded-For from a proxy on this host
+  oidc:                                # mode oidc only
+    issuer: https://keycloak.example.org/realms/pal
+    client_id: pal
+    client_secret_file: auth/oidc-secret
+    display_name: Keycloak             # the button says "Log in with Keycloak"
+    username_claim: fedid              # preferred_username for a stock Keycloak
+    groups_claim: groups
+    allow: listed                      # or any (optionally require_group: NAME)
+```
+
+The modes:
+
+- `password`: one shared password (`pal auth set-password`). The login asks
+  only for it, and names work as without a login: the header's field is
+  recorded. Everyone gets `default_access` on every visit (`edit` unless
+  set to `view`), so `admins` and the visits' lists can't be used.
+- `users`: local users, with scrypt-hashed passwords: `pal user add NAME
+  [--display "Full Name"] [--group G]`, `pal user passwd NAME`, `pal user
+  remove NAME`, `pal user list`. The username is recorded with each change.
+- `oidc`: single sign-on (Keycloak). The login page has one button, which
+  goes to the identity provider; the username comes from `username_claim`
+  (in the ID token or from the userinfo endpoint; with none the login is
+  refused). With `allow: listed` only users named in `admins` or some
+  visit's lists (directly or by group) may log in.
+
+Everything then needs a login (the pages, the API, `/dcserver`, images,
+logs) apart from the login page itself. A visit someone can view but not
+edit shows "view only", without its controls; one they can't view isn't
+listed, and its URLs are 404. Logged in as a user, the header shows the
+name, with Log out in its menu. Changing someone's password, or removing
+them, logs them out.
+
+Scripts and ssx-live use API tokens, sent as `Authorization: Bearer TOKEN`:
+`pal token create NAME [--visit V ...] [--role view|edit]` prints one, once
+(only its hash is kept); `pal token list`, `pal token revoke NAME`. Changes
+made with a token are recorded as `token:NAME`.
+
+`trusted_networks` lets requests from those addresses in without a login,
+as if auth were off. Never list 127.0.0.1 while people reach pal through
+`ssh -L`: a tunnelled connection comes from 127.0.0.1, so it would skip the
+login. The same goes for a reverse proxy on the same host. For ssx-live on
+the same host, use a token instead.
+
+The commands that write these files take `--visits FILE` (or `PAL_VISITS`),
+and the server re-reads them when they change. A change of `auth.mode`,
+`auth.oidc` or `secret_file` needs a restart (a banner says so); the lists
+and `admins` apply at once.
+
 ## Optional parts
 
 All can be switched off; processing never depends on them.
@@ -450,6 +526,7 @@ All can be switched off; processing never depends on them.
 | `pal reprocess STAGE [--yes]` | Show (then queue) stale targets |
 | `pal tick` | One watcher + scheduler pass, for cron instead of `serve` (`--visits FILE`: each visit's) |
 | `pal fixtures OUT` | JSON fixtures for ssx-live's contract tests |
+| `pal auth set-password` / `pal user add/passwd/remove/list` / `pal token create/list/revoke` | Logging in (`--visits FILE`; see "Logging in") |
 
 ## Development
 
