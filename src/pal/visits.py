@@ -15,6 +15,16 @@ them, for `pal serve --visits` and `pal tick --visits`:
       max_in_flight: 200     # backend jobs of all the visits together
     frontend:                # replaces every visit's own `frontend:`
       max_in_flight: 1       # frontend jobs of all the visits together
+    auth:                    # logging in (auth.py): none, password, users, oidc
+      mode: users
+      admins: [abc12345]
+
+A `visits` entry is a config's path, or a mapping with its `config` and the
+lists of who may view and edit it:
+
+      - config: /data/ue_261126_SFX/proc/pal.yaml
+        viewers: ["@sfx-team", xyz98765]
+        editors: [abc12345]
 
 A visit is known by its `visit.name`, which is the first part of its pages'
 URLs (`/ue_261126_SFX/runs`) and of its API (`/ue_261126_SFX/api/...`).
@@ -30,10 +40,12 @@ import logging
 import re
 import threading
 from pathlib import Path
+from typing import Any
 
 import yaml
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .auth import AuthConfig, Role, VisitAccess
 from .config import BackendConfig, Config, FrontendConfig
 
 logger = logging.getLogger(__name__)
@@ -54,6 +66,7 @@ RESERVED = PAGES | {
     "expeye",
     "docs",
     "redoc",
+    "auth",
     # Vite's dev server serves sources and dependencies at these
     "src",
     "node_modules",
@@ -86,6 +99,27 @@ class VisitsFile(BaseModel):
     # Set here, these replace each visit's own sections (apply_central)
     backend: BackendConfig | None = None
     frontend: FrontendConfig | None = None
+    auth: AuthConfig = Field(default_factory=AuthConfig)
+    # What any logged-in user gets on a visit with no lists
+    default_access: Role | None = None
+    # The lists of the visits given as mappings, in the order listed: made
+    # from `visits` (_entries), which keeps only their paths
+    visit_access: list[VisitAccess] = Field(default_factory=list, exclude=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _entries(cls, data: Any) -> Any:
+        if not isinstance(data, dict) or not isinstance(data.get("visits"), list):
+            return data
+        paths, lists = [], list(data.get("visit_access") or [])
+        for entry in data["visits"]:
+            if isinstance(entry, dict):
+                access = VisitAccess(**entry)
+                paths.append(access.config)
+                lists.append(access)
+            else:
+                paths.append(entry)
+        return {**data, "visits": paths, "visit_access": lists}
 
     @field_validator("visits")
     @classmethod
@@ -115,6 +149,34 @@ class VisitsFile(BaseModel):
             raise ValueError("backend.max_in_flight must be at least 1")
         return self
 
+    @model_validator(mode="after")
+    def _auth(self) -> VisitsFile:
+        if self.auth.mode == "password" and (
+            self.auth.admins or any(a.listed for a in self.visit_access)
+        ):
+            raise ValueError(
+                "auth.mode password knows nobody's name, so admins and the "
+                "visits' viewers/editors can't apply: use default_access, or "
+                "mode users or oidc"
+            )
+        if self.auth.mode == "none" and (
+            self.auth.admins
+            or any(a.listed for a in self.visit_access)
+            or self.default_access
+        ):
+            logger.warning(
+                "The visits file lists who may use each visit, but auth.mode "
+                "is none: everyone can use every visit"
+            )
+        return self
+
+    def access_for(self, config_path: Path) -> VisitAccess | None:
+        """The lists of the visit with this config, if given as a mapping."""
+        path = Path(config_path).resolve()
+        return next(
+            (a for a in self.visit_access if Path(a.config).resolve() == path), None
+        )
+
     @property
     def backend_limit(self) -> int | None:
         """The cap on backend jobs of all the visits together, if any."""
@@ -122,7 +184,13 @@ class VisitsFile(BaseModel):
 
     def restart_fields(self) -> tuple:
         """What a running server can't change without a restart."""
-        return (self.visits, self.default, self.host, self.port)
+        return (
+            self.visits,
+            self.default,
+            self.host,
+            self.port,
+            self.auth.restart_fields(),
+        )
 
 
 def apply_central(config: Config, spec: VisitsFile | None) -> list[str]:
@@ -157,6 +225,10 @@ def load_visits(path: Path | str) -> VisitsFile:
     visits.visits = [
         p if p.is_absolute() else (base / p).resolve() for p in visits.visits
     ]
+    for access in visits.visit_access:
+        if not access.config.is_absolute():
+            access.config = (base / access.config).resolve()
+    visits.auth.resolve(base)
     return visits
 
 
@@ -211,8 +283,8 @@ class Central:
             self.restart = (
                 None
                 if spec.restart_fields() == self.started
-                else "The visits file's visits, default, host or port changed: "
-                "restart the server to use them"
+                else "The visits file's visits, default, host, port, auth mode "
+                "or oidc settings changed: restart the server to use them"
             )
             self.spec = spec
             if self.shared and spec.backend_limit:

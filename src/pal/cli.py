@@ -8,7 +8,7 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 import click
 
@@ -684,6 +684,202 @@ def fixtures(config_path: Path, out: Path) -> None:
     for name, doc in documents.items():
         (out / name).write_text(json.dumps(doc, indent=2))
     click.echo(f"Wrote {len(documents)} fixtures to {out}")
+
+
+# Logging in: the files the server file's `auth` section names
+
+
+def _server_option(f):
+    return click.option(
+        "--visits",
+        "visits_path",
+        envvar="PAL_VISITS",
+        required=True,
+        type=click.Path(path_type=Path, dir_okay=False),
+        help="The server's visits file (or set PAL_VISITS), whose auth "
+        "section says where the file is.",
+    )(f)
+
+
+def _new_password(prompt: str = "Password") -> str:
+    password = click.prompt(prompt, hide_input=True, confirmation_prompt=True)
+    if len(password) < 8:
+        raise click.ClickException("Use at least 8 characters")
+    return password
+
+
+@main.group("auth")
+def auth_group() -> None:
+    """The shared password (auth.mode: password)."""
+
+
+@auth_group.command("set-password")
+@_server_option
+def set_password(visits_path: Path) -> None:
+    """Set the shared password. Everyone logged in with the old one is logged
+    out."""
+    from .auth import hash_password, write_private
+
+    spec = _load_visits(visits_path)
+    write_private(spec.auth.password_file, hash_password(_new_password()) + "\n")
+    click.echo(f"Wrote {spec.auth.password_file}")
+    if spec.auth.mode != "password":
+        click.secho(
+            f"auth.mode is {spec.auth.mode}: the password is only used in "
+            "mode password",
+            fg="yellow",
+        )
+
+
+@main.group("user")
+def user_group() -> None:
+    """Local users (auth.mode: users)."""
+
+
+def _users(visits_path: Path):
+    from .auth import read_users
+
+    spec = _load_visits(visits_path)
+    path = spec.auth.users_file
+    return path, read_users(path if path.exists() else None)
+
+
+@user_group.command("add")
+@_server_option
+@click.argument("username")
+@click.option("--display", help="Their name as shown in the header.")
+@click.option("--group", "groups", multiple=True, help="A group, for @group lists.")
+def user_add(
+    visits_path: Path, username: str, display: str | None, groups: tuple[str, ...]
+) -> None:
+    """Add a user, asking for their password."""
+    from .auth import User, hash_password, write_users
+
+    path, users = _users(visits_path)
+    if username in users:
+        raise click.ClickException(
+            f"{username} already exists: use `pal user passwd` to change the password"
+        )
+    if not username.strip() or username.startswith(("@", "token:")):
+        raise click.ClickException(f"{username!r} can't be a username")
+    users[username] = User(
+        hash=hash_password(_new_password()), name=display, groups=list(groups)
+    )
+    write_users(path, users)
+    click.echo(f"Added {username} to {path}")
+
+
+@user_group.command("passwd")
+@_server_option
+@click.argument("username")
+def user_passwd(visits_path: Path, username: str) -> None:
+    """Change a user's password (which logs them out everywhere)."""
+    from .auth import hash_password, write_users
+
+    path, users = _users(visits_path)
+    if username not in users:
+        raise click.ClickException(f"No user {username} in {path}")
+    users[username].hash = hash_password(_new_password())
+    write_users(path, users)
+    click.echo(f"Changed {username}'s password")
+
+
+@user_group.command("remove")
+@_server_option
+@click.argument("username")
+def user_remove(visits_path: Path, username: str) -> None:
+    """Remove a user (which logs them out everywhere)."""
+    from .auth import write_users
+
+    path, users = _users(visits_path)
+    if users.pop(username, None) is None:
+        raise click.ClickException(f"No user {username} in {path}")
+    write_users(path, users)
+    click.echo(f"Removed {username}")
+
+
+@user_group.command("list")
+@_server_option
+def user_list(visits_path: Path) -> None:
+    """List the users."""
+    _, users = _users(visits_path)
+    for name, user in sorted(users.items()):
+        extra = f" ({user.name})" if user.name else ""
+        groups = f" [{', '.join(user.groups)}]" if user.groups else ""
+        click.echo(f"{name}{extra}{groups}")
+
+
+@main.group("token")
+def token_group() -> None:
+    """API tokens, for ssx-live and scripts (Authorization: Bearer ...)."""
+
+
+def _tokens(visits_path: Path):
+    from .auth import read_tokens
+
+    spec = _load_visits(visits_path)
+    path = spec.auth.tokens_file
+    return path, read_tokens(path if path.exists() else None)
+
+
+@token_group.command("create")
+@_server_option
+@click.argument("name")
+@click.option(
+    "--visit",
+    "visit_names",
+    multiple=True,
+    help="A visit it may use (repeat for more); every visit if not given.",
+)
+@click.option("--role", type=click.Choice(["view", "edit"]), default="view")
+def token_create(
+    visits_path: Path, name: str, visit_names: tuple[str, ...], role: str
+) -> None:
+    """Make a token and print it, once: only its hash is kept."""
+    from .auth import Token, new_token, token_hash, write_tokens
+
+    path, tokens = _tokens(visits_path)
+    if name in tokens:
+        raise click.ClickException(f"There is already a token {name}: revoke it first")
+    token = new_token()
+    tokens[name] = Token(
+        sha256=token_hash(token),
+        visits=list(visit_names) or None,
+        role=cast("Literal['view', 'edit']", role),
+        created=time.time(),
+    )
+    write_tokens(path, tokens)
+    click.echo(token)
+    click.echo(
+        f"Token {name} ({role} on {', '.join(visit_names) or 'every visit'}); "
+        "it won't be shown again",
+        err=True,
+    )
+
+
+@token_group.command("list")
+@_server_option
+def token_list(visits_path: Path) -> None:
+    """List the tokens (not their values, which aren't kept)."""
+    _, tokens = _tokens(visits_path)
+    for name, token in sorted(tokens.items()):
+        made = time.strftime("%Y-%m-%d %H:%M", time.localtime(token.created))
+        visits = ", ".join(token.visits) if token.visits else "every visit"
+        click.echo(f"{name}: {token.role} on {visits}, made {made}")
+
+
+@token_group.command("revoke")
+@_server_option
+@click.argument("name")
+def token_revoke(visits_path: Path, name: str) -> None:
+    """Revoke a token."""
+    from .auth import write_tokens
+
+    path, tokens = _tokens(visits_path)
+    if tokens.pop(name, None) is None:
+        raise click.ClickException(f"No token {name} in {path}")
+    write_tokens(path, tokens)
+    click.echo(f"Revoked {name}")
 
 
 if __name__ == "__main__":
