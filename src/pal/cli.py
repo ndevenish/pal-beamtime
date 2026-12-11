@@ -36,13 +36,40 @@ def _config_option(f):
     )(f)
 
 
-def _load(config_path: Path):
+def _central_option(f):
+    return click.option(
+        "--visits",
+        "visits_path",
+        envvar="PAL_VISITS",
+        default=None,
+        type=click.Path(path_type=Path, dir_okay=False),
+        help="The server's visits file (or set PAL_VISITS), for its central "
+        "backend and frontend settings.",
+    )(f)
+
+
+def _load(config_path: Path, visits_path: Path | None = None):
+    """The config and its database. With `visits_path`, the server file's
+    backend/frontend settings replace the config's, if it lists the config."""
     try:
         config = load_config(config_path)
     except FileNotFoundError:
         raise click.ClickException(f"No config file at {config_path}") from None
     except Exception as e:  # noqa: BLE001
         raise click.ClickException(f"Invalid config {config_path}:\n{e}") from e
+    if visits_path:
+        from .visits import apply_central
+
+        spec = _load_visits(visits_path)
+        if Path(config_path).resolve() in spec.visits:
+            for warning in apply_central(config, spec):
+                click.echo(f"{config.visit.name}: {warning}", err=True)
+        else:
+            click.echo(
+                f"{config_path} isn't one of {visits_path}'s visits: "
+                "its own backend settings apply",
+                err=True,
+            )
     return config, Database(config.db_path())
 
 
@@ -74,9 +101,13 @@ def main(verbose: bool) -> None:
 
 @main.command()
 @_config_option
-def check(config_path: Path) -> None:
+@_central_option
+def check(
+    config_path: Path,
+    visits_path: Path | None,
+) -> None:
     """Validate the config file and report missing files."""
-    config, _ = _load(config_path)
+    config, _ = _load(config_path, visits_path)
     warnings = config.file_warnings()
     for w in warnings:
         click.secho(f"warning: {w}", fg="yellow")
@@ -221,7 +252,10 @@ def serve(
         return
     try:
         app = create_app(
-            spec, backend_kind=cast(BackendKind | None, backend), vite_url=vite
+            spec,
+            backend_kind=cast(BackendKind | None, backend),
+            vite_url=vite,
+            visits_path=Path(visits_path) if visits_path else None,
         )
     except ValueError as e:
         raise click.ClickException(str(e)) from e
@@ -255,16 +289,33 @@ def tick(config_path: Path, visits_path: Path | None, backend: str | None) -> No
     The local backend is not available here: it needs a long-running process."""
     from .publish import Publisher
     from .scheduler import Scheduler, SharedLimit
+    from .visits import apply_central
     from .watcher import Watcher
 
     paths = [config_path]
-    shared = None
+    spec = None
+    shared = shared_frontend = None
     if visits_path:
         spec = _load_visits(visits_path)
         paths = spec.visits
-        shared = SharedLimit(spec.max_in_flight) if spec.max_in_flight else None
-    visits = [_load(path) for path in paths]
+        limit = spec.backend_limit
+        shared = SharedLimit(limit) if limit else None
+        if spec.frontend:
+            shared_frontend = SharedLimit(spec.frontend.max_in_flight)
+    visits = []
+    for path in paths:
+        try:
+            visits.append(_load(path))
+        except click.ClickException as e:
+            if not visits_path:
+                raise
+            # Like serve: one broken visit doesn't stop the others
+            click.echo(f"Unavailable: {e.message}", err=True)
+    if not visits:
+        raise click.ClickException("No visit's config could be loaded")
     for config, _ in visits:
+        for warning in apply_central(config, spec):
+            click.echo(f"{config.visit.name}: {warning}", err=True)
         if backend:
             config.backend.kind = backend  # type: ignore[assignment]
         if config.backend.kind == "local":
@@ -276,7 +327,16 @@ def tick(config_path: Path, visits_path: Path | None, backend: str | None) -> No
     for config, db in visits:
         publisher = Publisher(config, db)
         schedulers.append(
-            (Scheduler(config, db, listeners=[publisher], shared=shared), publisher)
+            (
+                Scheduler(
+                    config,
+                    db,
+                    listeners=[publisher],
+                    shared=shared,
+                    shared_frontend=shared_frontend,
+                ),
+                publisher,
+            )
         )
     out = {}
     for (config, db), (scheduler, publisher) in zip(visits, schedulers, strict=True):
@@ -427,6 +487,7 @@ def rayonix2nxs(args: tuple[str, ...]) -> None:
 
 @main.command()
 @_config_option
+@_central_option
 @click.argument(
     "stage",
     type=click.Choice(
@@ -442,12 +503,14 @@ def rayonix2nxs(args: tuple[str, ...]) -> None:
     ),
 )
 @click.argument("target")
-def render(config_path: Path, stage: str, target: str) -> None:
+def render(
+    config_path: Path, visits_path: Path | None, stage: str, target: str
+) -> None:
     """Print the job script for a target, e.g. `render integrate run:2362`."""
     from .jobs import render_script
     from .pipeline import Unresolvable, plan_for_target
 
-    config, db = _load(config_path)
+    config, db = _load(config_path, visits_path)
     try:
         plan = plan_for_target(config, db, stage, target)
     except Unresolvable as e:
@@ -516,6 +579,7 @@ def confirm(config_path: Path, runs: str, who: str) -> None:
 
 @main.command()
 @_config_option
+@_central_option
 @click.argument(
     "stage",
     type=click.Choice(["integrate", "reduce", "downstream", "xes", "xes_reduce"]),
@@ -524,12 +588,14 @@ def confirm(config_path: Path, runs: str, who: str) -> None:
     "--yes", is_flag=True, help="Queue the jobs. Without this, only report the cost."
 )
 @click.option("--who", default="cli")
-def reprocess(config_path: Path, stage: str, yes: bool, who: str) -> None:
+def reprocess(
+    config_path: Path, visits_path: Path | None, stage: str, yes: bool, who: str
+) -> None:
     """Show, then optionally queue, every stale target of STAGE."""
     from .pipeline import all_targets, target_state
     from .scheduler import Scheduler
 
-    config, db = _load(config_path)
+    config, db = _load(config_path, visits_path)
     stale = [
         s
         for s in (

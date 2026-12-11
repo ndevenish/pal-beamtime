@@ -8,21 +8,35 @@ them, for `pal serve --visits` and `pal tick --visits`:
       - /data/ue_261126_SFX/proc/pal.yaml
       - ../ue_250512_SFX/proc/pal.yaml   # relative to this file
     default: ue_261126_SFX   # what / and the old unprefixed URLs go to
-    max_in_flight: 200       # backend jobs of all the visits together
     host: 0.0.0.0            # else the default visit's server.host/port
     port: 8000
+    backend:                 # replaces every visit's own `backend:`
+      kind: condor
+      max_in_flight: 200     # backend jobs of all the visits together
+    frontend:                # replaces every visit's own `frontend:`
+      max_in_flight: 1       # frontend jobs of all the visits together
 
 A visit is known by its `visit.name`, which is the first part of its pages'
 URLs (`/ue_261126_SFX/runs`) and of its API (`/ue_261126_SFX/api/...`).
+
+The top-level `max_in_flight` is the older way to cap the backend jobs of all
+the visits: with `backend:` it is an alias for `backend.max_in_flight`;
+without, it caps them together on top of each visit's own cap.
 """
 
 from __future__ import annotations
 
+import logging
 import re
+import threading
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+
+from .config import BackendConfig, Config, FrontendConfig
+
+logger = logging.getLogger(__name__)
 
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 
@@ -69,6 +83,9 @@ class VisitsFile(BaseModel):
     max_in_flight: int | None = None
     host: str | None = None
     port: int | None = None
+    # Set here, these replace each visit's own sections (apply_central)
+    backend: BackendConfig | None = None
+    frontend: FrontendConfig | None = None
 
     @field_validator("visits")
     @classmethod
@@ -84,6 +101,49 @@ class VisitsFile(BaseModel):
             raise ValueError("max_in_flight must be at least 1")
         return value
 
+    @model_validator(mode="after")
+    def _alias(self) -> VisitsFile:
+        if self.backend is not None and self.max_in_flight is not None:
+            if "max_in_flight" in self.backend.model_fields_set:
+                raise ValueError(
+                    "max_in_flight is set twice: at the top level (the old "
+                    "spelling) and in backend; keep backend.max_in_flight"
+                )
+            self.backend.max_in_flight = self.max_in_flight
+            self.max_in_flight = None
+        if self.backend is not None and self.backend.max_in_flight < 1:
+            raise ValueError("backend.max_in_flight must be at least 1")
+        return self
+
+    @property
+    def backend_limit(self) -> int | None:
+        """The cap on backend jobs of all the visits together, if any."""
+        return self.backend.max_in_flight if self.backend else self.max_in_flight
+
+    def restart_fields(self) -> tuple:
+        """What a running server can't change without a restart."""
+        return (self.visits, self.default, self.host, self.port)
+
+
+def apply_central(config: Config, spec: VisitsFile | None) -> list[str]:
+    """Replace the visit's `backend`/`frontend` with the server file's, where
+    it sets them. Returns a warning for each section the visit's config also
+    sets, which is ignored."""
+    warnings: list[str] = []
+    if spec is None:
+        return warnings
+    for section in ("backend", "frontend"):
+        central = getattr(spec, section)
+        if central is None:
+            continue
+        if section in config.model_fields_set:
+            warnings.append(
+                f"{section}: set centrally in the server's visits file; "
+                "this config's is ignored"
+            )
+        setattr(config, section, central.model_copy(deep=True))
+    return warnings
+
 
 def load_visits(path: Path | str) -> VisitsFile:
     """The visits file, its config paths made absolute (relative ones are
@@ -98,3 +158,77 @@ def load_visits(path: Path | str) -> VisitsFile:
         p if p.is_absolute() else (base / p).resolve() for p in visits.visits
     ]
     return visits
+
+
+class Central:
+    """The server file as a running server sees it: re-read when it changes
+    (`maybe_reload`, from every visit's background loop), its scheduler
+    settings applied live through `generation` and the shared limits. What
+    needs a restart (the visits list, default, host, port) is only reported."""
+
+    def __init__(self, spec: VisitsFile, path: Path | None = None):
+        from .scheduler import SharedLimit
+
+        self.path = Path(path) if path else None
+        self.spec = spec
+        self.started = spec.restart_fields()
+        self.mtime = self.path.stat().st_mtime if self.path else None
+        # Bumped on each reload that is applied: engines re-apply their config
+        self.generation = 0
+        self.error: str | None = None
+        self.restart: str | None = None
+        limit = spec.backend_limit
+        self.shared = SharedLimit(limit) if limit else None
+        self.shared_frontend = (
+            SharedLimit(spec.frontend.max_in_flight) if spec.frontend else None
+        )
+        self._lock = threading.Lock()
+
+    def banners(self) -> list[str]:
+        return [m for m in (self.error, self.restart) if m]
+
+    def maybe_reload(self) -> bool:
+        """Re-read the file if it changed; whether new settings were applied."""
+        if self.path is None:
+            return False
+        with self._lock:
+            try:
+                mtime = self.path.stat().st_mtime
+            except FileNotFoundError:
+                self.error = f"Visits file {self.path} is missing"
+                return False
+            if mtime == self.mtime:
+                return False
+            self.mtime = mtime
+            try:
+                spec = load_visits(self.path)
+                self._check_limits(spec)
+            except Exception as e:  # noqa: BLE001
+                self.error = f"Visits file not reloaded: {e}"
+                logger.error(self.error)
+                return False
+            self.error = None
+            self.restart = (
+                None
+                if spec.restart_fields() == self.started
+                else "The visits file's visits, default, host or port changed: "
+                "restart the server to use them"
+            )
+            self.spec = spec
+            if self.shared and spec.backend_limit:
+                self.shared.limit = spec.backend_limit
+            if self.shared_frontend and spec.frontend:
+                self.shared_frontend.limit = spec.frontend.max_in_flight
+            self.generation += 1
+            logger.info("Reloaded visits file")
+            return True
+
+    def _check_limits(self, spec: VisitsFile) -> None:
+        """A shared limit can change, but not appear or go, while running."""
+        if (self.shared is None) != (spec.backend_limit is None) or (
+            self.shared_frontend is None
+        ) != (spec.frontend is None):
+            raise ValueError(
+                "adding or removing a shared max_in_flight, or the frontend "
+                "section, needs a restart"
+            )

@@ -173,7 +173,7 @@ export default function Stale() {
       {(s) => (
         <>
           <PageTitle
-            sub={`A result is stale when its approach is no longer current or its inputs changed (sample, geometry, mask, data files, upstream results). Reprocessing never starts by itself: it is queued here and submitted at most ${s.max_in_flight} jobs at a time. Downstream results become reprocessable once their upstream results are current.`}
+            sub={`A result is stale when its approach is no longer current or its inputs changed (sample, geometry, mask, data files, upstream results). Reprocessing never starts by itself: it is queued here and submitted at most ${s.max_in_flight} jobs at a time${s.central_backend ? " (with the server's other visits, set in its visits file)" : ""}. Downstream results become reprocessable once their upstream results are current.`}
           >
             Stale results
           </PageTitle>

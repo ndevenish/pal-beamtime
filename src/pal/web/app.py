@@ -25,7 +25,16 @@ from ..jobs import Backend, make_backend
 from ..pipeline import all_targets, memoized, target_state
 from ..publish import Publisher
 from ..scheduler import Scheduler, SharedLimit
-from ..visits import NAME, PAGES, RESERVED, VisitsFile, load_visits, name_problem
+from ..visits import (
+    NAME,
+    PAGES,
+    RESERVED,
+    Central,
+    VisitsFile,
+    apply_central,
+    load_visits,
+    name_problem,
+)
 from ..watcher import Watcher
 from . import api
 from .devproxy import ViteProxy
@@ -91,17 +100,22 @@ class Engine:
         background: bool = True,
         shared: SharedLimit | None = None,
         backend_kind: BackendKind | None = None,
+        central: Central | None = None,
     ):
         """`backend_kind` overrides the config's backend (`pal serve
-        --backend`) when no `backend` is given. `shared` caps backend jobs
-        together with other visits' engines."""
+        --backend`). `shared` caps backend jobs together with other visits'
+        engines (else `central`'s, if any). `central`: the server file, whose
+        backend/frontend sections replace the config's."""
         self.config_path = Path(config_path)
-        self.config: Config = load_config(self.config_path)
+        self.central = central
+        self.backend_kind = backend_kind
+        self._central_generation = central.generation if central else 0
+        self.central_warnings: list[str] = []
+        self.config: Config = self._load()
         self.config_mtime = self.config_path.stat().st_mtime
         # Fixed for the server's life: it is in the visit's URLs
         self.name = self.config.visit.name
         if backend is None and backend_kind:
-            self.config.backend.kind = backend_kind
             backend = make_backend(self.config)
         self.config_error: str | None = None
         self.db = Database(self.config.db_path())
@@ -116,7 +130,8 @@ class Engine:
             listeners=[self.publisher],
             # Without a background loop (tests), make them as each tick needs
             nexus="background" if background else "inline",
-            shared=shared,
+            shared=shared or (central.shared if central else None),
+            shared_frontend=central.shared_frontend if central else None,
         )
         self.watcher = Watcher(self.config, self.db)
         self.background = background
@@ -149,9 +164,37 @@ class Engine:
             self._build_cache = (key, match[1].decode() if match else None)
         return self._build_cache[1]
 
+    def _load(self) -> Config:
+        """The config file with the server file's settings applied."""
+        config = load_config(self.config_path)
+        self.central_warnings = apply_central(
+            config, self.central.spec if self.central else None
+        )
+        if self.backend_kind:
+            config.backend.kind = self.backend_kind
+        return config
+
+    def central_sections(self) -> set[str]:
+        """The config sections the server file sets for this visit."""
+        spec = self.central.spec if self.central else None
+        return {name for name in ("backend", "frontend") if getattr(spec, name, None)}
+
+    def banners(self) -> list[str]:
+        """Warnings for the page header: the server file's, and this
+        config's sections that it overrides."""
+        return [
+            *(self.central.banners() if self.central else []),
+            *self.central_warnings,
+        ]
+
     # Config reloading: a broken edit keeps the old config and shows an error
 
     def maybe_reload(self, force: bool = False) -> None:
+        if self.central is not None:
+            self.central.maybe_reload()
+            if self.central.generation != self._central_generation:
+                self._central_generation = self.central.generation
+                force = True
         try:
             mtime = self.config_path.stat().st_mtime
         except FileNotFoundError:
@@ -161,7 +204,7 @@ class Engine:
             return
         self.config_mtime = mtime
         try:
-            config = load_config(self.config_path)
+            config = self._load()
         except Exception as e:  # noqa: BLE001
             self.config_error = f"Config not reloaded: {e}"
             logger.error(self.config_error)
@@ -273,6 +316,7 @@ class Visits:
         default: str | None = None,
         unavailable: list[tuple[Path, str]] | None = None,
         shared: SharedLimit | None = None,
+        central: Central | None = None,
     ):
         self.engines = {e.name: e for e in engines}
         if len(self.engines) != len(engines):
@@ -283,7 +327,8 @@ class Visits:
             raise ValueError(f"default visit {default!r} isn't one of the visits")
         self.default = default or engines[0].name
         self.unavailable = unavailable or []
-        self.shared = shared
+        self.central = central
+        self.shared = shared or (central.shared if central else None)
 
     def __iter__(self):
         return iter(self.engines.values())
@@ -301,19 +346,21 @@ def load_engines(
     backend: Backend | None = None,
     background: bool = True,
     default: str | None = None,
-    max_in_flight: int | None = None,
     backend_kind: BackendKind | None = None,
     taken: set[str] | frozenset[str] = frozenset(),
+    central: Central | None = None,
 ) -> Visits:
     """An engine per visit. A visit whose config won't load is left out (and
     listed as unavailable), unless none loads. `taken`: names that are files
-    of the frontend build, which can't be visits either."""
-    shared = SharedLimit(max_in_flight) if max_in_flight else None
+    of the frontend build, which can't be visits either. `central`: the
+    server file's settings and shared limits."""
     engines: list[Engine] = []
     unavailable: list[tuple[Path, str]] = []
     for path in config_paths:
         try:
-            engine = Engine(path, backend, background, shared, backend_kind)
+            engine = Engine(
+                path, backend, background, backend_kind=backend_kind, central=central
+            )
         except Exception as e:  # noqa: BLE001
             if len(config_paths) == 1:
                 raise
@@ -328,7 +375,7 @@ def load_engines(
             "no visit's config could be loaded: "
             + "; ".join(f"{p}: {e}" for p, e in unavailable)
         )
-    return Visits(engines, default, unavailable, shared)
+    return Visits(engines, default, unavailable, central=central)
 
 
 def _config_of(engine: Engine) -> Callable[[], Config]:
@@ -344,12 +391,16 @@ def app_from_env() -> FastAPI:
         level=options["log_level"],
         format=options.get("log_format") or LOG_FORMAT,
     )
-    if options.get("visits"):
-        spec = load_visits(options["visits"])
+    visits_path = options.get("visits")
+    if visits_path:
+        spec = load_visits(visits_path)
     else:
         spec = VisitsFile(visits=[Path(options["config"])])
     return create_app(
-        spec, backend_kind=options["backend"], vite_url=options.get("vite_url")
+        spec,
+        backend_kind=options["backend"],
+        vite_url=options.get("vite_url"),
+        visits_path=Path(visits_path) if visits_path else None,
     )
 
 
@@ -361,12 +412,15 @@ def create_app(
     vite_url: str | None = None,
     vite_transport: httpx.AsyncBaseTransport | None = None,
     backend_kind: BackendKind | None = None,
+    visits_path: Path | None = None,
 ) -> FastAPI:
     """Serve one visit's config, or each visit of a visits file. With
     `vite_url` (`pal serve --dev`), the frontend comes from the Vite dev
     server instead of the build in `frontend_dist`. `backend` is used by
-    every visit (tests); `backend_kind` overrides each visit's own."""
+    every visit (tests); `backend_kind` overrides each visit's own.
+    `visits_path`: where the visits file is, to re-read it when it changes."""
     spec = config if isinstance(config, VisitsFile) else VisitsFile(visits=[config])
+    central = Central(spec, visits_path)
     dist = (frontend_dist or FRONTEND_DIST).resolve()
     vite = ViteProxy(vite_url, vite_transport) if vite_url else None
     visits = load_engines(
@@ -374,9 +428,9 @@ def create_app(
         backend,
         background,
         default=spec.default,
-        max_in_flight=spec.max_in_flight,
         backend_kind=backend_kind,
         taken={p.name for p in dist.iterdir()} if dist.is_dir() else set(),
+        central=central,
     )
     engine = visits.default_engine
     if not vite:

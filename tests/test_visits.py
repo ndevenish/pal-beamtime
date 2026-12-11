@@ -230,3 +230,131 @@ def test_watching_toggled_from_the_ui(factory):
         client.post("/api/config/watch", json={"watch": True, "who": "t"})
         assert "watch:" not in factory.path.read_text()
         assert app.state.engine.config.server.watch is True
+
+
+def test_server_file_backend_replaces_visits(tmp_path):
+    spec, a, b = two_visits(tmp_path)
+    # a sets its own backend (the factory's), b doesn't
+    data = dict(b.data)
+    del data["backend"]
+    b.path.write_text(yaml.safe_dump(data))
+    spec = VisitsFile(
+        visits=spec.visits,
+        backend={"kind": "dry-run", "max_in_flight": 7},
+        frontend={"max_in_flight": 2, "nproc": 4},
+    )
+    app = create_app(spec, backend=FakeBackend(), background=False)
+    ea, eb = app.state.visits
+    for e in (ea, eb):
+        assert e.config.backend.max_in_flight == 7
+        assert e.config.frontend.nproc == 4
+    assert app.state.visits.shared.limit == 7
+    assert len(ea.banners()) == 1 and "backend: set centrally" in ea.banners()[0]
+    assert eb.banners() == []
+    with TestClient(app) as client:
+        assert client.get("/ue_a_SFX/api/status").json()["warnings"] == ea.banners()
+        assert client.get("/ue_b_SFX/api/status").json()["warnings"] == []
+        # A reload of the visit's own config still takes the central settings
+        a.write(backend={"kind": "dry-run", "max_in_flight": 99})
+        ea.maybe_reload(force=True)
+        assert ea.config.backend.max_in_flight == 7
+
+
+def test_max_in_flight_alias():
+    assert VisitsFile(visits=[Path("a")], max_in_flight=4).backend_limit == 4
+    spec = VisitsFile(visits=[Path("a")], max_in_flight=4, backend={"kind": "condor"})
+    assert spec.backend and spec.backend.max_in_flight == 4
+    assert spec.max_in_flight is None
+    with pytest.raises(ValueError, match="set twice"):
+        VisitsFile(visits=[Path("a")], max_in_flight=4, backend={"max_in_flight": 5})
+
+
+def test_frontend_limit_shared_across_visits(tmp_path, clock):
+    from test_frontend_jobs import FRONTEND, HoldingBackend
+
+    shared_frontend = SharedLimit(1)
+    schedulers, frontends = [], []
+    for name in ("ue_a_SFX", "ue_b_SFX"):
+        f = visit_factory(tmp_path, name)
+        f.write(**FRONTEND)
+        config = f.load()
+        db = Database(config.db_path())
+        ready_confirmed(f, [1, 2], clock)
+        frontends.append(HoldingBackend("frontend"))
+        schedulers.append(
+            Scheduler(
+                config,
+                db,
+                FakeBackend(),
+                frontend=frontends[-1],
+                shared_frontend=shared_frontend,
+            )
+        )
+    for s in schedulers:
+        s.tick()
+    # Each visit's own frontend.max_in_flight is 1, but only one runs in all
+    assert len(frontends[0].submitted) + len(frontends[1].submitted) == 1
+    assert shared_frontend.active() == 1
+
+
+def test_server_file_reloads(tmp_path):
+    a = visit_factory(tmp_path, "ue_a_SFX")
+    path = tmp_path / "visits.yaml"
+    data = {"visits": [str(a.path)], "backend": {"kind": "dry-run", "max_in_flight": 3}}
+    path.write_text(yaml.safe_dump(data))
+    app = create_app(
+        load_visits(path), backend=FakeBackend(), background=False, visits_path=path
+    )
+    engine = app.state.engine
+    central = app.state.visits.central
+    assert central.shared.limit == 3
+
+    def rewrite(new):
+        path.write_text(yaml.safe_dump(new))
+        central.mtime = None  # as if the mtime moved on
+
+    rewrite({**data, "backend": {"kind": "dry-run", "max_in_flight": 8}})
+    engine.maybe_reload()
+    assert central.shared.limit == 8
+    assert engine.config.backend.max_in_flight == 8
+    assert central.banners() == []
+
+    # A broken edit keeps the old settings
+    rewrite({**data, "backend": {"max_in_flight": 0}})
+    engine.maybe_reload()
+    assert central.shared.limit == 8
+    assert engine.banners()[0].startswith("Visits file not reloaded")
+    assert engine.banners()[1:] == engine.central_warnings
+
+    # A new visit needs a restart
+    rewrite({**data, "visits": [str(a.path), "/x/pal.yaml"]})
+    engine.maybe_reload()
+    assert central.banners() == [central.restart]
+    assert "restart" in (central.restart or "")
+
+
+def test_tick_visits_skips_a_broken_one(tmp_path):
+    spec, a, b = two_visits(tmp_path)
+    b.path.write_text("visit: [")
+    path = tmp_path / "visits.yaml"
+    path.write_text(
+        yaml.safe_dump(
+            {"visits": [str(a.path), str(b.path)], "backend": {"kind": "dry-run"}}
+        )
+    )
+    result = CliRunner().invoke(main, ["tick", "--visits", str(path)])
+    assert result.exit_code == 0, result.output
+    assert set(json.loads(result.stdout)) == {"ue_a_SFX"}
+    assert "Unavailable" in result.stderr
+
+
+def test_check_takes_central_settings(tmp_path):
+    a = visit_factory(tmp_path, "ue_a_SFX")
+    path = tmp_path / "visits.yaml"
+    path.write_text(yaml.safe_dump({"visits": [str(a.path)], "frontend": {"nproc": 3}}))
+    result = CliRunner().invoke(
+        main, ["check", "-c", str(a.path), "--visits", str(path)]
+    )
+    assert result.exit_code == 0, result.output
+    # The factory's config sets no frontend: nothing to warn about
+    assert "set centrally" not in result.output

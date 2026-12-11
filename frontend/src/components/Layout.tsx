@@ -222,6 +222,11 @@ export default function Layout() {
             {msg}
           </Alert>
         ))}
+        {(s?.warnings ?? []).map((msg) => (
+          <Alert key={msg} severity="warning" sx={{ mb: 2 }}>
+            {msg}
+          </Alert>
+        ))}
         <Outlet />
       </Box>
       <Box component="footer" sx={{ px: 2, pb: 2, color: "text.disabled", typography: "caption" }}>

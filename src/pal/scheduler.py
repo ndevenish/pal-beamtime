@@ -35,8 +35,9 @@ fewer than `characterise.max_in_flight` in all, and fewer than
 `characterise.max_per_group` from the same group of runs (fold.py), are
 submitted or running; frontend jobs only while fewer than
 `frontend.max_in_flight` are. Serving several visits, their schedulers can
-share a SharedLimit (`max_in_flight` in visits.yaml), which caps the backend
-jobs of all of them together. The server starts making each run's .nxs once the run is ready; a job that reads it waits, queued, until it exists
+share a SharedLimit for each (`backend.max_in_flight` and
+`frontend.max_in_flight` in visits.yaml), which caps the backend, or the
+frontend, jobs of all of them together. The server starts making each run's .nxs once the run is ready; a job that reads it waits, queued, until it exists
 (see nexus.py).
 """
 
@@ -105,10 +106,11 @@ class Listener(Protocol):
 
 
 class SharedLimit:
-    """A cap on backend jobs submitted or running across the schedulers of
-    several visits, on top of each one's own `backend.max_in_flight`.
-    Frontend jobs don't count. A scheduler holds `lock` while it submits, so
-    two visits can't both take the last slot."""
+    """A cap on backend (or, as a second instance, frontend) jobs submitted or
+    running across the schedulers of several visits, on top of each one's own
+    `max_in_flight`. A scheduler holds `lock` while it submits, so two visits
+    can't both take the last slot. `limit` may be changed at any time (a
+    reloaded visits file)."""
 
     def __init__(self, limit: int):
         if limit < 1:
@@ -118,7 +120,7 @@ class SharedLimit:
         self._counters: list[Callable[[], int]] = []
 
     def add(self, active: Callable[[], int]) -> None:
-        """Count one more scheduler's active backend jobs."""
+        """Count one more scheduler's active jobs."""
         self._counters.append(active)
 
     def active(self) -> int:
@@ -138,12 +140,14 @@ class Scheduler:
         nexus: Literal["background", "inline"] = "inline",
         frontend: Backend | None = None,
         shared: SharedLimit | None = None,
+        shared_frontend: SharedLimit | None = None,
     ):
         """`nexus`: how to make a run's .nxs before submitting a job that
         reads it. The server makes them in the `background`; one-off commands
         `inline`. Job scripts never make it themselves. `frontend` runs the
         jobs of stages whose cluster is `frontend`. `shared` caps backend jobs
-        together with other visits' schedulers."""
+        together with other visits' schedulers, `shared_frontend` frontend
+        ones."""
         self.config = config
         self.db = db
         self.backend = backend or make_backend(config)
@@ -162,6 +166,9 @@ class Scheduler:
         self.shared = shared
         if shared is not None:
             shared.add(self.active_on_backend)
+        self.shared_frontend = shared_frontend
+        if shared_frontend is not None:
+            shared_frontend.add(self.active_on_frontend)
 
     # The loop
 
@@ -490,8 +497,19 @@ class Scheduler:
             exclude_backend=front if front != self.backend.name else None
         )
 
+    def active_on_frontend(self) -> int:
+        """Jobs submitted or running on the frontend, when it is separate."""
+        front = self.frontend.name
+        if front == self.backend.name:
+            return 0
+        return self.db.count_active(backend=front)
+
     def submit_queued(self) -> int:
-        with self.shared.lock if self.shared else nullcontext():
+        # Always backend then frontend, so two schedulers can't deadlock
+        with (
+            self.shared.lock if self.shared else nullcontext(),
+            self.shared_frontend.lock if self.shared_frontend else nullcontext(),
+        ):
             return self._submit_queued()
 
     def _submit_queued(self) -> int:
@@ -500,9 +518,9 @@ class Scheduler:
         slots = self.config.backend.max_in_flight - self.active_on_backend()
         if self.shared is not None:
             slots = min(slots, self.shared.room())
-        front_slots = self.config.frontend.max_in_flight - (
-            self.db.count_active(backend=front) if separate else 0
-        )
+        front_slots = self.config.frontend.max_in_flight - self.active_on_frontend()
+        if self.shared_frontend is not None:
+            front_slots = min(front_slots, self.shared_frontend.room())
         submitted = 0
         queued = self._queue_order(self.db.jobs(states=("queued",)))
         group_room = self._characterise_group_room(queued)

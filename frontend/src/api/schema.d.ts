@@ -2319,8 +2319,15 @@ export interface components {
     Features: {
       /** Backend */
       backend: string;
+      /**
+       * Central
+       * @description the sections (backend, frontend) set by the server's visits file rather than this config
+       */
+      central: string[];
       /** Dcserver Api */
       dcserver_api: boolean;
+      /** Frontend Max In Flight */
+      frontend_max_in_flight: number;
       /** Hitfind Results */
       hitfind_results: string | null;
       /** Max In Flight */
@@ -2334,6 +2341,11 @@ export interface components {
        * @description the runs' metadata can't be changed (server.runs_locked)
        */
       runs_locked: boolean;
+      /**
+       * Shared Frontend Max In Flight
+       * @description the cap on frontend jobs of all the visits served together (visits.yaml), if there is one
+       */
+      shared_frontend_max_in_flight: number | null;
       /**
        * Shared Max In Flight
        * @description the cap on backend jobs of all the visits served together (visits.yaml), if there is one
@@ -3466,6 +3478,11 @@ export interface components {
       /** Approaches */
       approaches: components["schemas"]["CurrentApproach"][];
       /**
+       * Central Backend
+       * @description max_in_flight is the server's, over all its visits (backend in visits.yaml)
+       */
+      central_backend: boolean;
+      /**
        * Groups
        * @description the run groups of the per-run stages' stale targets
        */
@@ -3510,6 +3527,11 @@ export interface components {
       runs_locked: boolean;
       /** Visit */
       visit: string;
+      /**
+       * Warnings
+       * @description problems that change nothing yet: the visits file's (not reloaded, needs a restart) and config sections it overrides
+       */
+      warnings: string[];
       /**
        * Watching
        * @description the data directories are scanned for new files (server.watch)
@@ -3671,10 +3693,25 @@ export interface components {
     /** VisitsOut */
     VisitsOut: {
       /**
+       * Active Frontend Jobs
+       * @description frontend jobs active in all visits
+       */
+      active_frontend_jobs: number;
+      /**
        * Active Jobs
        * @description backend jobs active in all visits
        */
       active_jobs: number;
+      /**
+       * Central
+       * @description the sections (backend, frontend) the visits file sets for every visit
+       */
+      central: string[];
+      /**
+       * Frontend Max In Flight
+       * @description the cap on frontend jobs of all the visits together
+       */
+      frontend_max_in_flight: number | null;
       /**
        * Max In Flight
        * @description the cap on backend jobs of all the visits together

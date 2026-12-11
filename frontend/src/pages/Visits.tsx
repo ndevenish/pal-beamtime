@@ -118,7 +118,12 @@ export default function Visits() {
                 <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
                   {data.active_jobs} backend job{data.active_jobs === 1 ? "" : "s"} active in all
                   visits
-                  {data.max_in_flight != null && `, at most ${data.max_in_flight} at a time`}.
+                  {data.max_in_flight != null && `, at most ${data.max_in_flight} at a time`}
+                  {data.frontend_max_in_flight != null &&
+                    `; ${data.active_frontend_jobs} frontend job${data.active_frontend_jobs === 1 ? "" : "s"}, at most ${data.frontend_max_in_flight}`}
+                  .
+                  {data.central.length > 0 &&
+                    ` The ${data.central.join(" and ")} settings are the server's (visits file), for every visit.`}
                 </Typography>
               </>
             );

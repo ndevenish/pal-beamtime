@@ -161,11 +161,19 @@ export default function Overview() {
                   ["Runs locked", <RunsLockedSwitch key="locked" locked={f.runs_locked} />],
                   [
                     "Backend",
-                    `${f.backend} (max ${f.max_in_flight} in flight` +
-                      (f.shared_max_in_flight != null
-                        ? `, ${f.shared_max_in_flight} with the other visits`
-                        : "") +
-                      ")",
+                    f.central.includes("backend")
+                      ? `${f.backend} (max ${f.max_in_flight} in flight with all the visits; set in the server's visits file)`
+                      : `${f.backend} (max ${f.max_in_flight} in flight` +
+                        (f.shared_max_in_flight != null
+                          ? `, ${f.shared_max_in_flight} with the other visits`
+                          : "") +
+                        ")",
+                  ],
+                  [
+                    "Frontend jobs",
+                    f.central.includes("frontend")
+                      ? `max ${f.frontend_max_in_flight} at a time with all the visits; set in the server's visits file`
+                      : `max ${f.frontend_max_in_flight} at a time`,
                   ],
                   ["DCServer-compatible API", f.dcserver_api ? "on at /dcserver/" : "off"],
                   ["RabbitMQ notifications", f.rabbitmq ? "on" : "off"],

@@ -440,6 +440,10 @@ class Status(Model):
     )
     config_error: str | None
     loop_error: str | None
+    warnings: list[str] = Field(
+        description="problems that change nothing yet: the visits file's "
+        "(not reloaded, needs a restart) and config sections it overrides"
+    )
     now: float
     xes: bool = Field(description="XES (the Jungfrau) is enabled")
     xes_calibrations_older: int = Field(
@@ -1014,6 +1018,10 @@ class CurrentApproach(Model):
 class Stale(Model):
     approaches: list[CurrentApproach]
     max_in_flight: int
+    central_backend: bool = Field(
+        description="max_in_flight is the server's, over all its visits "
+        "(backend in visits.yaml)"
+    )
     stages: dict[str, list[TargetStateOut]]
     groups: list[RunGroupOut] = Field(
         description="the run groups of the per-run stages' stale targets"
@@ -1216,6 +1224,15 @@ class Features(Model):
     shared_max_in_flight: int | None = Field(
         description="the cap on backend jobs of all the visits served together "
         "(visits.yaml), if there is one"
+    )
+    frontend_max_in_flight: int
+    shared_frontend_max_in_flight: int | None = Field(
+        description="the cap on frontend jobs of all the visits served "
+        "together (visits.yaml), if there is one"
+    )
+    central: list[str] = Field(
+        description="the sections (backend, frontend) set by the server's "
+        "visits file rather than this config"
     )
     dcserver_api: bool
     rabbitmq: bool
@@ -2115,6 +2132,14 @@ class VisitsOut(Model):
         description="the cap on backend jobs of all the visits together"
     )
     active_jobs: int = Field(description="backend jobs active in all visits")
+    frontend_max_in_flight: int | None = Field(
+        description="the cap on frontend jobs of all the visits together"
+    )
+    active_frontend_jobs: int = Field(description="frontend jobs active in all visits")
+    central: list[str] = Field(
+        description="the sections (backend, frontend) the visits file sets "
+        "for every visit"
+    )
     now: float
 
 
@@ -2154,6 +2179,13 @@ def build_visits_router(visits: Visits) -> APIRouter:
             ],
             max_in_flight=visits.shared.limit if visits.shared else None,
             active_jobs=sum(e.scheduler.active_on_backend() for e in visits),
+            frontend_max_in_flight=(
+                visits.central.shared_frontend.limit
+                if visits.central and visits.central.shared_frontend
+                else None
+            ),
+            active_frontend_jobs=sum(e.scheduler.active_on_frontend() for e in visits),
+            central=sorted(visits.default_engine.central_sections()),
             now=time.time(),
         )
 
@@ -2198,6 +2230,7 @@ def build_router(engine: Engine) -> APIRouter:
             ),
             config_error=engine.config_error,
             loop_error=engine.loop_error,
+            warnings=engine.banners(),
             now=time.time(),
         )
 
@@ -2210,7 +2243,9 @@ def build_router(engine: Engine) -> APIRouter:
         server's error banners. Scan and tick times change on every pass, so
         they are returned alongside rather than folded in.
         """
-        errors = f"{engine.config_error or ''}|{engine.loop_error or ''}"
+        errors = "|".join(
+            [engine.config_error or "", engine.loop_error or "", *engine.banners()]
+        )
         parts = [
             f"{engine.started:.0f}",
             str(engine.db.version()),
@@ -2940,6 +2975,7 @@ def build_router(engine: Engine) -> APIRouter:
                 for stage, sa in cfg.approaches.items()
             ],
             max_in_flight=cfg.backend.max_in_flight,
+            central_backend="backend" in engine.central_sections(),
             stages={
                 stage: [_state(s) for s in found.get(stage, [])]
                 for stage in STALE_STAGES
@@ -3559,6 +3595,13 @@ def _config_routes(
                 shared_max_in_flight=(
                     engine.scheduler.shared.limit if engine.scheduler.shared else None
                 ),
+                frontend_max_in_flight=cfg.frontend.max_in_flight,
+                shared_frontend_max_in_flight=(
+                    engine.scheduler.shared_frontend.limit
+                    if engine.scheduler.shared_frontend
+                    else None
+                ),
+                central=sorted(engine.central_sections()),
                 dcserver_api=cfg.features.dcserver_api,
                 rabbitmq=engine.publisher.enabled,
                 hitfind_results=(
