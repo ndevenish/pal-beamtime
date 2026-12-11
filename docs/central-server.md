@@ -126,9 +126,12 @@ settings are kept, and a banner shows the error, as for pal.yaml.
 - Modes, in order of building:
   1. `none`: as now, with the typed name and no login. This is the default,
      so existing setups and `pal demo` are unchanged.
-  2. `password`: one shared password. At login people type their name and
-     the password; the name is what `who` records.
-  3. `users`: a local users file with per-user hashed passwords.
+  2. `password`: one shared password. The login asks only for the
+     password. Names work as now: the header's editable name field
+     (`who.tsx`) is sent as `who` and recorded as given, and people can
+     change it at any time.
+  3. `users`: a local users file with per-user hashed passwords. The login
+     asks for username and password; the username is what `who` records.
   4. `oidc`: single sign-on (Keycloak for testing; the facility's IdP in
      production, which returns a unique username in the claim `fedid`).
      Who may use pal is either anyone the IdP authenticates (optionally
@@ -138,7 +141,8 @@ settings are kept, and a banner shows the error, as for pal.yaml.
   `/expeye`, the structure viewers, image data and job logs. The login
   page and the static assets it needs are the only exceptions.
 - Access is per visit: lists of who may view and who may edit each visit,
-  plus admins for all visits.
+  plus admins for all visits (users and oidc modes; see below for
+  password mode).
 - Non-browser clients (ssx-live, scripts) use API tokens. In addition,
   requests from configured trusted networks may skip auth (see the
   warning below).
@@ -192,6 +196,12 @@ default_access: null             # null | view | edit: what any logged-in user g
   `RabbitMQConfig.url_file`. Relative paths are relative to the server file.
 - The users, tokens and password files are re-read on mtime change. A change
   of `mode` or `oidc` needs a restart: show the banner from step 1.
+- In `password` mode there is no verified identity, so `admins` and the
+  `viewers`/`editors` lists can't apply: everyone with the password gets
+  `default_access` on every visit, which defaults to `edit` in this mode
+  (`view` makes the password a read-only gate; the server-wide admin
+  features are unavailable). Lists or `admins` in password mode are a
+  config error. API tokens keep their own visits and role.
 - Auth needs a server file. Plain `pal serve -c pal.yaml` is always
   `none`; serve one visit through a one-entry server file to protect it.
 
@@ -221,12 +231,15 @@ later can't slip through unprotected.
 
 - When auth is on, the server sets `who` to the authenticated username for
   every change it records (annotation log, config history, jobs' held-by,
-  notes, ...) and ignores the `who` in the request body. In `password` mode
-  it is the name typed at login. For a token it is `token:<name>`.
+  notes, ...) and ignores the `who` in the request body. For a token it is
+  `token:<name>`.
+- The exception is `password` mode: the session only proves someone knows
+  the password, so the server takes `who` from the request body as in
+  `none` mode.
 - New `GET /api/me` returns the mode, username, display name, whether the
   user is an admin, and, per visit, `can_view` / `can_edit`, plus the logout
-  URL. In `none` mode it returns the mode and lets the frontend use the typed
-  name as now.
+  URL. In `none` and `password` modes it has no username, and the frontend
+  uses the typed name as now (password mode adds the Log out item).
 
 ### Sessions
 
@@ -284,9 +297,12 @@ controls.
   production can say the facility's name) linking to
   `/auth/oidc/start?next=...`. This is the landing page; pages don't jump
   straight to the IdP, so people see where they are first, as in ssx-live.
-- **password / users modes:** the name (or username) and password fields and
-  a Log in button in the same card. A failed login re-renders the page with
-  an error under the logo and the name kept.
+- **users mode:** username and password fields and a Log in button in the
+  same card. A failed login re-renders the page with an error under the
+  logo and the username kept.
+- **password mode:** just the password field and a Log in button. The name
+  is set afterwards, as now, in the header's name field (it is still
+  prompted for there if empty, as in `none` mode).
 - **Errors:** a callback failure (state mismatch, IdP `error=`, missing
   username claim, not allowed) comes back to this page with a short message
   in the card, not a bare error response, and never auto-retries. ssx-live
@@ -305,7 +321,7 @@ controls.
   atomically by `pal user add NAME [--display ...] [--group ...]` (prompts
   twice), `pal user passwd NAME` and `pal user remove NAME`, with
   `--visits FILE` to find it.
-- Rate-limit failed logins per username and per address in memory (for
+- Rate-limit failed logins per username (users mode) and per address in memory (for
   example 10 a minute), and log failures.
 
 ### OIDC
@@ -387,16 +403,19 @@ proxy. For ssx-live on the same host, prefer a token.
 
 ### Frontend
 
-- When `/api/me` says auth is on, the header shows the user's display name
-  and a Log out item instead of the editable name field (`who.tsx`).
-  `who` is still sent; the server ignores it.
+- In users and oidc modes, the header shows the user's display name and a
+  Log out item instead of the editable name field (`who.tsx`). `who` is
+  still sent; the server ignores it.
+- In password mode, the header keeps the editable name field exactly as in
+  `none` mode, plus a Log out item.
 - Hide edit controls on visits where `can_edit` is false, as
   `components/RunsLocked.tsx` does for locked runs, with a short "view
   only" note. The server enforces it regardless.
 - The visits list (`pages/Visits.tsx`) and the header's visit switcher show
   only the visits the user can view.
 - localStorage keys that hold per-user state (`datasetFavorites.ts` keys by
-  `who`) should key by the authenticated username.
+  `who`) should key by the authenticated username in users and oidc modes,
+  and by the typed name as now in none and password modes.
 - EventSource/stream endpoints and the molview/moorhen iframes are
   same-origin, so the cookie covers them. Check that each one still works
   after login.
@@ -407,6 +426,8 @@ Unit and API tests (TestClient) for each mode, with no network:
 
 - Session signing: a tampered or expired cookie is rejected.
 - The scrypt hash format round-trips.
+- Password mode records the `who` from the request body, and changing it
+  between requests is honoured; users mode ignores the body's `who`.
 - Login, logout and the `next` redirect, including refusing an off-site
   `next`.
 - The route walk described under Roles.
