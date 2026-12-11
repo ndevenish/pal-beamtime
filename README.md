@@ -373,8 +373,17 @@ visits:
   - /data/ue_261126_SFX/proc/pal.yaml
   - ../ue_250512_SFX/proc/pal.yaml   # relative to this file
 default: ue_261126_SFX   # where the unprefixed /api, /dcserver and old links go
-max_in_flight: 200       # backend jobs of all the visits together
 port: 8000               # host/port: else the default visit's server settings
+
+# Optional: the cluster settings, for every visit (same keys as in pal.yaml)
+backend:
+  kind: condor
+  max_in_flight: 200     # backend jobs of all the visits together
+  condor:
+    avoid_hosts: [pal-wn1005]
+frontend:
+  max_in_flight: 1       # frontend jobs of all the visits together
+  nproc: 8
 ```
 
 ```sh
@@ -384,11 +393,27 @@ pal tick --visits visits.yaml        # one pass of each, for cron
 
 Each visit's pages are under its name (`visit.name`): `/ue_261126_SFX/runs`,
 with its API at `/ue_261126_SFX/api/...`. `/` lists the visits with what
-needs attention, and the header's visit name switches between them. A
-visit's own `backend.max_in_flight` still applies within the shared cap.
+needs attention, and the header's visit name switches between them.
+
+`backend:` and `frontend:` in the visits file replace each visit's own: the
+cluster and the server machine are shared, so their limits are too. A visit
+whose `pal.yaml` still sets them shows a warning that its sections are
+ignored. Without them a visit's own apply, as when it is served alone. An
+older visits file's top-level `max_in_flight` still caps the backend jobs of
+all the visits together (each visit's own `backend.max_in_flight` applying
+within it); next to `backend:` it means `backend.max_in_flight`.
+
+The server re-reads the visits file when it changes: new limits and condor
+settings apply at once. A change to the visits, `default`, `host` or `port`
+needs a restart, which a banner says; a broken edit is ignored, with a
+banner, and the old settings kept. A change of backend `kind`, or adding or
+removing a shared limit, also needs a restart.
+
 A visit whose config won't load at startup is listed but not served; a
-restart tries again. The CLI's other commands work on one visit's config
-with `-c`, as before. Served on its own (`pal serve -c pal.yaml`), a visit
+restart tries again, and `pal tick --visits` skips it. The CLI's other
+commands work on one visit's config with `-c`, as before; `check`, `render`
+and `reprocess` also take `--visits FILE` (or `PAL_VISITS`) to use its
+central settings. Served on its own (`pal serve -c pal.yaml`), a visit
 is at `/<its name>/` too, and `/` lists just it. The logo in the header goes
 to that list.
 

@@ -83,6 +83,9 @@ once its runs are settled, lock them there (`server.runs_locked: true`) so
 nobody changes their samples, tags, marks or confirmation by mistake.
 To serve several visits from one server, list their configs in a visits
 file and run `pal serve --visits visits.yaml` (README, "Several visits").
+Put the cluster settings (`backend:`, `frontend:`) in the visits file rather
+than each `pal.yaml`, so one cap covers every visit's jobs; edits to it are
+picked up without a restart. With cron, use `pal tick --visits visits.yaml`.
 
 ## ssx-live (optional)
 

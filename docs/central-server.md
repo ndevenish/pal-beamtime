@@ -1,6 +1,6 @@
 # Central server settings and authentication: build spec
 
-Status: agreed requirements, not yet built (2026-12-11). Build it in a
+Status: agreed requirements (2026-12-11). Step 1 is built (5a70305); step 2 is not. Build it in a
 worktree, one commit per step below, following CLAUDE.md. Update README.md
 ("Several visits" and a new "Logging in" section), docs/deploy.md and
 CLAUDE.md's Architecture section as each step lands.
