@@ -41,6 +41,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .. import auto_annotate, notifications
 from ..approaches import BUILTIN_APPROACHES
+from ..auth import OPEN
 from ..binaries import version_number
 from ..config import FROZEN, HIDDEN, RUN_STAGES, STAGES, Config, DatasetRule
 from ..config_edit import (
@@ -155,10 +156,12 @@ from ..xes import (
     row_shift,
     spectra_files,
 )
+from .auth import identity_of
 from .sample_labels import sample_labels, suggestion_summary
 
 if TYPE_CHECKING:
     from .app import Engine, Visits
+    from .auth import AuthManager
 
 DATASET_STAGE_LABELS = {
     "integrate": "Rayonix integrate",
@@ -2165,17 +2168,23 @@ def _visit_summary(engine: Engine, default: bool) -> VisitSummary:
     )
 
 
-def build_visits_router(visits: Visits) -> APIRouter:
-    """The server's own API, over all the visits it serves."""
+def build_visits_router(visits: Visits, auth: AuthManager | None = None) -> APIRouter:
+    """The server's own API, over all the visits it serves. With `auth`, each
+    user sees only the visits they can view."""
     api = APIRouter(prefix="/api")
 
     @api.get("/visits")
-    def list_visits() -> VisitsOut:
+    def list_visits(request: Request) -> VisitsOut:
+        identity = identity_of(request) or OPEN
+        access = auth.access() if auth else None
+        shown = [e for e in visits if access is None or access.role(identity, e.name)]
+        admin = access is None or access.is_admin(identity)
         return VisitsOut(
-            visits=[_visit_summary(e, e.name == visits.default) for e in visits],
+            visits=[_visit_summary(e, e.name == visits.default) for e in shown],
             unavailable=[
                 UnavailableVisit(config=str(path), error=error)
                 for path, error in visits.unavailable
+                if admin
             ],
             max_in_flight=visits.shared.limit if visits.shared else None,
             active_jobs=sum(e.scheduler.active_on_backend() for e in visits),
@@ -2196,6 +2205,11 @@ def build_router(engine: Engine) -> APIRouter:
     api = APIRouter(prefix="/api")
 
     def who(request: Request, given: str = "") -> str:
+        """Who a change is recorded as made by: the logged-in user, else (no
+        login, or the shared password) the name typed in the header."""
+        identity = identity_of(request)
+        if identity is not None and identity.who:
+            return identity.who
         return given.strip() or request.headers.get("x-user") or "ui"
 
     # Status and runs
@@ -2830,18 +2844,25 @@ def build_router(engine: Engine) -> APIRouter:
             )
         return out
 
-    def favorite_user(name: str) -> str:
+    def favorite_user(request: Request, name: str) -> str:
+        identity = identity_of(request)
+        if identity is not None and identity.who:
+            return identity.who
         if not (name := name.strip()):
             raise _invalid("Enter a name to sync dataset favorites.")
         return name
 
     @api.get("/datasets/favorites")
-    def dataset_favorites(who: str) -> DatasetFavorites:
-        return DatasetFavorites(names=engine.db.dataset_favorites(favorite_user(who)))
+    def dataset_favorites(request: Request, who: str = "") -> DatasetFavorites:
+        return DatasetFavorites(
+            names=engine.db.dataset_favorites(favorite_user(request, who))
+        )
 
     @api.put("/datasets/favorites")
-    def update_dataset_favorites(body: DatasetFavoritesUpdate) -> DatasetFavorites:
-        name = favorite_user(body.who)
+    def update_dataset_favorites(
+        body: DatasetFavoritesUpdate, request: Request
+    ) -> DatasetFavorites:
+        name = favorite_user(request, body.who)
         with engine.lock:
             datasets = engine.config.datasets
             changes = {

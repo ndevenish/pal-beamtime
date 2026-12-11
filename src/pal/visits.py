@@ -39,6 +39,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -255,9 +256,14 @@ class Central:
             SharedLimit(spec.frontend.max_in_flight) if spec.frontend else None
         )
         self._lock = threading.Lock()
+        # More warnings for every visit's header (the auth manager's)
+        self.banner_sources: list[Callable[[], list[str]]] = []
 
     def banners(self) -> list[str]:
-        return [m for m in (self.error, self.restart) if m]
+        return [
+            *(m for m in (self.error, self.restart) if m),
+            *(m for source in self.banner_sources for m in source()),
+        ]
 
     def maybe_reload(self) -> bool:
         """Re-read the file if it changed; whether new settings were applied."""

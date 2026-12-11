@@ -12,11 +12,12 @@ from typing import Any, cast
 
 from fastapi import FastAPI
 
-from . import api
+from . import api, auth
 
 
 def schema() -> dict[str, Any]:
     app = FastAPI(title="pal")
+    app.include_router(auth.build_router(cast(Any, None)))
     app.include_router(api.build_visits_router(cast(Any, None)))
     app.include_router(api.build_router(cast(Any, None)))
     return app.openapi()

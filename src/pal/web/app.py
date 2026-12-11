@@ -3,6 +3,7 @@ the optional DCServer-compatible API."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -37,6 +38,7 @@ from ..visits import (
 )
 from ..watcher import Watcher
 from . import api
+from . import auth as web_auth
 from .devproxy import ViteProxy
 
 logger = logging.getLogger(__name__)
@@ -50,7 +52,7 @@ FRONTEND_ISOLATION_HEADERS = {
     "Cross-Origin-Embedder-Policy": "require-corp",
 }
 # Paths that are never the frontend's client-side routes
-SERVER_PREFIXES = ("api/", "dcserver/", "expeye/", "docs", "openapi.json")
+SERVER_PREFIXES = ("api/", "dcserver/", "expeye/", "auth/", "docs", "openapi.json")
 
 # Set by `pal serve --reload` for app_from_env
 RELOAD_ENV = "PAL_SERVE_OPTIONS"
@@ -378,6 +380,13 @@ def load_engines(
     return Visits(engines, default, unavailable, central=central)
 
 
+def _quietly(call: Callable[[], object]) -> None:
+    try:
+        call()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _config_of(engine: Engine) -> Callable[[], Config]:
     """The engine's current config, whenever it is asked for."""
     return lambda: engine.config
@@ -413,12 +422,14 @@ def create_app(
     vite_transport: httpx.AsyncBaseTransport | None = None,
     backend_kind: BackendKind | None = None,
     visits_path: Path | None = None,
+    oidc_transport: httpx.BaseTransport | None = None,
 ) -> FastAPI:
     """Serve one visit's config, or each visit of a visits file. With
     `vite_url` (`pal serve --dev`), the frontend comes from the Vite dev
     server instead of the build in `frontend_dist`. `backend` is used by
     every visit (tests); `backend_kind` overrides each visit's own.
-    `visits_path`: where the visits file is, to re-read it when it changes."""
+    `visits_path`: where the visits file is, to re-read it when it changes.
+    `oidc_transport`: how to reach the OIDC provider (tests)."""
     spec = config if isinstance(config, VisitsFile) else VisitsFile(visits=[config])
     central = Central(spec, visits_path)
     dist = (frontend_dist or FRONTEND_DIST).resolve()
@@ -433,6 +444,7 @@ def create_app(
         central=central,
     )
     engine = visits.default_engine
+    auth = web_auth.AuthManager(central, visits, oidc_transport)
     if not vite:
         # Dev pages have no build id, so only report one for the build
         for e in visits:
@@ -442,6 +454,11 @@ def create_app(
     async def lifespan(app: FastAPI):
         for e in visits:
             e.start()
+        if auth.oidc is not None:
+            # Else at the first login; a failure is a banner meanwhile
+            oidc = auth.oidc
+            loop = asyncio.get_running_loop()
+            loop.run_in_executor(None, _quietly, oidc.discover)
         yield
         for e in visits:
             e.stop()
@@ -452,8 +469,12 @@ def create_app(
     # The default visit's: what the unprefixed /api and /dcserver serve
     app.state.engine = engine
     app.state.visits = visits
+    app.state.auth = auth
+    if auth.mode != "none":
+        app.add_middleware(web_auth.AuthMiddleware, manager=auth)
 
-    app.include_router(api.build_visits_router(visits))
+    app.include_router(web_auth.build_router(auth))
+    app.include_router(api.build_visits_router(visits, auth))
     for e in visits:
         router = api.build_router(e)
         dc = (

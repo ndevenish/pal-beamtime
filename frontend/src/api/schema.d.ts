@@ -1063,6 +1063,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/me": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Me */
+    get: operations["me_api_me_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/notifications": {
     parameters: {
       query?: never;
@@ -2729,6 +2746,36 @@ export interface components {
        */
       reintegration: string[];
     };
+    /** Me */
+    Me: {
+      /** Admin */
+      admin: boolean;
+      /**
+       * Logout
+       * @description POST here to log out, when logged in
+       */
+      logout: string | null;
+      /**
+       * Mode
+       * @enum {string}
+       */
+      mode: "none" | "password" | "users" | "oidc";
+      /**
+       * Name
+       * @description the display name, if known
+       */
+      name: string | null;
+      /**
+       * Username
+       * @description who changes are recorded as made by; null when that is the name typed in the header (modes none and password)
+       */
+      username: string | null;
+      /**
+       * Visits
+       * @description the visits this user can view
+       */
+      visits: components["schemas"]["VisitRights"][];
+    };
     /** MergingRow */
     MergingRow: {
       /** Cc Anom */
@@ -3651,6 +3698,15 @@ export interface components {
        * @description Opaque: changes whenever data the pages show may have changed
        */
       version: string;
+    };
+    /** VisitRights */
+    VisitRights: {
+      /** Can Edit */
+      can_edit: boolean;
+      /** Can View */
+      can_view: boolean;
+      /** Name */
+      name: string;
     };
     /** VisitSummary */
     VisitSummary: {
@@ -5044,8 +5100,8 @@ export interface operations {
   };
   dataset_favorites_api_datasets_favorites_get: {
     parameters: {
-      query: {
-        who: string;
+      query?: {
+        who?: string;
       };
       header?: never;
       path?: never;
@@ -5965,6 +6021,26 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  me_api_me_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Me"];
         };
       };
     };
