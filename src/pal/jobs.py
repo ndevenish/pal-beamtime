@@ -520,6 +520,16 @@ class SlurmError(RuntimeError):
     pass
 
 
+def _slurm_error(error: Any) -> str:
+    """One of slurmrestd's errors: its long and short forms, which say
+    different things ("Batch job submission failed: No partition
+    specified or system default partition")."""
+    if not isinstance(error, dict):
+        return str(error)
+    parts = [error.get("description"), error.get("error")]
+    return ": ".join(dict.fromkeys(p for p in parts if p)) or str(error)
+
+
 # Job states as slurmrestd lists them (a base state, then any flags)
 _SLURM_RUNNING = {
     "RUNNING",
@@ -651,11 +661,7 @@ class SlurmBackend:
             text = response.text.strip()[:200]
             raise SlurmError(f"HTTP {response.status_code}: {text or 'no reply'}")
         if errors := body.get("errors"):
-            raise SlurmError(
-                "; ".join(
-                    e.get("description") or e.get("error") or str(e) for e in errors
-                )
-            )
+            raise SlurmError("; ".join(_slurm_error(e) for e in errors))
         if response.status_code != 200:
             raise SlurmError(f"HTTP {response.status_code}")
         return body

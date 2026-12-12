@@ -230,6 +230,8 @@ def load_visits(path: Path | str) -> VisitsFile:
         if not access.config.is_absolute():
             access.config = (base / access.config).resolve()
     visits.auth.resolve(base)
+    if visits.backend is not None:
+        visits.backend.resolve(base)
     return visits
 
 

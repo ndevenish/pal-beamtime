@@ -339,6 +339,13 @@ class BackendConfig(Strict):
             raise ValueError("backend.kind slurm needs a backend.slurm section")
         return self
 
+    def resolve(self, base: Path) -> None:
+        """Make slurm.token_file absolute: a relative one is relative to the
+        file it is set in (`base`, that file's directory)."""
+        if self.slurm is not None:
+            token = self.slurm.token_file.expanduser()
+            self.slurm.token_file = token if token.is_absolute() else base / token
+
 
 class FrontendConfig(Strict):
     # Jobs pal runs itself on the server machine, outside the backend
@@ -953,6 +960,8 @@ def config_from_text(text: str, source: Path | None = None) -> Config:
         raise ValueError("The config file must be a mapping of sections")
     config = Config(**data)
     config.source = source.resolve() if source else None
+    if config.source is not None:
+        config.backend.resolve(config.source.parent)
     return config
 
 

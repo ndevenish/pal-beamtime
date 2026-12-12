@@ -2,10 +2,12 @@ import json
 
 import httpx
 import pytest
+import yaml
 from conftest import Clock
 from pydantic import ValidationError
 
 from pal.jobs import SLURM_EXIT_GRACE, SlurmBackend, SlurmError, make_backend
+from pal.visits import apply_central, load_visits
 
 
 class FakeSlurm:
@@ -163,9 +165,14 @@ def test_default_memory_and_no_time_limit(factory, tmp_path, fake):
 
 
 def test_submit_errors_are_raised(factory, tmp_path, fake):
-    fake.submit_errors = [{"description": "Invalid partition name specified"}]
+    fake.submit_errors = [
+        {
+            "description": "Batch job submission failed",
+            "error": "No partition specified or system default partition",
+        }
+    ]
     backend = _backend(factory, tmp_path, fake)
-    with pytest.raises(SlurmError, match="Invalid partition"):
+    with pytest.raises(SlurmError, match="failed: No partition specified"):
         backend.submit({"stage": "integrate", "target": "run:1"}, tmp_path)
 
 
@@ -255,3 +262,53 @@ def test_reconfigure_changes_url(factory, tmp_path, fake):
     assert fake.requests[-1].url.host == "other.example"
     # The version is looked up again on the new server
     assert fake.requests[-2].url.path == "/openapi/v3"
+
+
+def test_partition_set_centrally(factory, tmp_path, fake):
+    # The visits file's backend, partition and all, replaces each visit's;
+    # a reload of it reaches the running backend through reconfigure
+    (tmp_path / "slurm.tkn").write_text("central-token\n")
+    server = tmp_path / "visits.yaml"
+
+    def write(partition):
+        settings = {"url": "https://slurm.example", "user": "pal"}
+        server.write_text(
+            yaml.safe_dump(
+                {
+                    "visits": [str(factory.path)],
+                    "backend": {
+                        "kind": "slurm",
+                        "slurm": {
+                            **settings,
+                            "token_file": "slurm.tkn",
+                            "partition": partition,
+                        },
+                    },
+                }
+            )
+        )
+        config = factory.load()
+        apply_central(config, load_visits(server))
+        return config
+
+    config = write("cs05r")
+    assert config.backend.slurm is not None
+    assert config.backend.slurm.token_file == tmp_path / "slurm.tkn"
+    backend = SlurmBackend(config, transport=httpx.MockTransport(fake))
+    backend.submit({"stage": "integrate", "target": "run:1"}, tmp_path)
+    assert json.loads(fake.requests[-1].content)["job"]["partition"] == "cs05r"
+    assert fake.requests[-1].headers["X-SLURM-USER-TOKEN"] == "central-token"
+    backend.reconfigure(write("cs04r"))
+    backend.submit({"stage": "integrate", "target": "run:2"}, tmp_path)
+    assert json.loads(fake.requests[-1].content)["job"]["partition"] == "cs04r"
+
+
+def test_token_file_relative_to_config(factory, tmp_path):
+    factory.write(
+        backend={
+            "kind": "slurm",
+            "slurm": {"url": "https://s", "user": "u", "token_file": "t.tkn"},
+        }
+    )
+    slurm = factory.load().backend.slurm
+    assert slurm is not None and slurm.token_file == factory.path.parent / "t.tkn"

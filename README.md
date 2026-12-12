@@ -405,8 +405,10 @@ within it); next to `backend:` it means `backend.max_in_flight`.
 
 `backend.kind: slurm` submits jobs through slurmrestd, the Slurm REST API,
 instead of HTCondor (see `backend.slurm` in the example config: `url`,
-`user`, `token_file`, and optionally `partition`, `account`, `time_limit`).
-Jobs run as that user, who must be able to write `proc/`. pal uses the
+`user`, `token_file`, and optionally `partition`, `account`, `time_limit`),
+set like the condor settings in a visit's `pal.yaml` or, for every visit,
+in the visits file's `backend:` (a relative `token_file` is relative to the
+file it is in). Jobs run as that user, who must be able to write `proc/`. pal uses the
 newest REST API version the server offers unless `api_version` pins one.
 A job Slurm has forgotten (it purges finished ones) without having written
 its exit code counts as lost, as with HTCondor. Priority boosting and moving
