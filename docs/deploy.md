@@ -128,6 +128,12 @@ git describe --tags --always --dirty | sed -E 's/-([0-9]+)-g/.\1-g/' > APP_VERSI
 podman build -t pal .                       # or docker build
 ```
 
+GitHub Actions (`.github/workflows/image.yml`) builds it on every push and
+pull request and publishes it to `ghcr.io/ndevenish/pal-beamtime`: `latest`
+and `main` from main, `X.Y.Z` and `X.Y` from a `vX.Y.Z` tag, and
+`sha-<commit>` for each. The package is private until made public in its
+GitHub settings; otherwise give the cluster an `imagePullSecrets` entry.
+
 It runs `pal serve --visits /etc/pal/visits.yaml` on port 8000. The image
 has no processing software and no HTCondor client: jobs run on the backend
 (`condor` needs `condor_submit` and its config, so build on top of this
