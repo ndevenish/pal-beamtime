@@ -42,6 +42,9 @@ class FakeIdP:
         self.codes: dict[str, dict] = {}
         self.up = True
         self.requests: list[httpx.Request] = []
+        # Changes to the discovery document, and the raw token response
+        self.metadata: dict = {}
+        self.token_response: httpx.Response | None = None
 
     def authorize(self, url: str) -> str:
         """What the IdP does after the user logs in: a code for the callback."""
@@ -65,6 +68,8 @@ class FakeIdP:
                     "token_endpoint": f"{ISSUER}/protocol/openid-connect/token",
                     "userinfo_endpoint": f"{ISSUER}/protocol/openid-connect/userinfo",
                     "end_session_endpoint": f"{ISSUER}/protocol/openid-connect/logout",
+                    "code_challenge_methods_supported": ["plain", "S256"],
+                    **self.metadata,
                 },
             )
         if path.endswith("/token"):
@@ -78,10 +83,19 @@ class FakeIdP:
             challenge = b64(hashlib.sha256(verifier.encode()).digest())
             assert challenge == params["code_challenge"]
             assert params["code_challenge_method"] == "S256"
-            assert (
-                request.headers["authorization"]
-                == "Basic " + base64.b64encode(f"pal:{SECRET}".encode()).decode()
-            )
+            if "client_secret" in form:
+                assert form["client_secret"] == [SECRET]
+                assert form["client_id"] == ["pal"]
+                assert "authorization" not in request.headers
+            else:
+                assert (
+                    request.headers["authorization"]
+                    == "Basic " + base64.b64encode(f"pal:{SECRET}".encode()).decode()
+                )
+                # Authenticated, so not named in the body as well
+                assert "client_id" not in form
+            if self.token_response is not None:
+                return self.token_response
             claims = {
                 "iss": ISSUER,
                 "aud": "pal",
@@ -234,7 +248,10 @@ def test_groups_and_userinfo(oidc_app, idp):
         ({"fedid": "abc12345", "nonce": "wrong"}, "doesn't match this login"),
         ({"fedid": "abc12345", "aud": "other"}, "another client"),
         ({"fedid": "abc12345", "aud": ["pal", "x"], "azp": "x"}, "another client"),
-        ({"fedid": "abc12345", "exp": time.time() - 10}, "expired"),
+        ({"fedid": "abc12345", "exp": time.time() - 120}, "expired"),
+        ({"fedid": "abc12345", "exp": "soon"}, "unreadable ID token"),
+        ({"fedid": "abc12345", "sub": None}, "unreadable ID token"),
+        ({"fedid": "abc12345", "azp": "x"}, "another client"),
         ({"fedid": "abc12345", "iss": "https://evil.example"}, "another issuer"),
         ({"preferred_username": "abc12345"}, "no 'fedid' claim"),
         ({"fedid": "stranger1"}, "isn't allowed"),
@@ -275,11 +292,123 @@ def test_state_is_checked(oidc_app, idp):
     with https_client(oidc_app()) as client:
         response = client.get("/auth/callback?code=x&state=y", follow_redirects=False)
         assert response.status_code == 400 and "try again" in response.text
+        # An error for no login started here: its description isn't shown
         response = client.get(
-            "/auth/callback?error=access_denied&error_description=No+way",
+            "/auth/callback?error=access_denied&error_description=Call+555",
+            follow_redirects=False,
+        )
+        assert response.status_code == 403 and "access_denied" in response.text
+        assert "Call 555" not in response.text
+    # An error answering a login started here is shown in full
+    with https_client(oidc_app()) as client:
+        start = client.get("/auth/oidc/start", follow_redirects=False)
+        query = urllib.parse.parse_qs(
+            urllib.parse.urlsplit(start.headers["location"]).query
+        )
+        response = client.get(
+            "/auth/callback",
+            params={
+                "error": "access_denied",
+                "error_description": "No way",
+                "state": query["state"][0],
+            },
             follow_redirects=False,
         )
         assert response.status_code == 403 and "No way" in response.text
+
+
+def test_response_issuer(oidc_app, idp):
+    """RFC 9207: an iss parameter on the callback must be this issuer."""
+    idp.claims = {"fedid": "abc12345"}
+    with https_client(oidc_app()) as client:
+        start = client.get("/auth/oidc/start", follow_redirects=False)
+        callback = idp.authorize(start.headers["location"])
+        bad = callback + "&iss=" + urllib.parse.quote("https://evil.example")
+        response = client.get(bad, follow_redirects=False)
+        assert response.status_code == 403 and "another identity" in response.text
+        start = client.get("/auth/oidc/start", follow_redirects=False)
+        callback = idp.authorize(start.headers["location"])
+        good = callback + "&iss=" + urllib.parse.quote(ISSUER)
+        assert client.get(good, follow_redirects=False).status_code == 303
+
+
+@pytest.mark.parametrize(
+    "metadata, message",
+    [
+        ({"issuer": "https://evil.example"}, "its issuer is"),
+        ({"token_endpoint": "http://idp.example/token"}, "isn't https"),
+        ({"code_challenge_methods_supported": ["plain"]}, "S256"),
+    ],
+)
+def test_discovery_is_checked(oidc_app, idp, metadata, message):
+    idp.metadata = metadata
+    app = oidc_app()
+    with https_client(app) as client:
+        response = client.get("/auth/oidc/start", follow_redirects=False)
+        assert response.status_code == 503
+        assert any(message in b for b in app.state.engine.banners())
+
+
+def test_issuer_with_a_trailing_slash(oidc_app, idp):
+    # Some providers' issuers end in /: ID tokens are checked against the
+    # provider's own spelling, not the trimmed config value
+    idp.metadata = {"issuer": ISSUER + "/"}
+    idp.claims = {"fedid": "abc12345", "iss": ISSUER + "/"}
+    with https_client(oidc_app()) as client:
+        assert log_in(client, idp).status_code == 303
+    idp.claims = {"fedid": "abc12345"}
+    with https_client(oidc_app()) as client:
+        response = log_in(client, idp)
+        assert response.status_code == 403 and "another issuer" in response.text
+
+
+def test_client_secret_post(oidc_app, idp):
+    idp.metadata = {"token_endpoint_auth_methods_supported": ["client_secret_post"]}
+    idp.claims = {"fedid": "abc12345"}
+    with https_client(oidc_app()) as client:
+        assert log_in(client, idp).status_code == 303
+
+
+def test_unreadable_token_response(oidc_app, idp):
+    idp.token_response = httpx.Response(200, content=b"<html>oops</html>")
+    with https_client(oidc_app()) as client:
+        response = log_in(client, idp)
+        assert response.status_code == 403 and "unreadable" in response.text
+
+
+def test_many_groups(oidc_app, idp):
+    """Too many groups for a cookie: only those pal's lists name are kept."""
+    groups = [f"/group-{i:04d}-with-a-long-name" for i in range(300)]
+    idp.claims = {"fedid": "def45678", "groups": [*groups, "/sfx-team"]}
+    with https_client(oidc_app()) as client:
+        response = log_in(client, idp)
+        assert response.status_code == 303, response.text
+        session = next(
+            c
+            for c in response.headers.get_list("set-cookie")
+            if c.startswith(SESSION_COOKIE)
+        )
+        assert len(session) < 4096
+        # The ID token is too big to keep for the logout: logging out still works
+        assert ID_TOKEN_COOKIE not in response.headers.get("set-cookie", "")
+        me = client.get("/api/me").json()
+        assert me["visits"] == [
+            {"name": "ue_a_SFX", "can_view": True, "can_edit": False}
+        ]
+
+
+def test_logout_after_restart(oidc_app, idp):
+    """A session from before a restart still logs out at the provider."""
+    idp.claims = {"fedid": "abc12345"}
+    with https_client(oidc_app()) as client:
+        assert log_in(client, idp).status_code == 303
+        cookie = client.cookies.get(SESSION_COOKIE)
+    with https_client(oidc_app()) as client:
+        client.cookies.set(SESSION_COOKIE, cookie, domain="pal.example")
+        out = client.post("/auth/logout", follow_redirects=False)
+        assert out.headers["location"].startswith(
+            f"{ISSUER}/protocol/openid-connect/logout?"
+        )
 
 
 def test_unreachable_idp(oidc_app, idp):

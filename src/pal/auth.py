@@ -50,6 +50,10 @@ STATE_COOKIE = "pal_oidc"
 ID_TOKEN_COOKIE = "pal_id_token"
 # How long the OIDC state cookie lasts: one trip to the IdP and back
 STATE_SECONDS = 300
+# Clock skew allowed between pal and the IdP when checking an ID token's exp
+CLOCK_LEEWAY = 60
+# Browsers drop a cookie whose name and value exceed 4096 bytes, silently
+COOKIE_MAX = 4000
 
 
 # Config
@@ -86,8 +90,18 @@ class OidcConfig(BaseModel):
     @field_validator("issuer")
     @classmethod
     def _trim(cls, value: str) -> str:
-        # As ssx-live does with KEYCLOAK_URL
+        # As ssx-live does with KEYCLOAK_URL; the provider's own spelling
+        # (from discovery) is what ID tokens are checked against
+        if not value.startswith(("http://", "https://")):
+            raise ValueError("oidc.issuer must be a URL (https://...)")
         return value.rstrip("/")
+
+    @field_validator("scopes")
+    @classmethod
+    def _openid(cls, value: list[str]) -> list[str]:
+        if "openid" not in value:
+            raise ValueError("oidc.scopes must include openid")
+        return value
 
 
 class AuthConfig(BaseModel):
@@ -445,6 +459,18 @@ class Access:
             return "view"
         return None
 
+    def groups_named(self) -> set[str]:
+        """The groups the server file names (admins, visits' lists,
+        require_group): all of a user's groups that matter just now."""
+        lists = [self.config.admins]
+        for entry in self.visits.values():
+            if entry is not None:
+                lists += [entry.viewers, entry.editors]
+        named = {e[1:] for entries in lists for e in entries if e.startswith("@")}
+        if self.config.oidc and self.config.oidc.require_group:
+            named.add(self.config.oidc.require_group)
+        return named
+
     def may_log_in(self, identity: Identity) -> str | None:
         """Why an OIDC user may not log in, or None if they may."""
         oidc = self.config.oidc
@@ -549,6 +575,37 @@ def _jwt_payload(token: str) -> dict:
     return payload
 
 
+def _loopback(url: str) -> bool:
+    host = urllib.parse.urlsplit(url).hostname or ""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _check_endpoint(name: str, url: object) -> str:
+    """An endpoint from discovery: https, or http only to this host (a
+    test IdP), since the ID token's signature isn't checked: TLS is what
+    vouches for the token endpoint's answer."""
+    if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+        raise ValueError(f"its {name} isn't a URL")
+    if url.startswith("http://") and not _loopback(url):
+        raise ValueError(f"its {name} isn't https: {url}")
+    return url
+
+
+def _json_object(response: httpx.Response, what: str) -> dict:
+    try:
+        data = response.json()
+    except ValueError as e:
+        raise OidcError(f"The identity provider sent an unreadable {what}") from e
+    if not isinstance(data, dict):
+        raise OidcError(f"The identity provider sent an unreadable {what}")
+    return data
+
+
 def _pkce() -> tuple[str, str]:
     verifier = secrets.token_urlsafe(48)
     challenge = _b64(hashlib.sha256(verifier.encode()).digest())
@@ -600,9 +657,9 @@ class OidcClient:
                     response = http.get(url)
                     response.raise_for_status()
                     metadata = response.json()
-                for key in ("authorization_endpoint", "token_endpoint"):
-                    if key not in metadata:
-                        raise ValueError(f"no {key}")
+                if not isinstance(metadata, dict):
+                    raise ValueError("not a JSON object")
+                self._check_metadata(metadata)
             except Exception as e:  # noqa: BLE001
                 self.error = f"Single sign-on unavailable: {url}: {e}"
                 logger.warning(self.error)
@@ -613,6 +670,47 @@ class OidcClient:
             self.error = None
             logger.info("Discovered the OIDC provider at %s", self.config.issuer)
             return metadata
+
+    def _check_metadata(self, metadata: dict) -> None:
+        # OIDC Discovery 4.3: the issuer it gives must be the one asked for
+        issuer = metadata.get("issuer")
+        if not isinstance(issuer, str) or issuer.rstrip("/") != self.config.issuer:
+            raise ValueError(f"it says its issuer is {issuer!r}")
+        for key in ("authorization_endpoint", "token_endpoint"):
+            if key not in metadata:
+                raise ValueError(f"no {key}")
+            _check_endpoint(key, metadata[key])
+        for key in ("userinfo_endpoint", "end_session_endpoint"):
+            if key in metadata:
+                _check_endpoint(key, metadata[key])
+        methods = metadata.get("code_challenge_methods_supported")
+        if isinstance(methods, list) and "S256" not in methods:
+            raise ValueError("it doesn't support PKCE with S256")
+
+    @property
+    def issuer(self) -> str:
+        """The issuer exactly as the provider spells it (ID tokens' iss)."""
+        return (self.metadata or {}).get("issuer") or self.config.issuer
+
+    def _client_auth(self, metadata: dict, data: dict) -> httpx.Auth | None:
+        """Authenticate at the token endpoint (RFC 6749 2.3.1): HTTP Basic
+        with form-encoded credentials, or in the body if that is all the
+        provider supports; a public client just names itself."""
+        secret = self.client_secret()
+        if not secret:
+            data["client_id"] = self.config.client_id
+            return None
+        methods = metadata.get("token_endpoint_auth_methods_supported")
+        if (
+            isinstance(methods, list)
+            and "client_secret_basic" not in methods
+            and "client_secret_post" in methods
+        ):
+            data["client_id"] = self.config.client_id
+            data["client_secret"] = secret
+            return None
+        quote = urllib.parse.quote_plus
+        return httpx.BasicAuth(quote(self.config.client_id), quote(secret))
 
     def start(self, redirect_uri: str, next_path: str) -> tuple[str, dict]:
         """The IdP's login URL, and the state to keep in a signed cookie."""
@@ -645,22 +743,21 @@ class OidcClient:
     def finish(self, code: str, pending: dict, redirect_uri: str) -> LoggedIn:
         """Exchange the code for tokens and read who logged in."""
         metadata = self.discover()
-        secret = self.client_secret()
         data = {
             "grant_type": "authorization_code",
             "code": code,
             "redirect_uri": redirect_uri,
             "code_verifier": pending["verifier"],
-            "client_id": self.config.client_id,
         }
-        auth = (
-            httpx.BasicAuth(self.config.client_id, secret)
-            if secret
-            else httpx.USE_CLIENT_DEFAULT
-        )
+        auth = self._client_auth(metadata, data)
         try:
             with self._http() as http:
-                response = http.post(metadata["token_endpoint"], data=data, auth=auth)
+                response = http.post(
+                    metadata["token_endpoint"],
+                    data=data,
+                    auth=auth or httpx.USE_CLIENT_DEFAULT,
+                    headers={"Accept": "application/json"},
+                )
                 if response.status_code != 200:
                     logger.warning(
                         "OIDC token exchange failed: %s %s",
@@ -668,21 +765,36 @@ class OidcClient:
                         response.text[:500],
                     )
                     raise OidcError("The identity provider refused the login")
-                tokens = response.json()
+                tokens = _json_object(response, "token response")
                 id_token = tokens.get("id_token")
-                if not id_token:
+                if not isinstance(id_token, str) or not id_token:
                     raise OidcError("The identity provider sent no ID token")
                 claims = self._check(_jwt_payload(id_token), pending["nonce"])
-                username_claim = self.config.username_claim
-                if username_claim not in claims and metadata.get("userinfo_endpoint"):
+                access_token = tokens.get("access_token")
+                if (
+                    self.config.username_claim not in claims
+                    and metadata.get("userinfo_endpoint")
+                    and isinstance(access_token, str)
+                    and str(tokens.get("token_type", "Bearer")).lower() == "bearer"
+                ):
                     info = http.get(
                         metadata["userinfo_endpoint"],
-                        headers={"Authorization": f"Bearer {tokens['access_token']}"},
+                        headers={
+                            "Authorization": f"Bearer {access_token}",
+                            "Accept": "application/json",
+                        },
                     )
                     if info.status_code == 200:
-                        extra = info.json()
-                        if extra.get("sub") == claims.get("sub"):
+                        extra = _json_object(info, "userinfo answer")
+                        # OIDC Core 5.3.2: only if it's about the same user
+                        if extra.get("sub") == claims["sub"]:
                             claims = {**extra, **claims}
+                    else:
+                        logger.warning(
+                            "OIDC userinfo failed: %s %s",
+                            info.status_code,
+                            info.text[:500],
+                        )
         except httpx.HTTPError as e:
             logger.warning("OIDC token exchange failed: %s", e)
             raise OidcError("The login service can't be reached just now") from e
@@ -697,7 +809,8 @@ class OidcClient:
             raw = claims.get(self.config.groups_claim) or []
             if isinstance(raw, str):
                 raw = [raw]
-            groups = [str(g).lstrip("/") for g in raw]
+            if isinstance(raw, list):
+                groups = [g.lstrip("/") for g in raw if isinstance(g, str)]
         name = claims.get(self.config.name_claim)
         email = claims.get("email")
         return LoggedIn(
@@ -709,25 +822,42 @@ class OidcClient:
         )
 
     def _check(self, claims: dict, nonce: str) -> dict:
-        if claims.get("iss") != self.config.issuer:
+        """OIDC Core 3.1.3.7, but for the signature (see the class)."""
+        if claims.get("iss") != self.issuer:
             raise OidcError("The ID token comes from another issuer")
         aud = claims.get("aud")
-        audiences = [aud] if isinstance(aud, str) else list(aud or [])
-        if self.config.client_id not in audiences:
+        audiences = [aud] if isinstance(aud, str) else aud
+        if not isinstance(audiences, list) or self.config.client_id not in audiences:
             raise OidcError("The ID token is for another client")
-        if len(audiences) > 1 and claims.get("azp", self.config.client_id) != (
-            self.config.client_id
-        ):
+        azp = claims.get("azp")
+        if (azp is not None or len(audiences) > 1) and azp != self.config.client_id:
             raise OidcError("The ID token is for another client")
-        if float(claims.get("exp", 0)) < time.time():
+        exp = claims.get("exp")
+        if not isinstance(exp, int | float) or isinstance(exp, bool):
+            raise OidcError("The identity provider sent an unreadable ID token")
+        if exp + CLOCK_LEEWAY < time.time():
             raise OidcError("The ID token has expired")
+        sub = claims.get("sub")
+        if not isinstance(sub, str) or not sub:
+            raise OidcError("The identity provider sent an unreadable ID token")
         if not hmac.compare_digest(str(claims.get("nonce", "")), nonce):
             raise OidcError("The ID token doesn't match this login")
         return claims
 
+    def check_response_issuer(self, iss: str | None) -> None:
+        """RFC 9207: an authorization response that names its issuer must
+        name this one (against mix-up with another provider)."""
+        if iss is not None and iss != self.issuer:
+            raise OidcError("That login came from another identity provider")
+
     def logout_url(self, id_token: str | None, after: str) -> str | None:
-        """The IdP's end-session URL, if it has one."""
-        endpoint = (self.metadata or {}).get("end_session_endpoint")
+        """The IdP's end-session URL, if it has one (RP-Initiated Logout)."""
+        try:
+            # Not yet discovered if the session predates a restart
+            metadata = self.discover()
+        except OidcError:
+            return None
+        endpoint = metadata.get("end_session_endpoint")
         if not endpoint:
             return None
         params = {"client_id": self.config.client_id, "post_logout_redirect_uri": after}

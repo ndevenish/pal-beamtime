@@ -12,6 +12,7 @@ routes open to anyone are the login page and its logo, the rest of `/auth`,
 from __future__ import annotations
 
 import asyncio
+import hmac
 import html
 import logging
 import time
@@ -28,10 +29,12 @@ from starlette.responses import RedirectResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ..auth import (
+    COOKIE_MAX,
     ID_TOKEN_COOKIE,
     OPEN,
     SESSION_COOKIE,
     STATE_COOKIE,
+    STATE_SECONDS,
     Access,
     AuthConfig,
     Identity,
@@ -109,6 +112,12 @@ class AuthManager:
             if self.mode == "oidc" and auth.oidc
             else None
         )
+        if self.oidc and not auth.public_url:
+            logger.warning(
+                "auth.mode is oidc without public_url: the redirect URI is "
+                "made from each request's Host header, which behind a proxy "
+                "is likely not the address registered with the provider"
+            )
         self.limits = RateLimit()
         self._files: dict[Path, _Cached] = {}
         central.banner_sources.append(self.banners)
@@ -585,7 +594,11 @@ def build_router(manager: AuthManager) -> APIRouter:
             return login_page(manager, next_path, str(e), status=503)
         response = RedirectResponse(url, status_code=303)
         manager.set_cookie(
-            response, STATE_COOKIE, sign(manager.key, pending), 300, path="/auth"
+            response,
+            STATE_COOKIE,
+            sign(manager.key, pending),
+            STATE_SECONDS,
+            path="/auth",
         )
         return response
 
@@ -596,6 +609,7 @@ def build_router(manager: AuthManager) -> APIRouter:
         state: str | None = None,
         error: str | None = None,
         error_description: str | None = None,
+        iss: str | None = None,
     ):
         oidc = manager.oidc
         if oidc is None:
@@ -610,19 +624,25 @@ def build_router(manager: AuthManager) -> APIRouter:
             response.delete_cookie(STATE_COOKIE, path="/auth")
             return response
 
+        ours = (
+            pending is not None
+            and state is not None
+            and hmac.compare_digest(state, str(pending.get("state", "")))
+        )
         if error:
-            return failed(
-                f"The identity provider refused the login: {error_description or error}",
-                403,
-            )
+            # Only a response to a login started here gets its text shown,
+            # so a crafted link can't put words on pal's page
+            detail = (error_description or error) if ours else error
+            return failed(f"The identity provider refused the login: {detail}", 403)
         if pending is None:
             return failed(
                 "That login took too long or was started elsewhere: try again"
             )
-        if not code or not state or state != pending.get("state"):
+        if not code or not ours:
             return failed("That login doesn't match the one started here: try again")
         redirect_uri = manager.base_url(request) + "/auth/callback"
         try:
+            oidc.check_response_issuer(iss)
             user = await asyncio.to_thread(oidc.finish, code, pending, redirect_uri)
         except OidcError as e:
             return failed(str(e), 403)
@@ -634,21 +654,40 @@ def build_router(manager: AuthManager) -> APIRouter:
         )
         if refusal := manager.access().may_log_in(identity):
             return failed(refusal, 403)
+        session = manager.session_cookie(
+            {"u": user.username, "n": user.name, "g": user.groups}
+        )
+        if len(SESSION_COOKIE) + len(session) > COOKIE_MAX:
+            # A browser would drop it, and the login go round in circles:
+            # keep only the groups the server file names
+            named = manager.access().groups_named()
+            groups = [g for g in user.groups if g in named]
+            logger.info(
+                "%s is in %d groups: keeping the %d that pal's lists name",
+                user.username,
+                len(user.groups),
+                len(groups),
+            )
+            session = manager.session_cookie(
+                {"u": user.username, "n": user.name, "g": groups}
+            )
+            if len(SESSION_COOKIE) + len(session) > COOKIE_MAX:
+                return failed(
+                    "Your identity is too large to keep in a cookie: ask for "
+                    "fewer group claims in the provider's client settings",
+                    500,
+                )
         logger.info("Logged in with OIDC: %s", user.username)
         response = done(request, next_path)
         response.delete_cookie(STATE_COOKIE, path="/auth")
         hours = manager.config.session_hours * 3600
-        manager.set_cookie(
-            response,
-            SESSION_COOKIE,
-            manager.session_cookie(
-                {"u": user.username, "n": user.name, "g": user.groups}
-            ),
-            hours,
-        )
-        manager.set_cookie(
-            response, ID_TOKEN_COOKIE, user.id_token, hours, path="/auth/logout"
-        )
+        manager.set_cookie(response, SESSION_COOKIE, session, hours)
+        # Only the logout's id_token_hint; without it the provider asks
+        # before logging out
+        if len(ID_TOKEN_COOKIE) + len(user.id_token) <= COOKIE_MAX:
+            manager.set_cookie(
+                response, ID_TOKEN_COOKIE, user.id_token, hours, path="/auth/logout"
+            )
         return response
 
     @router.post("/auth/logout", include_in_schema=False)
