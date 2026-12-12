@@ -44,9 +44,9 @@ export function useLiveUpdates() {
 export const ownBuild =
   document.querySelector<HTMLMetaElement>('meta[name="pal-build"]')?.content ?? null;
 
-/** The git commit this page was built from, for the footer. */
-export const ownCommit =
-  document.querySelector<HTMLMetaElement>('meta[name="pal-commit"]')?.content ?? null;
+/** pal's version when this page was built (src/pal/version.py's scheme). */
+export const ownVersion =
+  document.querySelector<HTMLMetaElement>('meta[name="pal-version"]')?.content ?? null;
 
 /**
  * Whether the server now serves a different frontend build than this page

@@ -141,6 +141,7 @@ from ..pipeline import (
 from ..ranges import RangeMap, RunRange, compress_runs, expand, parse_run_list
 from ..rename import check_rename, rename_dataset
 from ..scheduler import QueueAction, Scheduler, active_xes_reduce, xes_reduce_now
+from ..version import version as pal_version
 from ..xes import (
     CALIBRATION_FILE,
     PREVIOUS_FILE,
@@ -463,6 +464,10 @@ class Version(Model):
         description="Id of the frontend build being served; a page built from a "
         "different one should reload itself"
     )
+    build_version: str | None = Field(
+        description="pal's version when the served frontend was built"
+    )
+    server_version: str = Field(description="pal's version running the server")
     last_scan: float | None
     last_tick: float | None
     now: float
@@ -2266,9 +2271,12 @@ def build_router(engine: Engine) -> APIRouter:
             repr(engine.config_mtime),
             hashlib.sha1(errors.encode()).hexdigest()[:8],
         ]
+        build, build_version = engine.frontend_build()
         return Version(
             version="-".join(parts),
-            build=engine.frontend_build(),
+            build=build,
+            build_version=build_version,
+            server_version=pal_version(),
             last_scan=engine.last_scan,
             last_tick=engine.last_tick,
             now=time.time(),

@@ -3687,12 +3687,22 @@ export interface components {
        * @description Id of the frontend build being served; a page built from a different one should reload itself
        */
       build: string | null;
+      /**
+       * Build Version
+       * @description pal's version when the served frontend was built
+       */
+      build_version: string | null;
       /** Last Scan */
       last_scan: number | null;
       /** Last Tick */
       last_tick: number | null;
       /** Now */
       now: number;
+      /**
+       * Server Version
+       * @description pal's version running the server
+       */
+      server_version: string;
       /**
        * Version
        * @description Opaque: changes whenever data the pages show may have changed

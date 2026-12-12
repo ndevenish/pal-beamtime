@@ -16,7 +16,7 @@ import { visit, visitHref } from "../api/client";
 import {
   isOutdated,
   ownBuild,
-  ownCommit,
+  ownVersion,
   useLiveUpdates,
   useCanEdit,
   useStatus,
@@ -218,8 +218,9 @@ export default function Layout() {
               </Button>
             }
           >
-            pal's web interface has been updated. It reloads by itself once you leave the editor, or
-            reload now.
+            pal's web interface has been updated
+            {v?.build_version && v.build_version !== ownVersion ? ` to ${v.build_version}` : ""}. It
+            reloads by itself once you leave the editor, or reload now.
           </Alert>
         )}
         {[s?.config_error, s?.loop_error].filter(Boolean).map((msg) => (
@@ -235,7 +236,8 @@ export default function Layout() {
         <Outlet />
       </Box>
       <Box component="footer" sx={{ px: 2, pb: 2, color: "text.disabled", typography: "caption" }}>
-        pal {ownCommit ?? "dev"} · built {buildTime(ownBuild)}
+        pal {ownVersion ?? "dev"} · built {buildTime(ownBuild)}
+        {v && v.server_version !== ownVersion && ` · server ${v.server_version}`}
       </Box>
     </>
   );

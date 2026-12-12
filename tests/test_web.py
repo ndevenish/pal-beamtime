@@ -7,6 +7,8 @@ from conftest import FakeBackend
 from fastapi.testclient import TestClient
 
 from pal.publish import Publisher, recipe_wrapper
+from pal.version import reformat
+from pal.version import version as pal_version
 from pal.web.app import QuietPolling, create_app
 
 
@@ -74,12 +76,31 @@ def test_frontend_build_id(factory, tmp_path):
         index.write_text('<head><meta name="pal-build" content="abc" /></head>')
         assert client.get("/api/version").json()["build"] == "abc"
         # A rebuild is noticed without a restart
-        index.write_text('<head><meta name="pal-build" content="defg" /></head>')
+        index.write_text(
+            '<head><meta name="pal-build" content="defg" />'
+            '<meta name="pal-version" content="v1.4.3-gabc1234" /></head>'
+        )
         os.utime(index, ns=(index.stat().st_mtime_ns + 10**9,) * 2)
-        assert client.get("/api/version").json()["build"] == "defg"
+        version = client.get("/api/version").json()
+        assert version["build"] == "defg"
+        assert version["build_version"] == "v1.4.3-gabc1234"
+        assert version["server_version"] == pal_version()
         # A dev-server index.html (no build id) never asks pages to reload
         index.write_text("<div id=root></div>")
         assert client.get("/api/version").json()["build"] is None
+
+
+def test_version_scheme(monkeypatch):
+    # ssx-live's: commits since the tag as a fourth number
+    assert reformat("v1.4-3-gabc1234") == "v1.4.3-gabc1234"
+    assert reformat("v1.4-3-gabc1234-dirty") == "v1.4.3-gabc1234-dirty"
+    assert reformat("abc1234-dirty") == "abc1234-dirty"  # no tag yet
+    pal_version.cache_clear()
+    monkeypatch.setenv("APP_VERSION", "v2.0")
+    try:
+        assert pal_version() == "v2.0"
+    finally:
+        pal_version.cache_clear()
 
 
 def test_polling_kept_out_of_access_log():

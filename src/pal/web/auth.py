@@ -17,7 +17,6 @@ import logging
 import time
 import urllib.parse
 from dataclasses import dataclass
-from importlib import metadata
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -55,6 +54,7 @@ from ..auth import (
     unsign,
     verify_password,
 )
+from ..version import version
 
 if TYPE_CHECKING:
     from ..visits import Central
@@ -337,13 +337,6 @@ def _not_found() -> HTMLResponse:
 # The login page
 
 
-def _version() -> str:
-    try:
-        return metadata.version("pal-beamtime")
-    except metadata.PackageNotFoundError:
-        return ""
-
-
 PAGE = """<!doctype html>
 <html lang="en">
 <head>
@@ -363,10 +356,10 @@ PAGE = """<!doctype html>
     width: 90%; max-width: 400px; background: #fff; border-radius: 6px;
     box-shadow: 0 7px 8px -4px rgba(0,0,0,.2), 0 12px 17px 2px rgba(0,0,0,.14),
       0 5px 22px 4px rgba(0,0,0,.12);
-    padding: 32px 48px 40px; text-align: center;
+    overflow: hidden; text-align: center;
   }}
-  img {{ display: block; width: 100%; height: auto; margin: 0 0 24px;
-    border-radius: 4px; }}
+  img {{ display: block; width: 100%; height: auto; }}
+  .content {{ padding: 24px 48px 40px; }}
   form {{ display: flex; flex-direction: column; gap: 12px; text-align: left; }}
   label {{ font-size: 13px; color: #52606d; }}
   input {{
@@ -393,7 +386,7 @@ PAGE = """<!doctype html>
 <body>
 <main class="card">
 <img src="/auth/static/marv.webp" alt="PAL Marv" width="800" height="447">
-{error}{controls}
+<div class="content">{error}{controls}</div>
 </main>
 <footer>pal {version}</footer>
 </body>
@@ -440,7 +433,7 @@ def login_page(
                 else ""
             ),
             controls=controls,
-            version=esc(_version()),
+            version=esc(version()),
         ),
         status_code=status,
         headers={"Cache-Control": "no-store"},

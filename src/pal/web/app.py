@@ -26,6 +26,7 @@ from ..jobs import Backend, make_backend
 from ..pipeline import all_targets, memoized, target_state
 from ..publish import Publisher
 from ..scheduler import Scheduler, SharedLimit
+from ..version import version as pal_version
 from ..visits import (
     NAME,
     PAGES,
@@ -62,6 +63,7 @@ VISITS_LOG_FORMAT = "%(asctime)s %(levelname)s [%(threadName)s] %(name)s: %(mess
 
 # Written into index.html by the Vite build (frontend/vite.config.ts)
 BUILD_META = re.compile(rb'<meta name="pal-build" content="([^"]+)"')
+VERSION_META = re.compile(rb'<meta name="pal-version" content="([^"]+)"')
 # Polled every few seconds by each open page: not worth an access log line each
 QUIET_PATHS = ("/api/version", "/api/stale", "/api/visits")
 
@@ -148,22 +150,28 @@ class Engine:
         self._lock = threading.RLock()
         self._stale_cache: tuple[float, dict[str, list]] | None = None
         self.frontend_dist: Path | None = None
-        self._build_cache: tuple[tuple[int, int], str | None] | None = None
+        self._build_cache: (
+            tuple[tuple[int, int], tuple[str | None, str | None]] | None
+        ) = None
 
-    def frontend_build(self) -> str | None:
-        """The build id in the served index.html, so open pages can reload
-        themselves when the frontend is rebuilt under them."""
+    def frontend_build(self) -> tuple[str | None, str | None]:
+        """The build id and version in the served index.html, so open pages
+        can reload themselves when the frontend is rebuilt under them."""
         if self.frontend_dist is None:
-            return None
+            return None, None
         index = self.frontend_dist / "index.html"
         try:
             st = index.stat()
         except OSError:
-            return None
+            return None, None
         key = (st.st_mtime_ns, st.st_size)
         if self._build_cache is None or self._build_cache[0] != key:
-            match = BUILD_META.search(index.read_bytes())
-            self._build_cache = (key, match[1].decode() if match else None)
+            text = index.read_bytes()
+            found = [
+                m[1].decode() if (m := r.search(text)) else None
+                for r in (BUILD_META, VERSION_META)
+            ]
+            self._build_cache = (key, (found[0], found[1]))
         return self._build_cache[1]
 
     def _load(self) -> Config:
@@ -444,6 +452,7 @@ def create_app(
         central=central,
     )
     engine = visits.default_engine
+    pal_version()  # now: the code that runs, not git's state at the first request
     auth = web_auth.AuthManager(central, visits, oidc_transport)
     if not vite:
         # Dev pages have no build id, so only report one for the build

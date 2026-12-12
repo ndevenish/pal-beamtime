@@ -5,25 +5,39 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 
 /**
+ * pal's version, as src/pal/version.py works it out (ssx-live's scheme):
+ * APP_VERSION if set, else `git describe` with the commits since the tag as
+ * a fourth number, so tag `v1.4` three commits later is `v1.4.3-gabc1234`.
+ */
+function palVersion(): string {
+  if (process.env.APP_VERSION) return process.env.APP_VERSION;
+  try {
+    return execSync("git describe --tags --always --dirty", {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    })
+      .trim()
+      .replace(/-(\d+)-g/, ".$1-g");
+  } catch {
+    return "dev"; // not a git checkout
+  }
+}
+
+/**
  * Stamp a build id into index.html. `pal serve` reports the id of the
  * index.html it is serving in /api/version, and an open page whose own id
- * differs reloads, so a rebuild mid-shift reaches every open tab. The git
- * commit it was built from goes in too, for the footer.
+ * differs reloads, so a rebuild mid-shift reaches every open tab. The version
+ * it was built from goes in too, for the footer.
  */
 function buildId(): Plugin {
   const id = new Date().toISOString().replace(/[-:.]/g, "");
-  let commit = "unknown";
-  try {
-    commit = execSync("git describe --always --dirty", { encoding: "utf8" }).trim();
-  } catch {
-    // Not a git checkout
-  }
+  const version = palVersion();
   return {
     name: "pal-build-id",
     apply: "build",
     transformIndexHtml: () => [
       { tag: "meta", attrs: { name: "pal-build", content: id }, injectTo: "head" },
-      { tag: "meta", attrs: { name: "pal-commit", content: commit }, injectTo: "head" },
+      { tag: "meta", attrs: { name: "pal-version", content: version }, injectTo: "head" },
     ],
   };
 }

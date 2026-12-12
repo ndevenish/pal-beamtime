@@ -15,6 +15,7 @@ import click
 from . import auto_annotate
 from .config import BackendKind, load_config
 from .db import Database
+from .version import version
 
 DEFAULT_CONFIG = "pal.yaml"
 
@@ -90,6 +91,7 @@ def _runs(text: str) -> list[int]:
 
 
 @click.group()
+@click.version_option(version(), prog_name="pal")
 @click.option("-v", "--verbose", is_flag=True)
 def main(verbose: bool) -> None:
     """Track, process and reduce PAL-XFEL serial crystallography runs."""
