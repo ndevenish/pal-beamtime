@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -197,7 +198,9 @@ def _condor_memory(value: Any) -> str:
     return text
 
 
-class CondorConfig(Strict):
+class ClusterResources(Strict):
+    """What each stage's jobs ask a cluster for (condor and slurm)."""
+
     request_cpus: dict[str, int] = {
         "characterise": 4,
         "integrate": 10,
@@ -209,28 +212,6 @@ class CondorConfig(Strict):
     }
     # One value for every stage, or {stage: value}; stages left out get the default
     request_memory: str | dict[Stage, str] = DEFAULT_REQUEST_MEMORY
-    # Execute nodes not to run on, by name with or without the domain
-    # (pal-wn1005 or pal-wn1005.sdfarm.kr); added to any `requirements`.
-    avoid_hosts: list[str] = []
-    extra: dict[str, str] = {}
-
-    @field_validator("avoid_hosts")
-    @classmethod
-    def _check_hosts(cls, value: list[str]) -> list[str]:
-        for host in value:
-            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", host):
-                raise ValueError(f"not a host name: {host!r}")
-        return value
-
-    def requirements(self) -> str | None:
-        """The submit file's `requirements`: extra's, and avoid_hosts."""
-        parts = (
-            [f"({self.extra['requirements']})"] if "requirements" in self.extra else []
-        )
-        for host in self.avoid_hosts:
-            pattern = "^" + host.replace(".", "[.]") + "([.]|$)"
-            parts.append(f'!regexp("{pattern}", Machine)')
-        return " && ".join(parts) or None
 
     @field_validator("request_memory", mode="before")
     @classmethod
@@ -244,8 +225,105 @@ class CondorConfig(Strict):
             return self.request_memory
         return self.request_memory.get(stage, DEFAULT_REQUEST_MEMORY)
 
+    def memory_mib_for(self, stage: Stage) -> int:
+        """memory_for(stage) in MiB (MB as HTCondor and Slurm count them)."""
+        match = _MEMORY_RE.match(self.memory_for(stage))
+        assert match is not None  # checked by _check_memory
+        scale = {"K": 1 / 1024, "M": 1, "G": 1024, "T": 1024**2}
+        unit = (match.group(2) or "M")[0].upper()
+        return max(1, math.ceil(float(match.group(1)) * scale[unit]))
 
-BackendKind = Literal["condor", "local", "dry-run"]
+
+def _check_host_names(value: list[str]) -> list[str]:
+    for host in value:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", host):
+            raise ValueError(f"not a host name: {host!r}")
+    return value
+
+
+class CondorConfig(ClusterResources):
+    # Execute nodes not to run on, by name with or without the domain
+    # (pal-wn1005 or pal-wn1005.sdfarm.kr); added to any `requirements`.
+    avoid_hosts: list[str] = []
+    extra: dict[str, str] = {}
+
+    @field_validator("avoid_hosts")
+    @classmethod
+    def _check_hosts(cls, value: list[str]) -> list[str]:
+        return _check_host_names(value)
+
+    def requirements(self) -> str | None:
+        """The submit file's `requirements`: extra's, and avoid_hosts."""
+        parts = (
+            [f"({self.extra['requirements']})"] if "requirements" in self.extra else []
+        )
+        for host in self.avoid_hosts:
+            pattern = "^" + host.replace(".", "[.]") + "([.]|$)"
+            parts.append(f'!regexp("{pattern}", Machine)')
+        return " && ".join(parts) or None
+
+
+SLURM_API_VERSION_RE = r"v\d+\.\d+\.\d+"
+
+
+class SlurmConfig(ClusterResources):
+    """Jobs submitted through slurmrestd (the Slurm REST API). They run as
+    `user`, who must be able to write the processing directory."""
+
+    # slurmrestd's base URL, e.g. https://slurm-rest.example.org:8443
+    url: str
+    # Sent as X-SLURM-USER-NAME, with the token in token_file (re-read for
+    # every request, so a renewed token is picked up) as X-SLURM-USER-TOKEN
+    user: str
+    token_file: Path
+    # The REST API version, e.g. v0.0.44. slurmrestd serves the last three
+    # and drops the oldest on each Slurm upgrade, so by default pal uses the
+    # newest the server offers (read from its /openapi/v3 once per start).
+    api_version: str | None = None
+    partition: str | None = None
+    account: str | None = None
+    qos: str | None = None
+    # Wall-time limit in minutes, for every stage or {stage: minutes};
+    # null or stages left out: the partition's default
+    time_limit: int | dict[Stage, int] | None = None
+    # Nodes not to run on (the job's excluded_nodes)
+    avoid_hosts: list[str] = []
+    # The job's whole environment: like condor's getenv = False, the server's
+    # own isn't passed on; software.setup sets up the rest
+    environment: dict[str, str] = {"PATH": "/usr/local/bin:/usr/bin:/bin"}
+    # Further job description fields, as slurmrestd's job_desc_msg names them
+    extra: dict[str, Any] = {}
+    # TLS verification: true, false, or a CA bundle's path
+    verify: bool | str = True
+    # Seconds to wait for slurmrestd
+    timeout: float = 30
+
+    @field_validator("avoid_hosts")
+    @classmethod
+    def _check_hosts(cls, value: list[str]) -> list[str]:
+        return _check_host_names(value)
+
+    @field_validator("api_version")
+    @classmethod
+    def _check_version(cls, value: str | None) -> str | None:
+        if value is not None and not re.fullmatch(SLURM_API_VERSION_RE, value):
+            raise ValueError(f"api_version must look like v0.0.44, not {value!r}")
+        return value
+
+    @field_validator("url")
+    @classmethod
+    def _check_url(cls, value: str) -> str:
+        if not re.match(r"https?://", value):
+            raise ValueError(f"url must start with https:// or http://: {value!r}")
+        return value.rstrip("/")
+
+    def time_limit_for(self, stage: Stage) -> int | None:
+        if isinstance(self.time_limit, dict):
+            return self.time_limit.get(stage)
+        return self.time_limit
+
+
+BackendKind = Literal["condor", "slurm", "local", "dry-run"]
 
 
 class BackendConfig(Strict):
@@ -253,6 +331,13 @@ class BackendConfig(Strict):
     max_in_flight: int = 50
     local_workers: int = 2
     condor: CondorConfig = CondorConfig()
+    slurm: SlurmConfig | None = None
+
+    @model_validator(mode="after")
+    def _slurm_settings(self) -> BackendConfig:
+        if self.kind == "slurm" and self.slurm is None:
+            raise ValueError("backend.kind slurm needs a backend.slurm section")
+        return self
 
 
 class FrontendConfig(Strict):

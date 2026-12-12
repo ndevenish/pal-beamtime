@@ -403,8 +403,17 @@ older visits file's top-level `max_in_flight` still caps the backend jobs of
 all the visits together (each visit's own `backend.max_in_flight` applying
 within it); next to `backend:` it means `backend.max_in_flight`.
 
+`backend.kind: slurm` submits jobs through slurmrestd, the Slurm REST API,
+instead of HTCondor (see `backend.slurm` in the example config: `url`,
+`user`, `token_file`, and optionally `partition`, `account`, `time_limit`).
+Jobs run as that user, who must be able to write `proc/`. pal uses the
+newest REST API version the server offers unless `api_version` pins one.
+A job Slurm has forgotten (it purges finished ones) without having written
+its exit code counts as lost, as with HTCondor. Priority boosting and moving
+a submitted job to the frontend are HTCondor-only.
+
 The server re-reads the visits file when it changes: new limits and condor
-settings apply at once. A change to the visits, `default`, `host` or `port`
+or slurm settings apply at once. A change to the visits, `default`, `host` or `port`
 needs a restart, which a banner says; a broken edit is ignored, with a
 banner, and the old settings kept. A change of backend `kind`, or adding or
 removing a shared limit, also needs a restart.

@@ -24,7 +24,7 @@
    `--beam-shift=DF,DS` moves it from the stored one (`--shift-from panel`
    to move it from the image centre instead).
 4. Start with `backend.kind: dry-run`, confirm one run, and read its script
-   with `pal render integrate run:N`. Switch to `condor` when it looks right.
+   with `pal render integrate run:N`. Switch to `condor` (or `slurm`) when it looks right.
 
 ## Running pal
 
@@ -70,11 +70,11 @@ stdout_logfile=%(here)s/logs/pal.log
 It binds to 127.0.0.1; reach it with `ssh -L 8000:localhost:8000 <host>`.
 
 If a long-running process isn't possible, run `pal tick -c pal.yaml` from cron
-every minute instead (condor backend only) and use the CLI for everything
+every minute instead (condor or slurm backend only) and use the CLI for everything
 else. Frontend jobs (`characterise.cluster: frontend`) work there too: a tick
 starts them detached and a later tick on the same host picks up the result.
 
-Restarting the server is safe: condor and frontend jobs keep running and are
+Restarting the server is safe: condor, slurm and frontend jobs keep running and are
 picked up again. Jobs of the `local` backend are marked failed on restart.
 
 The visit's pages are at `/<visit name>/`; `/` lists the visits served. When the

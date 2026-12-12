@@ -66,13 +66,30 @@ frontend:
   nproc: 8                    # threads each; null for all cores
 
 backend:
-  kind: condor                # condor | local | dry-run
+  kind: condor                # condor | slurm | local | dry-run
   max_in_flight: 50
   local_workers: 2
   condor:
     request_cpus: {characterise: 4, integrate: 10, reduce: 40, downstream: 4}
     request_memory: 20000M      # or per stage: {integrate: 20G, reduce: 64G, ...}; units count in 1024s
     avoid_hosts: []             # nodes not to run on, e.g. [pal-wn1005]; retry held jobs from the Jobs page
+  # kind: slurm submits through slurmrestd (the Slurm REST API) instead,
+  # as `user`, who must be able to write proc/:
+  # slurm:
+  #   url: https://slurm-rest.example.org:8443
+  #   user: pal
+  #   token_file: ~/.slurm-token  # X-SLURM-USER-TOKEN; re-read for each request
+  #   api_version: null           # e.g. v0.0.44; null: the newest the server offers
+  #   partition: null
+  #   account: null
+  #   qos: null
+  #   time_limit: null            # minutes, or {reduce: 720, ...}; null: the partition's
+  #   request_cpus: {characterise: 4, integrate: 10, reduce: 40, downstream: 4}
+  #   request_memory: 20000M      # as for condor
+  #   avoid_hosts: []             # excluded_nodes
+  #   environment: {PATH: /usr/local/bin:/usr/bin:/bin}  # the job's whole environment
+  #   extra: {}                   # more job_desc_msg fields, e.g. {comment: pal}
+  #   verify: true                # TLS: true, false or a CA bundle path
 
 features:
   beamline: pal               # ssx-live subscribes to beamlines.<beamline>.#

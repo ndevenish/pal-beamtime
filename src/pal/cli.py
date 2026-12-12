@@ -169,7 +169,7 @@ def _default_config(spec):
 @click.option("--port", type=int, default=None)
 @click.option(
     "--backend",
-    type=click.Choice(["condor", "local", "dry-run"]),
+    type=click.Choice(["condor", "slurm", "local", "dry-run"]),
     default=None,
     help="Override the configured backend.",
 )
@@ -280,7 +280,9 @@ def scan(config_path: Path) -> None:
 @main.command()
 @_config_option
 @_visits_option
-@click.option("--backend", type=click.Choice(["condor", "dry-run"]), default=None)
+@click.option(
+    "--backend", type=click.Choice(["condor", "slurm", "dry-run"]), default=None
+)
 def tick(config_path: Path, visits_path: Path | None, backend: str | None) -> None:
     """Run one watcher pass and one scheduler pass (for cron, without `serve`).
 

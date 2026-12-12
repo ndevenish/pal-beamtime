@@ -16,12 +16,14 @@ import socket
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from textwrap import fill
 from typing import Any, Protocol
 
+import httpx
 from jinja2 import Environment, StrictUndefined
 
 from .approaches import XES_MIXED_REDUCE
@@ -514,6 +516,267 @@ class CondorBackend:
             )
 
 
+class SlurmError(RuntimeError):
+    pass
+
+
+# Job states as slurmrestd lists them (a base state, then any flags)
+_SLURM_RUNNING = {
+    "RUNNING",
+    "COMPLETING",
+    "SUSPENDED",
+    "STOPPED",
+    "SIGNALING",
+    "STAGE_OUT",
+    "RESIZING",
+}
+_SLURM_HELD = {"REQUEUE_HOLD", "RESV_DEL_HOLD"}
+_SLURM_ENDED = {
+    "COMPLETED",
+    "FAILED",
+    "TIMEOUT",
+    "NODE_FAIL",
+    "PREEMPTED",
+    "BOOT_FAIL",
+    "DEADLINE",
+    "OUT_OF_MEMORY",
+    "LAUNCH_FAILED",
+    "RECONFIG_FAIL",
+    "REVOKED",
+    "SPECIAL_EXIT",
+}
+# How long a job Slurm says has ended may go without its exit-code file
+# before it counts as lost: the file can take a while to show up over NFS.
+SLURM_EXIT_GRACE = 60.0
+
+
+class SlurmBackend:
+    """Submits jobs through slurmrestd (the Slurm REST API), as the configured
+    user. The backend id is Slurm's job id. Each job runs run.sh in its
+    workdir, its output going to job.log, as with condor."""
+
+    name = "slurm"
+
+    def __init__(
+        self,
+        config: Config,
+        transport: httpx.BaseTransport | None = None,
+        clock: Callable[[], float] = time.time,
+    ):
+        self._transport = transport
+        self._clock = clock
+        self._version: str | None = None
+        # backend id -> when Slurm was first seen to say it had ended
+        self._ended: dict[str, float] = {}
+        self._apply(config)
+
+    def _apply(self, config: Config) -> None:
+        settings = config.backend.slurm
+        if settings is None:
+            raise ValueError("backend.kind slurm needs a backend.slurm section")
+        old = getattr(self, "config", None)
+        self.config = settings
+        if old is None or (old.url, old.api_version, old.verify, old.timeout) != (
+            settings.url,
+            settings.api_version,
+            settings.verify,
+            settings.timeout,
+        ):
+            self._version = settings.api_version
+            self._client = httpx.Client(
+                base_url=settings.url,
+                verify=settings.verify,
+                timeout=settings.timeout,
+                transport=self._transport,
+            )
+
+    def reconfigure(self, config: Config) -> None:
+        """Use a reloaded config's slurm settings for later requests."""
+        self._apply(config)
+
+    # HTTP
+
+    def _headers(self) -> dict[str, str]:
+        try:
+            token = self.config.token_file.expanduser().read_text().strip()
+        except OSError as e:
+            raise SlurmError(f"can't read the Slurm token: {e}") from e
+        return {"X-SLURM-USER-NAME": self.config.user, "X-SLURM-USER-TOKEN": token}
+
+    def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        # A connection for each request: slurmrestd (behind nginx) sends
+        # bytes past each reply's Content-Length, which break the next
+        # request on a kept-alive connection
+        headers = {**self._headers(), "Connection": "close"}
+        try:
+            return self._client.request(method, path, headers=headers, **kwargs)
+        except httpx.HTTPError as e:
+            raise SlurmError(f"slurmrestd: {e}") from e
+
+    def api_version(self) -> str:
+        """The configured REST API version, else the newest the server
+        offers (looked up once)."""
+        if self._version is None:
+            response = self._request("GET", "/openapi/v3")
+            if response.status_code != 200:
+                raise SlurmError(f"slurmrestd /openapi/v3: HTTP {response.status_code}")
+            try:
+                paths = response.json().get("paths", {})
+            except ValueError as e:
+                raise SlurmError(f"slurmrestd /openapi/v3: {e}") from e
+            versions = [
+                m.group(1)
+                for path in paths
+                if (m := re.fullmatch(r"/slurm/(v[\d.]+)/job/submit", path))
+            ]
+            if not versions:
+                raise SlurmError("slurmrestd offers no job submission API")
+            self._version = max(
+                versions, key=lambda v: tuple(int(n) for n in v[1:].split("."))
+            )
+            logger.info("Using Slurm REST API %s", self._version)
+        return self._version
+
+    def _call(self, method: str, path: str, **kwargs: Any) -> dict:
+        """A request to /slurm/<version>/<path>; its JSON, or SlurmError
+        with the errors Slurm gave."""
+        response = self._request(
+            method, f"/slurm/{self.api_version()}/{path}", **kwargs
+        )
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            text = response.text.strip()[:200]
+            raise SlurmError(f"HTTP {response.status_code}: {text or 'no reply'}")
+        if errors := body.get("errors"):
+            raise SlurmError(
+                "; ".join(
+                    e.get("description") or e.get("error") or str(e) for e in errors
+                )
+            )
+        if response.status_code != 200:
+            raise SlurmError(f"HTTP {response.status_code}")
+        return body
+
+    # Backend
+
+    def job_description(self, job: dict, workdir: Path) -> dict[str, Any]:
+        settings = self.config
+        _, name = parse_target(job["target"])
+        stage = job["stage"]
+        desc: dict[str, Any] = {
+            "name": f"pal-{stage}-{re.sub(r'[^A-Za-z0-9_.-]', '_', name)}",
+            "current_working_directory": str(workdir),
+            "standard_output": str(workdir / "job.log"),
+            "standard_error": str(workdir / "job.log"),
+            "environment": [f"{k}={v}" for k, v in settings.environment.items()],
+            "tasks": 1,
+            "cpus_per_task": settings.request_cpus.get(stage, 4),
+            "memory_per_node": {"set": True, "number": settings.memory_mib_for(stage)},
+        }
+        if (minutes := settings.time_limit_for(stage)) is not None:
+            desc["time_limit"] = {"set": True, "number": minutes}
+        for field in ("partition", "account", "qos"):
+            if value := getattr(settings, field):
+                desc[field] = value
+        if settings.avoid_hosts:
+            desc["excluded_nodes"] = settings.avoid_hosts
+        desc.update(settings.extra)
+        return desc
+
+    def submit(self, job: dict, workdir: Path) -> str:
+        request = {
+            "script": f"#!/bin/bash\nexec {shlex.quote(str(workdir / 'run.sh'))}\n",
+            "job": self.job_description(job, workdir),
+        }
+        (workdir / "slurm.json").write_text(json.dumps(request, indent=2) + "\n")
+        reply = self._call("POST", "job/submit", json=request)
+        job_id = reply.get("job_id")
+        if not job_id:
+            raise SlurmError(f"Slurm returned no job id: {reply}")
+        return str(job_id)
+
+    def _states(self, ids: list[str]) -> dict[str, list[str]] | None:
+        """Slurm's state for each of `ids` it still knows; None if it can't
+        be asked. Asking for one it has forgotten fails the whole query, so
+        then each is asked for alone."""
+        try:
+            reply = self._call("GET", "jobs/state/", params={"job_id": ",".join(ids)})
+        except SlurmError as e:
+            if len(ids) == 1:
+                logger.warning("Slurm job state for %s: %s", ids[0], e)
+                return None
+            out: dict[str, list[str]] = {}
+            for one in ids:
+                states = self._states([one])
+                if states is None:
+                    return None
+                out.update(states)
+            return out
+        return {
+            str(j.get("job_id")): list(j.get("state") or j.get("job_state") or [])
+            for j in reply.get("jobs") or []
+        }
+
+    def poll(self, jobs: list[dict]) -> dict[int, tuple[str, str | None]]:
+        by_id = {j["backend_id"]: j for j in jobs if j.get("backend_id")}
+        if not by_id:
+            return {}
+        try:
+            states = self._states(list(by_id))
+        except SlurmError as e:
+            logger.warning("Slurm job states: %s", e)
+            return {}
+        if states is None:
+            return {}
+        now = self._clock()
+        out: dict[int, tuple[str, str | None]] = {}
+        for backend_id, job in by_id.items():
+            state = states.get(backend_id)
+            if state is None:
+                out[job["id"]] = (
+                    "lost",
+                    "left the Slurm queue without writing an exit code",
+                )
+                continue
+            out[job["id"]] = self._state(backend_id, set(state), now)
+        # Forget jobs no longer asked about
+        for backend_id in list(self._ended):
+            if backend_id not in by_id:
+                del self._ended[backend_id]
+        return out
+
+    def _state(
+        self, backend_id: str, state: set[str], now: float
+    ) -> tuple[str, str | None]:
+        if "COMPLETING" not in state:
+            if "CANCELLED" in state:
+                return "cancelled", None
+            if ended := sorted(state & _SLURM_ENDED):
+                first = self._ended.setdefault(backend_id, now)
+                label = "/".join(ended)
+                if now - first < SLURM_EXIT_GRACE:
+                    return "running", f"Slurm: {label}; waiting for its exit code"
+                return "lost", f"ended in Slurm ({label}) without writing an exit code"
+        if state & _SLURM_HELD:
+            return "held", "Slurm: " + "/".join(sorted(state & _SLURM_HELD))
+        if state & _SLURM_RUNNING:
+            if "SUSPENDED" in state or "STOPPED" in state:
+                return "running", "Slurm: suspended"
+            return "running", None
+        return "submitted", None
+
+    def cancel(self, job: dict) -> None:
+        if not job.get("backend_id"):
+            return
+        try:
+            self._call("DELETE", f"job/{job['backend_id']}")
+        except SlurmError as e:
+            logger.warning("Cancelling Slurm job %s: %s", job["backend_id"], e)
+
+
 # Use evaluated ClassAd values: MemoryUsage in particular is commonly an
 # expression (not a number) in `condor_history -json`.
 _CONDOR_USAGE_FIELDS = {
@@ -626,6 +889,8 @@ def make_backend(config: Config) -> Backend:
     kind = config.backend.kind
     if kind == "condor":
         return CondorBackend(config)
+    if kind == "slurm":
+        return SlurmBackend(config)
     if kind == "local":
         return LocalBackend(config.backend.local_workers)
     return DryRunBackend()
