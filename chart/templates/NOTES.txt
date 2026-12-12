@@ -1,0 +1,30 @@
+pal is starting with the visits file in ConfigMap {{ include "pal.fullname" . }}.
+{{- if .Values.ingress.enabled }}
+{{- range .Values.ingress.hosts }}
+
+  http{{ if $.Values.ingress.tls }}s{{ end }}://{{ .host }}/
+{{- end }}
+{{- else }}
+
+  kubectl port-forward svc/{{ include "pal.fullname" . }} 8000:{{ .Values.service.port }}
+  # then http://127.0.0.1:8000/
+{{- end }}
+
+Tokens (e.g. for ssx-live) and users are made in the pod, and kept on its
+state volume:
+
+  kubectl exec deploy/{{ include "pal.fullname" . }} -- \
+    pal token create ssx-live --visit VISIT --role edit --visits /etc/pal/visits.yaml
+  kubectl exec -it deploy/{{ include "pal.fullname" . }} -- \
+    pal user add NAME --visits /etc/pal/visits.yaml
+{{- if not .Values.persistence.enabled }}
+
+WARNING: persistence is disabled, so tokens, users and the session key are
+lost whenever the pod is replaced.
+{{- end }}
+{{- with .Values.visitsFile.auth }}
+{{- if and (eq (toString .mode) "oidc") (not .public_url) }}
+
+WARNING: auth.public_url isn't set: Keycloak's redirect back to pal needs it.
+{{- end }}
+{{- end }}

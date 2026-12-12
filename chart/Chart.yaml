@@ -1,0 +1,7 @@
+apiVersion: v2
+name: pal
+description: pal-beamtime, run tracking and processing for serial crystallography
+type: application
+version: 0.1.0
+# The image tag when image.tag isn't set
+appVersion: "latest"

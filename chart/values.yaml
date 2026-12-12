@@ -1,0 +1,122 @@
+# pal runs as one pod: the web UI, the watcher and the scheduler share a
+# process and each visit's sqlite database, so it never has more than one
+# replica (and is replaced, not rolled, on upgrade).
+
+image:
+  repository: ghcr.io/ndevenish/pal-beamtime
+  # Defaults to the chart's appVersion
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# The server file (`pal serve --visits`), as in docs/deploy.md, rendered into
+# a ConfigMap at /etc/pal/visits.yaml. Paths are the container's: mount the
+# visits' directories with extraVolumes/extraVolumeMounts below. host and port
+# are set by the chart.
+#
+# The chart fills in the auth section's files: the session key, password,
+# users and tokens files go on the state volume (/var/lib/pal/auth/), and the
+# OIDC client secret and session key come from the Secrets below when given.
+# Set any of them here to put them elsewhere.
+visitsFile:
+  visits: []
+  #  - config: /data/ue_261126_SFX/pal.yaml
+  #    viewers: ["@sfx-team"]
+  #    editors: [abc12345]
+  # default: ue_261126_SFX
+  # backend:
+  #   kind: condor
+  #   max_in_flight: 20
+  # auth:
+  #   mode: oidc
+  #   public_url: https://pal.example.org
+  #   admins: [abc12345]
+  #   # The ingress controller's pods, so their X-Forwarded-For is believed
+  #   behind_proxy: [10.42.0.0/16]
+  #   oidc:
+  #     issuer: https://identity.example.org/realms/example
+  #     client_id: pal
+  #     username_claim: fedid
+
+oidc:
+  # A Secret holding the OIDC client secret, e.g.
+  #   kubectl create secret generic pal-oidc --from-file=client-secret=./secret
+  # mounted read-only and used as auth.oidc.client_secret_file.
+  existingSecret: ""
+  key: client-secret
+
+sessionKey:
+  # Optionally, a Secret holding the cookie signing key (any random string of
+  # 16+ characters), used as auth.secret_file. Without one pal makes a key on
+  # the state volume the first time it starts.
+  existingSecret: ""
+  key: session-key
+
+# Holds the session key (unless sessionKey.existingSecret) and the users and
+# tokens files that `pal user` / `pal token` write. Small, but keep it: without
+# it, tokens and users are lost with the pod.
+persistence:
+  enabled: true
+  existingClaim: ""
+  storageClass: ""
+  accessModes: [ReadWriteOnce]
+  size: 100Mi
+
+# Added to `pal serve`, e.g. [--backend, dry-run] or [-v]
+extraArgs: []
+extraEnv: []
+
+# The visits' directories (each pal.yaml, its database and proc/), the raw
+# data, and any software jobs run in the pod. Data written by pal is owned by
+# podSecurityContext's user, so set that to whoever owns the visit directories.
+extraVolumes: []
+#  - name: data
+#    nfs: {server: nfs.example.org, path: /exports/pal}
+extraVolumeMounts: []
+#  - name: data
+#    mountPath: /data
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: false
+  className: ""
+  # Job logs are followed as long-lived streams: let them through unbuffered,
+  # e.g. for ingress-nginx
+  annotations: {}
+  #  nginx.ingress.kubernetes.io/proxy-buffering: "off"
+  #  nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+  hosts:
+    - host: pal.example.org
+  tls: []
+  #  - secretName: pal-tls
+  #    hosts: [pal.example.org]
+
+resources: {}
+#  requests: {cpu: 250m, memory: 512Mi}
+#  limits: {memory: 2Gi}
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

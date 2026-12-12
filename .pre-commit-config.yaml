@@ -9,6 +9,7 @@ repos:
       - id: check-merge-conflict
       - id: check-toml
       - id: check-yaml
+        exclude: ^chart/templates/  # Helm templates, not YAML until rendered
       - id: end-of-file-fixer
       - id: trailing-whitespace
 

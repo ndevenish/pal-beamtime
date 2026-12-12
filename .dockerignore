@@ -1,0 +1,15 @@
+# Only what the image build needs. The version comes from an APP_VERSION file
+# (see Dockerfile), since .git is left out.
+**
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+!frontend/
+!APP_VERSION
+!Dockerfile
+src/pal/web/dist/
+**/__pycache__/
+**/*.pyc
+**/node_modules/
+frontend/lib/diffrant/.git

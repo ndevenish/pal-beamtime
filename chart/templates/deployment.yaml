@@ -1,0 +1,150 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "pal.fullname" . }}
+  labels:
+    {{- include "pal.labels" . | nindent 4 }}
+spec:
+  # One process per set of visits: each visit's sqlite database and scheduler
+  # must never run twice, so no second replica and no rolling update.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "pal.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        # A changed visits file restarts the pod (its visits, host and auth
+        # only take effect on a restart)
+        checksum/config: {{ include "pal.visitsFile" . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "pal.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: pal
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - pal
+            - serve
+            - --visits
+            - /etc/pal/visits.yaml
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8000"
+            {{- range .Values.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          {{- with .Values.extraEnv }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          # /api/version needs no login. Loading the visits can take a while.
+          startupProbe:
+            httpGet: {path: /api/version, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: {path: /api/version, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 4
+          readinessProbe:
+            httpGet: {path: /api/version, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: visits
+              mountPath: /etc/pal
+              readOnly: true
+            - name: state
+              mountPath: {{ include "pal.stateDir" . }}
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.oidc.existingSecret }}
+            - name: oidc
+              mountPath: /run/secrets/pal/oidc
+              readOnly: true
+            {{- end }}
+            {{- if .Values.sessionKey.existingSecret }}
+            - name: session-key
+              mountPath: /run/secrets/pal/session
+              readOnly: true
+            {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: visits
+          configMap:
+            name: {{ include "pal.fullname" . }}
+        - name: state
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.existingClaim | default (include "pal.fullname" .) }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.oidc.existingSecret }}
+        - name: oidc
+          secret:
+            secretName: {{ .Values.oidc.existingSecret }}
+            # Readable by the pod's group (fsGroup), nobody else
+            defaultMode: 0440
+            items:
+              - key: {{ .Values.oidc.key }}
+                path: {{ .Values.oidc.key }}
+        {{- end }}
+        {{- if .Values.sessionKey.existingSecret }}
+        - name: session-key
+          secret:
+            secretName: {{ .Values.sessionKey.existingSecret }}
+            defaultMode: 0440
+            items:
+              - key: {{ .Values.sessionKey.key }}
+                path: {{ .Values.sessionKey.key }}
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

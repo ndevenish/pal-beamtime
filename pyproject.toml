@@ -44,6 +44,9 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pal"]
+# Gitignored, which hatch would otherwise leave out: the web UI's build, and
+# the version an image build writes
+artifacts = ["src/pal/web/dist/", "src/pal/BUILD_VERSION"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

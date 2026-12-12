@@ -12,6 +12,8 @@ from pal import __version__
 
 # The checkout pal runs from, when it runs from one (src/pal/version.py)
 CHECKOUT = Path(__file__).resolve().parents[2]
+# Written by the image build (Dockerfile), which has no .git
+BUILD_VERSION = Path(__file__).with_name("BUILD_VERSION")
 
 
 def reformat(described: str) -> str:
@@ -21,10 +23,15 @@ def reformat(described: str) -> str:
 
 @functools.cache
 def version() -> str:
-    """`APP_VERSION` if set (packaged builds), else from git when running from
-    a checkout, else the package's own version."""
+    """`APP_VERSION` if set, else the version an image was built with, else
+    from git when running from a checkout, else the package's own version."""
     if explicit := os.environ.get("APP_VERSION"):
         return explicit
+    try:
+        if built := BUILD_VERSION.read_text().strip():
+            return built
+    except OSError:
+        pass
     if (CHECKOUT / ".git").exists():
         try:
             described = subprocess.run(

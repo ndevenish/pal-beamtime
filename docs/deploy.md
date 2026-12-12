@@ -117,6 +117,41 @@ read from X-Forwarded-For. **Don't put 127.0.0.1 in `trusted_networks`**
 while people use `ssh -L` or a proxy on the same host: their connections
 come from 127.0.0.1 and would skip the login.
 
+## In a container or on Kubernetes
+
+The `Dockerfile` builds an image with the web UI built in (a 381 MB image on
+Python 3.14 slim, as uid 10001, with tini as init):
+
+```sh
+git submodule update --init
+git describe --tags --always --dirty | sed -E 's/-([0-9]+)-g/.\1-g/' > APP_VERSION   # optional
+podman build -t pal .                       # or docker build
+```
+
+It runs `pal serve --visits /etc/pal/visits.yaml` on port 8000. The image
+has no processing software and no HTCondor client: jobs run on the backend
+(`condor` needs `condor_submit` and its config, so build on top of this
+image for that), and characterise's frontend jobs need quicken mounted at
+the path the config names.
+
+`chart/` deploys it with Helm. The visits file goes in `values.yaml` under
+`visitsFile` and the visits' directories come in through `extraVolumes`, at
+the paths the visits file uses; the pod's user (`podSecurityContext`) must be
+one that can write them. Put the OIDC client secret in a Secret and name it:
+
+```sh
+kubectl create secret generic pal-oidc --from-file=client-secret=./oidc-secret
+helm install pal ./chart -f my-values.yaml --set oidc.existingSecret=pal-oidc
+```
+
+The chart points `auth.oidc.client_secret_file` at the mounted Secret, and
+the session key, users and tokens files at a small persistent volume (the
+session key can come from a Secret too: `sessionKey.existingSecret`). Make
+tokens with `kubectl exec deploy/pal -- pal token create ... --visits
+/etc/pal/visits.yaml`. Behind the ingress, set `behind_proxy` to the ingress
+controller's pod network. There is only ever one replica, replaced rather
+than rolled on upgrade, and a change to the visits file restarts it.
+
 ## ssx-live (optional)
 
 ssx-live needs the `pal-support` branch, which adds:

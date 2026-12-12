@@ -10,3 +10,7 @@ dist/
 
 # scripts/arrival_probe.py output
 arrival*.jsonl
+
+# Written by image builds (Dockerfile)
+APP_VERSION
+src/pal/BUILD_VERSION
