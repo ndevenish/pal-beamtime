@@ -147,6 +147,8 @@ run_marks: [bad, non-diffracting]
 
 # Run ranges: N, N-M (inclusive) or N- (open). Overlapping ranges are an error.
 # If either table is non-empty, every processed run must be covered by it.
+# Relative paths here, in xes.calibration, in samples (pdb, mtz) and in
+# visit.root are relative to this file's directory.
 geometry: {}
 #  1-1999: /path/to/geom_a.expt
 #  2000-: /path/to/geom_b.expt

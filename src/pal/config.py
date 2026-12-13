@@ -872,6 +872,27 @@ class Config(Strict):
     def nexus_distance_for(self, run: int) -> float | None:
         return RangeMap(self.nexus.distance).get(run)
 
+    def resolve_paths(self, base: Path) -> None:
+        """Make the file paths a person writes absolute: a relative one is
+        relative to the config file's directory (`base`), so a config moved
+        with its files (`pal export`/`pal import`) still finds them, whatever
+        the working directory. visit.root likewise; the data directories under
+        it stay relative to it."""
+
+        def absolute(path: Path) -> Path:
+            path = path.expanduser()
+            return path if path.is_absolute() else base / path
+
+        self.visit.root = absolute(self.visit.root)
+        for table in (self.geometry, self.mask, self.xes.calibration):
+            for key, path in table.items():
+                table[key] = absolute(path)
+        for sample in self.samples.values():
+            if sample.pdb is not None:
+                sample.pdb = absolute(sample.pdb)
+            if sample.mtz is not None:
+                sample.mtz = absolute(sample.mtz)
+
     def db_path(self) -> Path:
         base = self.source.parent if self.source else Path.cwd()
         return self.server.db if self.server.db.is_absolute() else base / self.server.db
@@ -962,6 +983,7 @@ def config_from_text(text: str, source: Path | None = None) -> Config:
     config.source = source.resolve() if source else None
     if config.source is not None:
         config.backend.resolve(config.source.parent)
+        config.resolve_paths(config.source.parent)
     return config
 
 

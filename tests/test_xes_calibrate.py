@@ -63,7 +63,7 @@ def test_script(factory, db, clock):
 def test_needs_a_start(factory, db, clock):
     config, _, _ = setup(factory, db, clock, [1], calibration={"5-": "x.toml"})
     # The first range after the run is the nearest there is
-    assert str(previous_xes_calibration(config, 1)) == "x.toml"
+    assert previous_xes_calibration(config, 1) == factory.root / "x.toml"
     config.xes.calibration = {}
     with pytest.raises(Unresolvable, match="no previous calibration"):
         plan_xes_calibrate(config, db, 1)

@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -109,3 +111,22 @@ def test_rabbitmq_url_kept_out_of_logs(tmp_path):
     secret = tmp_path / "amqp"
     secret.write_text("amqp://pal:hunter2@host/\n")
     assert RabbitMQConfig(url_file=secret).amqp_url() == "amqp://pal:hunter2@host/"
+
+
+def test_relative_paths_are_relative_to_the_config(factory, tmp_path, monkeypatch):
+    """Geometry, mask, XES calibrations, sample files and visit.root, written
+    relative, are found beside the config whatever the working directory."""
+    factory.data["visit"]["root"] = "visit"
+    factory.data["samples"]["cld"]["pdb"] = "refs/ref.pdb"
+    factory.write(
+        geometry={"1-": "refs/geometry/a.expt"},
+        mask={"1-": "~/m.mask"},
+        xes={"calibration": {"1-": "refs/xes/a.toml"}},
+    )
+    monkeypatch.chdir("/")
+    config = factory.load()
+    assert config.visit.root == tmp_path / "visit"
+    assert config.geometry_for(5) == tmp_path / "refs/geometry/a.expt"
+    assert config.mask_for(5) == Path("~/m.mask").expanduser()
+    assert config.xes_calibration_for(5) == tmp_path / "refs/xes/a.toml"
+    assert config.samples["cld"].pdb == tmp_path / "refs/ref.pdb"
