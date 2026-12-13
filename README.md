@@ -432,6 +432,38 @@ Once a visit is over, turn its file watching off (Settings, or
 `server.watch: false`): its data directories aren't scanned any more, so
 no new runs appear, but confirming, reprocessing and reducing go on.
 
+## Moving a visit elsewhere
+
+`pal export` bundles what people decided, so the analysis can carry on
+somewhere else (e.g. at home after the beamtime) with the raw data copied
+separately and the processing run again:
+
+```sh
+pal export -c proc/pal.yaml ue_261126_SFX.tar.gz      # safe while serving
+# copy the raw data (rsync -a keeps mtimes, so runs stay ready), then:
+pal import ue_261126_SFX.tar.gz ~/analysis/ue_261126_SFX --data-root /data/ue_261126_SFX
+```
+
+The bundle has the config, a consistent copy of the database, and the files
+the config refers to (geometry, masks, the samples' pdb/mtz under `refs/`),
+with the config rewritten to point at them relatively. Relative paths in a
+config are relative to its own folder, so the analysis folder can move again
+as a whole. XES calibrations come too: the `proc/calibration/` copies in use
+and each finished calibration job's folder, so the XES calibration page still
+shows them with their foil runs. Other processing output stays behind.
+
+`pal import` makes the folder the visit's root, with processing under its
+`proc/` (`--proc DIR` for elsewhere). `--data-root` says where the old visit
+root's data directories now are, in the same layout; `--raw-data DIR` or
+`--raw-data DETECTOR=DIR` sets one. The database's file paths move with them.
+A data directory not given stays where it was. The old jobs are dropped
+(except the XES calibrations), so every confirmed run is processed afresh;
+`--keep-jobs` keeps them as history instead, all stale. Frozen runs stay
+frozen, so they are out of their datasets until unmarked; `--unfreeze`
+unmarks them all (logged). The import ends with a list of what belongs to
+the old machine: `software.setup`, program paths, the backend, and
+`nexus.location: beside_raw`, which writes into the raw data directories.
+
 ## Logging in
 
 Without a login (the default), anyone who can reach the server can do
@@ -535,6 +567,7 @@ All can be switched off; processing never depends on them.
 | `pal extract RUN FRAMES [-o OUT]` | Copy frames of a run (from 1: `17`, `10-20`, `1,5,10-12`) into a standalone .nxs that doesn't need the h5, with the same geometry |
 | `pal rayonix2nxs FILE.h5 [-o OUT] [-d MM] ...` | Convert any Rayonix h5 to NeXus |
 | `pal reprocess STAGE [--yes]` | Show (then queue) stale targets |
+| `pal export OUT.tar.gz` / `pal import BUNDLE DIR [--data-root DIR]` | Carry a visit elsewhere (see "Moving a visit elsewhere") |
 | `pal tick` | One watcher + scheduler pass, for cron instead of `serve` (`--visits FILE`: each visit's) |
 | `pal fixtures OUT` | JSON fixtures for ssx-live's contract tests |
 | `pal auth set-password` / `pal user add/passwd/remove/list` / `pal token create/list/revoke` | Logging in (`--visits FILE`; see "Logging in") |

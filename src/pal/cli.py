@@ -616,6 +616,132 @@ def reprocess(
             click.echo(f"  {target}: {result}")
 
 
+@main.command("export")
+@_config_option
+@click.argument("output", type=click.Path(path_type=Path, dir_okay=False))
+def export_cmd(config_path: Path, output: Path) -> None:
+    """Bundle the config, its database and the files it refers to into OUTPUT
+    (.tar.gz), to carry the visit elsewhere with `pal import`.
+
+    Geometry, masks, XES calibrations and the samples' pdb/mtz go in under
+    refs/, with the config pointing at them. Raw data and processing output
+    stay behind. Safe while the server runs."""
+    from .bundle import BundleError, export_bundle
+
+    config, _ = _load(config_path)
+    try:
+        result = export_bundle(config, output)
+    except BundleError as e:
+        raise click.ClickException(str(e)) from None
+    counts = result.manifest["counts"]
+    click.echo(
+        f"Wrote {output}: {counts['runs']} runs, {len(result.refs)} referenced "
+        f"files, {sum(counts['jobs'].values())} jobs"
+    )
+    for ref in result.missing:
+        click.secho(
+            f"warning: {ref.kind} {ref.key}: not found, left as {ref.original}",
+            fg="yellow",
+        )
+
+
+def _detector_dirs(values: tuple[str, ...]) -> tuple[Path | None, dict[str, Path]]:
+    """--raw-data DIR or DETECTOR=DIR, repeatable."""
+    shared: Path | None = None
+    per: dict[str, Path] = {}
+    for value in values:
+        name, sep, path = value.partition("=")
+        if sep and "/" not in name:
+            per[name] = Path(path)
+        elif shared is None:
+            shared = Path(value)
+        else:
+            raise click.BadParameter("give one --raw-data without a detector name")
+    return shared, per
+
+
+@main.command("import")
+@click.argument("bundle", type=click.Path(path_type=Path, exists=True, dir_okay=False))
+@click.argument("directory", type=click.Path(path_type=Path, file_okay=False))
+@click.option(
+    "--data-root",
+    type=click.Path(path_type=Path, file_okay=False),
+    help="Where the old visit root's data directories are now, in the same "
+    "layout (e.g. raw_data/, raw_data_jf/ beneath it).",
+)
+@click.option(
+    "--raw-data",
+    "raw_data",
+    multiple=True,
+    metavar="[DETECTOR=]DIR",
+    help="A data directory: for one detector, or for those that used "
+    "visit.raw_data. Repeatable.",
+)
+@click.option(
+    "--proc",
+    type=click.Path(path_type=Path, file_okay=False),
+    help="Where processing output goes [default: proc in DIRECTORY].",
+)
+@click.option(
+    "--keep-jobs",
+    is_flag=True,
+    help="Keep the old jobs as history. Their outputs didn't come along, so "
+    "their targets show as stale. By default they are dropped, and "
+    "everything confirmed is processed afresh.",
+)
+@click.option(
+    "--unfreeze",
+    is_flag=True,
+    help="Unmark the frozen runs, so they are processed too. By default they "
+    "stay frozen, and out of their datasets until they have an integrate.",
+)
+def import_cmd(
+    bundle: Path,
+    directory: Path,
+    data_root: Path | None,
+    raw_data: tuple[str, ...],
+    proc: Path | None,
+    keep_jobs: bool,
+    unfreeze: bool,
+) -> None:
+    """Unpack a `pal export` BUNDLE into DIRECTORY (new or empty) as a visit:
+    its config and database, pointed at the data's new place.
+
+    Data directories not given stay where the bundle says they were."""
+    from .bundle import BundleError, import_bundle
+
+    shared, per = _detector_dirs(raw_data)
+    try:
+        result = import_bundle(
+            bundle,
+            directory,
+            data_root=data_root,
+            raw_data=shared,
+            detector_data=per,
+            proc=proc,
+            keep_jobs=keep_jobs,
+            unfreeze=unfreeze,
+        )
+    except BundleError as e:
+        raise click.ClickException(str(e)) from None
+    click.echo(f"Imported {result.manifest['visit']} into {result.directory}")
+    for det, (old, new) in result.data.items():
+        moved = "" if old != new else " (unchanged)"
+        click.echo(f"  {det}: {new}{moved}")
+    click.echo(f"  {result.files_moved} file paths moved")
+    if keep_jobs:
+        click.echo("  old jobs kept")
+    else:
+        click.echo(f"  {result.jobs_dropped} old jobs dropped")
+    if result.unfrozen:
+        click.echo(f"  {result.unfrozen} frozen runs unfrozen")
+    if result.checklist:
+        click.secho("Check before serving:", bold=True)
+        for item in result.checklist:
+            click.secho(f"  - {item}", fg="yellow")
+    click.echo(f"Then: pal serve -c {result.config}")
+
+
 @main.command()
 @click.argument("directory", type=click.Path(path_type=Path))
 @click.option("--runs", default="1-6", show_default=True)
